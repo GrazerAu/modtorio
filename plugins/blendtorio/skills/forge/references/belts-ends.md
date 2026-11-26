@@ -3,7 +3,7 @@
 The end blocks and patches, grounding the form, and what the making process
 dictates about the section. Siblings: `belts-workflow.md`, `belts-rows.md`,
 `belts-geometry.md` (seams, ground, corners), `belts-surface.md`. Evidence:
-grep `docs/history/learnings/belts.md`.
+`docs/history/learnings/belts.md`.
 
 ## Ends — the dam, the patch, and the light
 

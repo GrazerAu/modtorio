@@ -18,9 +18,9 @@ through `mirror`, renders its own set. It writes the sprites, `kit.json` and `ki
 measures the built hardware against the declaration and vanilla (`registration`), and the kit
 against its declaration, including how far each picture reaches from the vanilla flange to the
 body (`kit_problems`, `reach`). `forge review` reads the declaration from `review.json`
-(`from_review`) and measures the saved body at each fluid place with no fitting built
-(`body_check`); it and `registration` find a stub or an obstruction with one ray test
-(`body_clearance`).
+(`from_review`) and measures the saved body at each fluid place with no fitting built, a declared
+socket standing in for the solids the consumer draws there (`body_check`); it and `registration`
+find a stub or an obstruction with one ray test (`body_clearance`).
 
 Covers policy (K6, probe 10.1, 2026-10-16): a fluid box draws its `pipe_picture` only when
 connected (`draw_only_when_connected = true`), centred on the target tile and keyed by the
@@ -84,6 +84,8 @@ class Connection:
     z         the tube axis height, plan units.
     uses      ((fluid box, quarter turns), ...): the boxes whose connection stands here, and in
               which facing of the entity; empty for heat.
+    socket    the objects built only to meet this place's fitting, hidden from the body render and
+              drawn by the consumer in the facings that use the place; empty for none.
     """
 
     kind: str
@@ -93,6 +95,7 @@ class Connection:
     host: str | None = None
     z: float = 0.0
     uses: tuple[tuple[int, int], ...] = ()
+    socket: tuple[str, ...] = ()
 
     @property
     def target(self) -> tuple[float, float]:
@@ -170,7 +173,8 @@ def _on_edge(spec, edge: str, position) -> str | None:
     return None
 
 
-def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None, heights=None) -> tuple:
+def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None, heights=None,
+            sockets=None) -> tuple:
     """The places of the prototype's connections, one `Connection` each.
 
     `prototype_connections` are mappings as the prototype lists them on the north-facing entity:
@@ -179,7 +183,8 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     `rotatable` adds each connection's place in the other three facings; connections that land on
     one place in different facings share it. `hosts` maps a fluid place key to the vessel object
     its fitting leaves; `heights` maps a place key to its tube axis height (default
-    `ports.PORT_Z` for fluid, `heat_pipe.RADIUS` for heat).
+    `ports.PORT_Z` for fluid, `heat_pipe.RADIUS` for heat); `sockets` maps a fluid place key to
+    the objects of its socket (`body_check`).
 
     Support bounds (BRIEF C5): four directions; a position on a tile centre of its edge's row of
     the footprint; one connection per tile edge in each facing; within one fluid box, one place
@@ -187,10 +192,13 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     box's one `Sprite4Way` `pipe_picture` at each joined connection's target tile from the image
     of the direction that connection faces (in game on 2.1.25, 2026-11-26,
     store:_workspace/evidence/tank-pipe-picture-probe-2026-11-26/); one kind per place; a host
-    for every fluid place; a rotatable body square.
+    for every fluid place; a rotatable body square; a socket object in one place only, never its
+    host, which the body draws.
     Raises `DeclarationError` listing every problem."""
     hosts, heights = dict(hosts or {}), dict(heights or {})
-    problems = []
+    named = {k for k, v in dict(sockets or {}).items() if not isinstance(v, (list, tuple))}
+    problems = [f"socket {k} is not a list of object names" for k in sorted(named)]
+    sockets = {k: () if k in named else tuple(v) for k, v in dict(sockets or {}).items()}
     w, d = spec.tiles
     if rotatable and w != d:
         problems.append(f"a rotatable body must be square: its one view cannot turn a {w}x{d} footprint")
@@ -259,26 +267,41 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
         host = hosts.get(key) if fluid else None
         if fluid and not host:
             problems.append(f"fluid place {key}: no host vessel; a vessel stands behind every connection")
+        socket = sockets.get(key, ()) if fluid else ()
+        if host and host in socket:
+            problems.append(f"fluid place {key}: host {host!r} is in its socket; the host is a vessel the "
+                            "body draws, the socket the solids hidden from it")
         records.append(Connection(p["kind"], p["edge"], p["position"], key, host,
                                   float(heights.get(key, ports.PORT_Z if fluid else hp.RADIUS)),
-                                  tuple(sorted(p["uses"]))))
-    unknown = sorted(set(hosts) - {r.key for r in records if r.kind == "fluid"})
+                                  tuple(sorted(p["uses"])), socket))
+    owner = {}
+    for key, names in sorted(sockets.items()):
+        if not names and key not in named:
+            problems.append(f"socket {key} names no object")
+        for name in names:
+            if owner.setdefault(name, key) != key:
+                problems.append(f"socket object {name!r} is in {owner[name]} and {key}; one place owns it")
+    fluid_keys = {r.key for r in records if r.kind == "fluid"}
+    for key in sorted(set(sockets) & (set(places) - fluid_keys)):
+        problems.append(f"socket {key}: {key} is a heat place, which the body draws; a socket meets a fluid fitting")
+    unknown = sorted(set(hosts) - fluid_keys)
     unknown += sorted(set(heights) - set(places))
+    unknown += sorted(set(sockets) - set(places))
     if unknown:
-        problems.append(f"hosts or heights name no declared place: {', '.join(unknown)}")
+        problems.append(f"hosts, heights or sockets name no declared place: {', '.join(unknown)}")
     if problems:
         raise DeclarationError(problems)
     return tuple(sorted(records, key=lambda r: (KINDS.index(r.kind), EDGES.index(r.edge), r.key)))
 
 
-REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights")
+REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights", "sockets")
 
 
 def from_review(spec, value) -> tuple:
     """The places a `review.json` `connections` value declares: `[]` for a build with no fluid or
     heat connection, or an object holding `connections`, the prototype's connections as `declare`
-    takes them, `rotatable`, `hosts` and optionally `heights`. Raises `DeclarationError` listing
-    every problem, its shape's and `declare`'s."""
+    takes them, `rotatable`, `hosts` and optionally `heights` and `sockets`. Raises
+    `DeclarationError` listing every problem, its shape's and `declare`'s."""
     if isinstance(value, list) and not value:
         return ()
     if not isinstance(value, dict):
@@ -302,9 +325,13 @@ def from_review(spec, value) -> tuple:
     heights = value.get("heights", {})
     if not isinstance(heights, dict) or not all(type(v) in (int, float) for v in heights.values()):
         problems.append("connections.heights maps a place key to its tube axis height")
+    sockets = value.get("sockets", {})
+    if not isinstance(sockets, dict) or not all(
+            isinstance(v, list) and all(isinstance(n, str) and n.strip() for n in v) for v in sockets.values()):
+        problems.append("connections.sockets maps a fluid place key to the list of its socket's object names")
     if problems:
         raise DeclarationError(problems)
-    return declare(spec, listed, rotatable=value["rotatable"], hosts=hosts, heights=heights)
+    return declare(spec, listed, rotatable=value["rotatable"], hosts=hosts, heights=heights, sockets=sockets)
 
 
 def body_view(views):
@@ -1090,7 +1117,7 @@ def _fluid_row(spec, r, parts, body, scene) -> dict:
     # No stub baked into the body: rays down the tube meet the host before anything else, and
     # meet it within the tube's reach.
     depth = -min(h for _, h in tube) if tube else 0.0
-    clear = body_clearance(spec, r, body, host.name if host else None)
+    clear = body_clearance(spec, r, body, host.name if host else None, _socket_tree(r))
     in_tube = clear["in_tube"]
     short = sum(d is None or d > depth + 0.002 for d in clear["host_reach"])
     row["body_in_tube"] = in_tube
@@ -1122,19 +1149,65 @@ def body_solids(scene) -> list:
     return [(n, t) for n, t in body if t is not None]
 
 
-def body_clearance(spec, record: Connection, body, host: str | None) -> dict:
+def _in_front(rows, host: str | None) -> dict:
+    """The solids the rays meet in front of what ends each, as {name: nearest distance}. `rows` holds
+    each ray's hits ({name: distance}) and its distance to the place's socket, None where it meets
+    none. A ray ends at the host or the socket, whichever it meets first. With a socket, a ray that
+    meets neither ends at the deepest of the test's first hits on the socket: the connection ends
+    at its socket, and what lies deeper is the building behind it, such as the fire mouth over an
+    outlet nozzle. A stub in front of the socket's face is found; a solid deeper than that face
+    passes, beside the socket as behind it. A side edge's strip lies at its row's flat place, off
+    the drawing line its socket follows, so the edge test cannot cut per column. A tube cut per
+    ray would find a stub beside a small socket, but only once each place's `heights` gives its
+    fitting's axis: a tube measured off that axis misses its socket."""
+    on_socket = [s for _, s in rows if s is not None]
+    cut = max(on_socket) if on_socket else math.inf
+    found = {}
+    for hits, s in rows:
+        reach = min(hits.get(host, math.inf), math.inf if s is None else s, cut)
+        for name, dist in hits.items():
+            if name != host and dist < reach:
+                found[name] = min(found.get(name, math.inf), round(dist, 3))
+    return found
+
+
+def _socket_meshes(record: Connection) -> list:
+    """The place's socket objects that are meshes in the scene."""
+    import bpy
+    objects = [bpy.data.objects.get(n) for n in record.socket]
+    return [o for o in objects if o is not None and o.type == "MESH"]
+
+
+def _socket_tree(record: Connection):
+    """The BVH tree of the place's socket meshes, or None for a place with none."""
+    meshes = _socket_meshes(record)
+    return _tree(meshes) if meshes else None
+
+
+def _socket_distance(socket, origin, direction, distance):
+    """The distance along the ray to the socket's BVH tree, None where it meets none or there is
+    no socket."""
+    if socket is None:
+        return None
+    hit = socket.ray_cast(origin, direction, distance)
+    return hit[3] if hit[0] is not None else None
+
+
+def body_clearance(spec, record: Connection, body, host: str | None, socket=None) -> dict:
     """What of the body stands where the engine draws a fluid connection. A ring of `TUBE_RAYS`
     rays at 0.8 of the tube's radius runs inward from the flange face (`anchor`) along the tube,
     with one on the axis and `INNER_RAYS` at 0.4 of the radius, since a stub narrower than the ring
     passed between its rays (a cistern proof, north); each solid a ray meets before the
-    host vessel stands in the tube, unless it wraps the host (`_wraps`). Nine rays drop onto the
-    inner part of the target tile (`target_ground`). `body` is `body_solids`' list and `host` the
-    vessel object's name. Returns `in_tube` ({name: nearest distance}), `host_reach` (each ring
-    ray's distance to the host, None where it meets none) and `on_target_tile` (names)."""
+    host vessel, or before the place's socket (`_in_front`), stands in the tube, unless it wraps
+    the host (`_wraps`). Nine rays drop onto the inner part of the target tile (`target_ground`).
+    `body` is `body_solids`' list, `host` the vessel object's name and `socket` the BVH tree of the
+    place's socket objects, or None. Returns `in_tube` ({name: nearest distance}), `host_reach`
+    (each ring ray's distance to the host, None where it meets none), `socket_rays` (how many of
+    the rays meet the socket) and `on_target_tile` (names)."""
     from mathutils import Vector
     point, outward = anchor(spec, record)
     face, out = Vector(point), Vector(outward)
-    in_tube, reaches = {}, []
+    rows, reaches = [], []
     u = out.orthogonal().normalized()
     v = out.cross(u)
     rays = [(0.8, k / TUBE_RAYS) for k in range(TUBE_RAYS)]
@@ -1147,12 +1220,10 @@ def body_clearance(spec, record: Connection, body, host: str | None) -> dict:
             hit = tree.ray_cast(o, -out, 3.0)
             if hit[0] is not None:
                 hits[name] = hit[3]
-        reach = hits.get(host, math.inf)
-        for name, dist in hits.items():
-            if name != host and dist < reach:
-                in_tube[name] = min(in_tube.get(name, math.inf), round(dist, 3))
+        rows.append((hits, _socket_distance(socket, o, -out, 3.0)))
         if i < TUBE_RAYS:
-            reaches.append(None if reach == math.inf else reach)
+            reaches.append(hits.get(host))
+    in_tube = _in_front(rows, host)
     ground = Vector(target_ground(spec, record))
     gs = spec.projection.ground_squash
     on_tile = set()
@@ -1164,7 +1235,8 @@ def body_clearance(spec, record: Connection, body, host: str | None) -> dict:
                     on_tile.add(name)
     standing = _standing(in_tube, host)
     in_tube = {n: d for n, d in in_tube.items() if n in standing}
-    return {"in_tube": in_tube, "host_reach": reaches, "on_target_tile": sorted(on_tile)}
+    return {"in_tube": in_tube, "host_reach": reaches, "socket_rays": sum(s is not None for _, s in rows),
+            "on_target_tile": sorted(on_tile)}
 
 
 EDGE_MARGIN = 0.1
@@ -1237,12 +1309,13 @@ def edge_tile(spec, record: Connection) -> dict:
             "top": record.z + ports.FLANGE_R + EDGE_MARGIN}
 
 
-def edge_tile_solids(spec, record: Connection, body, host: str | None) -> list[str]:
+def edge_tile_solids(spec, record: Connection, body, host: str | None, socket=None) -> list[str]:
     """The body solids in the connection's edge tile (`edge_tile`) in front of the host: a grid of
     rays `EDGE_STEP` apart across the strip and from the ground to its top, cast inward from past
-    the edge, each meeting a solid before the host or meeting no host, less the solids that wrap
-    the host (`_wraps`). Plan rays, not the tube's drawing line, so a stub modelled off that line
-    still stands where the connection is."""
+    the edge, each meeting a solid before the host or the place's socket, or meeting neither
+    (`_in_front`), less the solids that wrap the host (`_wraps`). Plan rays, not the tube's drawing
+    line, so a stub modelled off that line still stands where the connection is. `socket` is the
+    BVH tree of the place's socket objects, or None."""
     from mathutils import Vector
     box = edge_tile(spec, record)
     ox, oy, _ = OUTWARD[record.edge]
@@ -1252,18 +1325,18 @@ def edge_tile_solids(spec, record: Connection, body, host: str | None) -> list[s
     across = [lo + (hi - lo) * i / round((hi - lo) / EDGE_STEP)
               for i in range(round((hi - lo) / EDGE_STEP) + 1)]
     heights = [0.02 + k * EDGE_STEP for k in range(int((box["top"] - 0.02) / EDGE_STEP) + 1)]
-    found = set()
+    inward = Vector((-ox, -oy, 0.0))
+    rows = []
     for a in across:
         for z in heights:
             start = (Vector((outer * sign, a, z)) if ox else Vector((a, outer * sign, z)))
             hits = {}
             for name, tree in body:
-                hit = tree.ray_cast(start, Vector((-ox, -oy, 0.0)), outer - inner)
+                hit = tree.ray_cast(start, inward, outer - inner)
                 if hit[0] is not None:
                     hits[name] = hit[3]
-            reach = hits.get(host, math.inf)
-            found.update(name for name, dist in hits.items() if name != host and dist < reach)
-    return sorted(_standing(found, host))
+            rows.append((hits, _socket_distance(socket, start, inward, outer - inner)))
+    return sorted(_standing(_in_front(rows, host), host))
 
 
 def body_check(spec, records, scene=None) -> dict:
@@ -1272,7 +1345,15 @@ def body_check(spec, records, scene=None) -> dict:
     pipe stub baked into the body, one in front of the host in the connection's edge tile
     (`edge_tile_solids`), which finds a stub modelled off the tube's drawing line, or one over the
     target tile, where the engine draws the vanilla pipe. Heat places are exempt, since their
-    sockets draw with the body. Returns
+    sockets draw with the body.
+
+    A fluid place's socket (`Connection.socket`) is the solids built only to meet its fitting,
+    which the body render does not draw and the consumer draws in the facings that use the place,
+    joined or free, such as a vessel's elbow nozzle and its hub. Each socket object must be a mesh
+    hidden from the body render, and a tube ray must meet the socket. A ray ends at the socket as
+    at the host, and one that meets neither at the socket's deepest face (`_in_front`), so a solid
+    behind that face stands behind its picture and a stub in front of it is still found.
+    `registration` reads the socket the same way. Returns
     {"places": {key: row}, "problems": [..]}; empty problems means the body is clear."""
     import bpy
     scene = scene or bpy.context.scene
@@ -1282,11 +1363,27 @@ def body_check(spec, records, scene=None) -> dict:
     for r in records:
         if r.kind != "fluid":
             continue
-        clear = body_clearance(spec, r, body, r.host)
-        at_edge = edge_tile_solids(spec, r, body, r.host)
+        socket = None
+        if r.socket:
+            meshes = _socket_meshes(r)
+            missing = [n for n in r.socket if n not in {o.name for o in meshes}]
+            shown = [o.name for o in meshes if not o.hide_render]
+            if missing:
+                problems.append(f"{r.key}: socket objects are not meshes in the scene: {missing}")
+            if shown:
+                problems.append(f"{r.key}: socket objects draw in the body render: {shown}; the consumer "
+                                "draws a socket only in the facings that use its place")
+            socket = _socket_tree(r)
+        clear = body_clearance(spec, r, body, r.host, socket)
+        at_edge = edge_tile_solids(spec, r, body, r.host, socket)
         rows[r.key] = {"host": r.host, "body_in_tube": clear["in_tube"], "body_in_edge_tile": at_edge,
                        "rays_meeting_host": sum(d is not None for d in clear["host_reach"]),
                        "body_on_target_tile": clear["on_target_tile"]}
+        if r.socket:
+            rows[r.key].update(socket=list(r.socket), rays_meeting_socket=clear["socket_rays"])
+            if socket is not None and not clear["socket_rays"]:
+                problems.append(f"{r.key}: no tube ray meets its socket {list(r.socket)}; a socket meets "
+                                "the place's fitting")
         if r.host not in drawn:
             problems.append(f"{r.key}: host vessel {r.host!r} is not a mesh the body render draws")
         if clear["in_tube"]:

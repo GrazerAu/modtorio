@@ -13,6 +13,8 @@ the flipped building's, `build` lays the hardware, `render_kit` writes the sprit
   engine draws its own pipe and the kit sprite there only while a pipe is joined, so a stub baked
   into the body shows where no pipe is joined, on every rotation and every recipe
   ([construction/fluid-connection](../../model/recipes/construction-fluid-connection.md)).
+  A part built only to meet a fitting is a fluid socket, hidden from the body and drawn by the consumer
+  in the facings that use its place ([Declaring](#declaring)).
   `forge review` runs `body_check` on the body with no fitting built and fails a body solid at a
   connection; `registration` fails one in a built fitting's tube before its vessel, and one on the
   target tile.
@@ -28,7 +30,7 @@ the flipped building's, `build` lays the hardware, `render_kit` writes the sprit
 
 ## Declaring
 
-`declare(spec, connections, rotatable=, hosts=, heights=)` takes the connections as the prototype
+`declare(spec, connections, rotatable=, hosts=, heights=, sockets=)` takes the connections as the prototype
 lists them on the north-facing entity: `kind`, `position`, `direction` and, for fluid, the 1-based
 fluid box `box`. It returns one place per tile edge a connection can stand on, keyed by the edge's
 initial and the tile counted from the west on the north and south edges or from the south on the
@@ -44,6 +46,18 @@ problem:
 | Two connections on one tile edge in one facing, or fluid and heat sharing a place across facings | One fitting serves one place. |
 | A fluid place without a host vessel | A vessel stands behind every connection. |
 | A rotatable body that is not square | Its one view cannot turn a rectangle. |
+| A fluid socket on a heat place, not a list of names or naming none, holding its place's host, or sharing an object with another place's socket | One place owns each socket, and its host stays a vessel the body draws. |
+
+A fluid place's socket, declared in `sockets` as its place key and object names, is the solids
+built only to meet that place's fitting, such as a nozzle or an outlet elbow. They are hidden from
+the body render and the consumer draws them only in the facings that use the place. `body_check`
+and `registration` end each of the place's rays at its host or its socket, whichever it meets
+first, and a ray that meets neither at the socket's deepest first hit among that test's rays: the
+connection ends at its socket, and the building behind it, such as the fire mouth over a nozzle,
+passes. A stub in front of the socket's face fails; a solid deeper than that face passes, beside
+the socket as behind it. A fluid socket object that is not a mesh, that draws in the body render,
+or that no tube ray meets fails. A heat socket is another thing: the body draws it
+([Heat connections](#heat-connections)).
 
 ## Fluid fittings
 
@@ -171,8 +185,8 @@ Probe again on an engine update.
 
 | Check | Fails |
 |---|---|
-| `body_check`, in `forge review` and `--form` (`tests/test_connections_blender.py`) | A body solid standing in a fluid place's tube before its host, on its target tile, or in its edge tile: a plan strip `TUBE_R / 2` either side of the connection, from past the footprint edge to a tile inside, up to the axis plus `FLANGE_R` plus 0.1. Measured on the north-facing body with no fitting built. A solid whose plan bounds enclose the host, such as a rope band, counts as the host. A host that is not a drawn mesh fails. `review.json` `connections` declares the places, and a missing key fails the review. |
-| `registration` (`tests/test_connections_blender.py`) | A fitting's tube, flange or nuts off vanilla's sizes, its face or axis off its anchor, its vessel's metal, finish or object space lost, a part whose faces point into its solid, a body solid in its tube or on its target tile. A socket's tubes off vanilla's lines (front 0.02 px, other 0.5 px), drawn past the edge, without a partner, untagged, or hidden from the body. |
+| `body_check`, in `forge review` and `--form` (`tests/test_connections_blender.py`) | A body solid standing in a fluid place's tube before its host, on its target tile, or in its edge tile: a plan strip `TUBE_R / 2` either side of the connection, from past the footprint edge to a tile inside, up to the axis plus `FLANGE_R` plus 0.1. Measured on the north-facing body with no fitting built. A solid whose plan bounds enclose the host, such as a rope band, counts as the host. A declared fluid socket ends the place's rays ([Declaring](#declaring)); a fluid socket that draws in the body render, is not a mesh or meets no tube ray fails. A host that is not a drawn mesh fails. `review.json` `connections` declares the places, and a missing key fails the review. |
+| `registration` (`tests/test_connections_blender.py`) | A fitting's tube, flange or nuts off vanilla's sizes, its face or axis off its anchor, its vessel's metal, finish or object space lost, a part whose faces point into its solid, a body solid in its tube or on its target tile. A heat socket's tubes off vanilla's lines (front 0.02 px, other 0.5 px), drawn past the edge, without a partner, untagged, or hidden from the body. A declared fluid socket ends the tube's rays as in `body_check`. |
 | `kit_problems` | A fluid place other than north that drew nothing, a picture without its shadow, heat without a glow. A picture that draws nothing where the vanilla flange ends, leaves more than `REACH_GAP` (2) px of ground before the body, or has no body within two tiles behind it. Each of these in a flipped set, prefixed `flipped:`, and a flipped set with no mirrored records to check it against. |
 | `forge diag connection-shot` | Judged by eye, it measures nothing: a gap at a junction, a fitting on the wrong side of a mirrored building, a fitting or module whose finish or grime does not match its body. `compose --before` sets the previous run's junctions beside each. |
 | `forge diag heat-pipe-match` | A run's line error, against the strip window its tile shows, above the tolerance at that pixels per tile (0.5 across and 1.0 up at the standard 64, 0.3 and 0.8 at 128), or mean colour more than 9 levels off vanilla's in a channel. Each limit is the worst observed over 60 along phases on the chamber and the kettle plus a margin of 0.07 to 0.12 levels, because the residual moves with phase and an unsampled phase may sit above the sampled worst; a quarter pixel off vanilla's lines reads 3.5 to 8.7. |

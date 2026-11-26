@@ -101,6 +101,10 @@ In this guide `forge <verb>` means `python "<plugin root>/scripts/forge.py" <ver
 plugin root is the installed `blendtorio` folder that holds `engine.json`. The skills run it for
 you, and run `forge setup --check` before their first command in a session. `forge --help` lists the verbs and `forge <verb> --help` their options.
 
+A `docs/...`, `tests/...` or `store:` path, or the control workspace, named in a skill, recipe or
+code comment is a maintainer's record or test, which does not ship with the plugin. The figure
+or rule stated beside it is the result you use.
+
 ## Set up: `forge setup`
 
 ```powershell
@@ -316,6 +320,12 @@ It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json
 export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
+
+0.4.3 tells the skills that a `docs/...`, `tests/...` or `store:` path, or the control
+workspace, names a maintainer's record that does not ship, and the publish refuses a Markdown
+link to a file that does not ship. It also ships fluid sockets: `forge.connections.declare`
+takes `sockets=`, the objects built only to meet a fluid place's fitting, which the body render
+hides ([connections](skills/forge/references/connections.md)).
 
 0.4.2 corrects the engine series in the [Versions](#versions) table, which still said 0.3.x.
 

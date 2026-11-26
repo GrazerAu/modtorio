@@ -65,7 +65,7 @@ again behind it. A short render so waits up to one turn for each long job ahead 
 behind N of them. 0 gives the GPU up at every frame end another process waits for. A process
 still running an engine copy that frees its ticket at every frame end gets about one frame a turn
 beside a long job, so restart running Forge processes when the engine updates
-([evidence](../../../docs/evidence/forge-gpu-jobs-2026-11-21/README.md)). CPU renders and GUI
+(evidence: `docs/evidence/forge-gpu-jobs-2026-11-21/`). CPU renders and GUI
 sessions never queue. The build log prints one line when a job starts waiting, naming the holder
 PID, a reminder about every 60 s while it waits, and the seconds waited when it takes the GPU.
 A process frees what `use_persistent_data` kept before it waits, and a holder frees it before
@@ -77,7 +77,7 @@ If the queue directory is unusable, the render logs a warning and runs without t
 jobs hold the GPU at once. Each holder keeps its scene in GPU memory between frames, so raise it
 only when the card holds every holder's scene: three character sweeps at 3 slots on a 10 GB card
 took about five times as long as at 1
-([evidence](../../../docs/evidence/forge-rotated-persist-2026-11-17/README.md)). `FORGE_GPU_QUEUE_DIR` replaces the default
+(evidence: `docs/evidence/forge-rotated-persist-2026-11-17/`). `FORGE_GPU_QUEUE_DIR` replaces the default
 `%LOCALAPPDATA%\forge\gpu-queue` for tests and isolated proofs. Blender 5.2 fires no bake handler
 for a background bake, so wrap one in `gpu_queue.hold()` to count it in the job.
 
@@ -239,16 +239,19 @@ so their bytes are bound to the accepted target.
 `connections` declares the building's fluid and heat connections, and review refuses a
 review.json without it. Set it to `[]` for a build with none. Otherwise set it to
 `{"connections": [...], "rotatable": <bool>, "hosts": {"<place key>": "<vessel object>"}}`, with
-optional `heights`. List the connections as the prototype gives them on the north-facing entity
+optional `heights` and `sockets`. List the connections as the prototype gives them on the north-facing entity
 (`kind`, `position`, `direction`, and `box` for fluid), and map each fluid place key to the
-vessel its fitting leaves. `connections.declare` reads the declaration
+vessel its fitting leaves. `sockets` maps a fluid place key to the hidden objects the consumer
+draws only in the facings that use the place. `connections.declare` reads the declaration
 ([connections.md](connections.md#declaring)), and each problem it lists is a review finding. A
 declaration with any place makes G4 applicable. In the view that draws the north-facing entity,
 the review render casts rays down each fluid place's tube from its flange face to its host,
 inward across the plan strip of its edge tile centred on the declared position, and down onto its
 target tile. A body solid met before the host there, or over the target tile, is a `connections`
 finding that names the place and the objects (`connections.body_check`); a solid whose plan
-bounds enclose the host's, such as a rope band, counts as the host. Heat places are exempt. Review renders no images while this check
+bounds enclose the host's, such as a rope band, counts as the host. A place's rays end at its
+fluid socket as at its host, and the socket's own failures are in
+[connections.md](connections.md#declaring). Heat places are exempt. Review renders no images while this check
 fails. The manifest records each place's measurements under `checks`. The retired
 `connections_required` flag is refused. `required_checks` lists measured
 construction or motion check IDs. The adapter supplies `review_checks(spec, frames)`
