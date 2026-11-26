@@ -14,7 +14,7 @@ decisions and accept the result.
 
 | Component | Supported |
 |---|---|
-| Forge engine | 0.3.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
+| Forge engine | 0.4.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
 | Operating system | Windows 10 or 11 |
 | Blender | 5.2 LTS |
 | Python | 3.12 or later, with `numpy` and `Pillow` |
@@ -316,6 +316,8 @@ It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json
 export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
+
+0.4.2 corrects the engine series in the [Versions](#versions) table, which still said 0.3.x.
 
 0.4.1 locks owner-supplied geometry and checks the mod before rendering.
 - `review.json` `supplied_geometry` names the owner's `.blend` in the bundle, with `changed` and
