@@ -9,6 +9,11 @@ A build module lives in a bundle's builds/ folder or in library/calibration/buil
     SPEC = EntitySpec(...)
     def build(spec) -> None      # create objects; the rig is added separately
 
+or an item (`forge.item`), alone or beside a SPEC:
+
+    ITEM = ItemSpec(...)
+    def build_item(ispec) -> None
+
 The renderer never inspects the geometry -- the frame is decided by the spec,
 so a build cannot silently change its own sprite dimensions.
 """
@@ -58,7 +63,8 @@ def _args(argv: list[str]) -> argparse.Namespace:
                             "clearance", "occlusion", "efficiency", "digest",
                             "belt", "belt-geometry",
                             "structure", "structure-geometry",
-                            "rotated", "rotated-geometry"])
+                            "rotated", "rotated-geometry",
+                            "item", "item-geometry"])
     p.add_argument("--digest-frame", type=int, default=None,
                    help="digest stage: fingerprint only this frame. Default is "
                         "a spread across the build's cycle -- a fault does not "
@@ -311,9 +317,84 @@ def _connections_result(spec, records):
             'measurements': {'places': measured['places'], 'failures': measured['problems']}}
 
 
+def _item_spec(mod, a: argparse.Namespace):
+    """The build's ITEM, its source swapped for a review candidate when `--review-source` names
+    one, and the root its source paths are relative to."""
+    from forge import item as itemmod
+
+    ispec = getattr(mod, "ITEM", None)
+    if not isinstance(ispec, itemmod.ItemSpec):
+        raise SystemExit(f"[item] {a.build} declares no ITEM = ItemSpec(...)")
+    root = entities.source_root(mod)
+    if a.review_source:
+        if not a.review_sha256 or not isinstance(ispec.source, BlendSource):
+            raise SystemExit("[item] a review candidate needs its digest and a BlendSource ITEM")
+        candidate = Path(a.review_source).resolve()
+        try:
+            relative = candidate.relative_to(root.resolve()).as_posix()
+        except ValueError:
+            raise SystemExit(f"[item] the candidate must be inside the bundle {root}")
+        if source_sha256(candidate) != a.review_sha256.upper():
+            raise SystemExit("[item] the candidate's bytes differ from its review digest")
+        ispec = replace(ispec, source=replace(ispec.source, path=relative,
+                                              expected_sha256=a.review_sha256.upper()))
+    problems = validate_source(ispec.source, root)
+    if problems:
+        raise SystemExit("[item] source rejected:\n  " + "\n  ".join(problems))
+    return ispec, root
+
+
+def _item_only(mod, a: argparse.Namespace) -> None:
+    """The stages an ITEM-only build has: source and digest as for a building, through its
+    item path, and the item stages."""
+    from forge.bl import item_render
+
+    ispec, root = _item_spec(mod, a)
+    if a.stage == "source":
+        for path in source_paths(ispec.source, root):
+            print(f"[forge] source {paths.display(path)}")
+        if isinstance(ispec.source, ProceduralSource):
+            print(f"[forge] procedural builder {ispec.source.builder}")
+        from forge.bl.sources import dependency_problems
+        problems = []
+        for name, pose in ispec.poses():
+            item_render.prepare(mod, ispec, root, pose)
+            problems += [f"{name}: {error}" for error in dependency_problems()]
+        if problems:
+            raise SystemExit("[forge] source rejected:\n  " + "\n  ".join(problems))
+        return
+    if a.stage == "digest":
+        item_render.digest(mod, ispec, root)
+        return
+    raise SystemExit(f"[item] {a.build} declares only ITEM: its stages are item, "
+                     "item-geometry, source and digest, not " + a.stage)
+
+
 def main() -> None:
     a = _args(sys.argv)
     mod = load_build(a.build)
+    if a.stage == "item-geometry":
+        # Build every pose and check it shows geometry, with no GPU spent (`forge.item`).
+        from forge.bl import item_render
+
+        clean_scene()
+        ispec, root = _item_spec(mod, a)
+        item_render.geometry_set(mod, ispec, root)
+        return
+    if a.stage == "item":
+        # The item path: one still per pose and the review orbit, from `forge.item` and the
+        # `item` camera profile; scripts/pack_item.py frames and strips them.
+        from forge import item as itemmod
+        from forge.bl import item_render
+
+        clean_scene()
+        ispec, root = _item_spec(mod, a)
+        itemmod.mod_folder(ispec)  # refuse before rendering, not after
+        item_render.render_set(mod, ispec, root, a.out, samples=a.samples)
+        return
+    if not hasattr(mod, "SPEC"):
+        _item_only(mod, a)
+        return
     spec = mod.SPEC
     declared_problems = check_sheet(spec)
     if declared_problems:

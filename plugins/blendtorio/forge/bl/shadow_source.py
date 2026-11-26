@@ -123,9 +123,10 @@ def reach(spec) -> dict:
     on each side of the frame; a negative side is cut off by the frame's border.
     """
     scene = bpy.context.scene
-    elevation = sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg)
-    ox, oy = sunmod.ground_offset(1.0, elevation_deg=elevation)
-    soft = sunmod.penumbra(1.0, elevation_deg=elevation)
+    light = sunmod.of(spec)
+    elevation = sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg, sun=light)
+    ox, oy = sunmod.ground_offset(1.0, elevation_deg=elevation, sun=light)
+    soft = sunmod.penumbra(1.0, elevation_deg=elevation, sun=light)
     collections = _render_collections()
     casters, _ = _casters(collections)
     dg, settings, _hidden = _adapted_depsgraph()

@@ -67,6 +67,7 @@ from math import ceil, cos, isfinite, radians, sin
 import re
 
 from . import sun as sunmod
+from .cameras import Camera
 from .lights import TINT, TINT_PREFIX, is_tint
 from .sources import BlendSource, ProceduralSource, Source, select as select_source
 from .views import (
@@ -468,6 +469,9 @@ class EntitySpec:
     # file. The fields above stay the default `tint` pass, so a build with one tint pass
     # declares none of these.
     tints: tuple[TintPass, ...] = field(default=(), kw_only=True)
+    # The build's camera profile, which `forge.entities.load` stores here from the build id
+    # (`forge.cameras`); None for a spec made outside a build module, which renders as vanilla-45.
+    camera: Camera | None = field(default=None, kw_only=True)
 
     def tint(self, pass_name: str) -> TintPass | None:
         """The tint pass `pass_name` names, the default `tint` built from the `tint_*` fields;
@@ -531,8 +535,11 @@ class EntitySpec:
                 and count > 1 and count != self.frames)
 
     def at_tilt(self, tilt_deg: float) -> "EntitySpec":
-        """A copy at a different tilt, for the M0 contact sheet."""
-        return replace(self, projection=replace(self.projection, tilt_deg=tilt_deg))
+        """A copy at a different tilt, for the M0 contact sheet and `run.py --tilt`/`--sweep`:
+        a deliberate override of the camera profile's tilt, which the camera follows."""
+        camera = self.camera if self.camera is None else replace(self.camera, tilt_deg=tilt_deg)
+        return replace(self, projection=replace(self.projection, tilt_deg=tilt_deg),
+                       camera=camera)
 
     @property
     def max_frames(self) -> int:
@@ -616,13 +623,15 @@ def envelope(spec: EntitySpec, pass_name: str = "base",
     hw, hd = w_tiles / 2.0, d_tiles / 2.0
 
     if pass_name == "shadow":
-        elevation = sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg)
-        dx, dy = sunmod.ground_offset(spec.model_height, elevation_deg=elevation)
+        light = sunmod.of(spec)
+        elevation = sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg, sun=light)
+        dx, dy = sunmod.ground_offset(spec.model_height, elevation_deg=elevation, sun=light)
         # The sun is a disc, so the edge is a gradient, and the gradient reaches
         # further than the hard shadow in EVERY direction -- including back
         # toward the sun, where the hard shadow never goes. Sizing to
         # `ground_offset` alone leaves a faint fringe cut off on all four edges.
-        blur = sunmod.penumbra(spec.model_height, elevation_deg=elevation) + SHADOW_FRAME_PAD
+        blur = (sunmod.penumbra(spec.model_height, elevation_deg=elevation, sun=light)
+                + SHADOW_FRAME_PAD)
         return (
             min(-hw, -hw + dx) - blur, max(hw, hw + dx) + blur,
             (min(-hd, -hd + dy) - blur) * p.ground_squash,
@@ -829,7 +838,7 @@ def check_sheet(spec: EntitySpec) -> list[str]:
     """
     problems: list[str] = source_render_metadata_problems(spec)
     try:
-        sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg)
+        sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg, sun=sunmod.of(spec))
     except ValueError as error:
         return problems + [str(error)]
     if spec.source_frame_range is not None:

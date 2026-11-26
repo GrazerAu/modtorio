@@ -49,6 +49,15 @@ it from then on. Do not continue a chain of scripts that rebuild the model from 
 owner's own instructions, such as a project `AGENTS.md`, prescribe a workflow that conflicts with
 this skill, name the conflict and ask the owner which applies before the first edit.
 
+## Item builds
+
+An item's icon and belt pictures come from an item build: start it with
+`forge new <item> --class item --project <project> --mod <mod>`. Its adapter declares `ITEM` with
+one `Pose` per output, each a yaw and an optional collection of the master shown alone, and sets
+nothing of the camera, light or framing ([An item icon](../../README.md#an-item-icon)). It
+declares no `SPEC`: a building's item is its own build. Model the item at its real size in
+metres. The steps below apply without footprints, views or vanilla peers.
+
 ## Procedure
 
 1. Read the asset's current design decision (its brief, [briefs.md](../forge/references/briefs.md))

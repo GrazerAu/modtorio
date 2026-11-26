@@ -30,7 +30,7 @@ from pathlib import Path
 import subprocess
 from typing import Callable, Sequence
 
-from . import entities, gates, paths, workflow
+from . import cameras, entities, gates, paths, workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE_SAMPLES = 64
@@ -111,10 +111,14 @@ def run_build(build: str, options: Options, *, out: Path | None = None,
     classes = gates.classes_of(build)
     if "building" not in classes:
         raise PipelineError(f"{build} is {'+'.join(classes) or 'unclassified'}; `forge run` "
-                            "exports buildings. Render a belt, structure or rotated sprite with "
-                            "`forge render <build> --stage belt|structure|rotated`")
+                            "exports buildings. Render a belt, structure, rotated sprite or item with "
+                            "`forge render <build> --stage belt|structure|rotated|item`")
     out = out or paths.out_dir()
     spec = entities.load(build).SPEC
+    try:
+        cameras.require_renderable(spec)
+    except cameras.ProfileError as error:
+        raise PipelineError(str(error)) from None
     plan = preflight(build, spec, out, options)
     if options.directions and plan["body_mode"] != "directional":
         _say("--directions ignored: this is a fixed-body build")

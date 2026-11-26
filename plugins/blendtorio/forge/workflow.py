@@ -168,10 +168,11 @@ def entity_art_hash(spec: EntitySpec, sheets: list[Path]) -> str:
 def icon_handoff_entry(spec: EntitySpec, sheets: list[Path]) -> dict:
     """What a replaced entity's sheets make stale, named explicitly at handoff.
 
-    Forge does not render icons and does not know which consumer artifacts
-    are bespoke or exist at all (`skills/forge/references/mod-handoff.md`).
-    Emitting a new icon-source view would grow every build's contract with a
-    camera and pass forge-render does not otherwise need, for a fact the
+    Forge renders an item icon only for a build that declares `ITEM`
+    (`forge.item`), and does not know which consumer artifacts are bespoke or
+    exist at all (`skills/forge/references/mod-handoff.md`). Emitting an
+    icon-source view for every entity build would grow every build's contract
+    with a camera and pass forge-render does not otherwise need, for a fact the
     consumer already computes from files on disk. Naming the two paths a
     replaced entity's sheets can make stale, plus the hash a freshness audit
     checks them against, is the smaller change that still makes the

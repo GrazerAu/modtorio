@@ -59,6 +59,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from math import ceil, cos, pi, radians, sin
 
+from .cameras import Camera
 from .contract import SHEET_MAX_PX, TILE_PX, Projection, entity_graphics, pixel_axis
 
 # The 20 rows of a belt_animation_set, in Factorio's default index order. The
@@ -263,6 +264,9 @@ class BeltSpec:
     # Tiles an `ending_*` row's own art reaches back past its seam onto the
     # run's last tile, which the packer keeps (`seam_overlap`).
     ending_reach: float = 0.0
+    # The build's camera profile, which `forge.entities.load` stores here from the build id
+    # (`forge.cameras`); None for a spec made outside a build module, which renders as vanilla-45.
+    camera: Camera | None = field(default=None, kw_only=True)
 
     @property
     def flow_period(self) -> float:

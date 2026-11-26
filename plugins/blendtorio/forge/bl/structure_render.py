@@ -55,7 +55,7 @@ from math import cos, radians, sin
 import bpy
 import mathutils
 
-from .. import structure as structmod
+from .. import cameras, structure as structmod
 from .. import sun as sunmod
 from ..contract import EntitySpec
 from . import rig
@@ -71,6 +71,7 @@ def camera(sspec: structmod.StructureSpec, cell: structmod.Cell) -> bpy.types.Ob
     the frame's width in tiles and `sensor_fit` is HORIZONTAL, so one rendered
     pixel is exactly 1/ppt of a tile across.
     """
+    cameras.require_renderable(sspec)
     t = radians(sspec.projection.tilt_deg)
 
     data = bpy.data.cameras.get(rig.CAM) or bpy.data.cameras.new(rig.CAM)
@@ -98,7 +99,7 @@ def apply(sspec: structmod.StructureSpec, spec: EntitySpec,
     """Build or refresh the rig for one cell. Idempotent, FORGE_* only."""
     res = sspec.cell_px(cell)
     rig.world()
-    rig.sun()
+    rig.sun(light=sunmod.of(sspec))
     rig.fill(spec)
     rig.ground(spec)
     rig.render_settings(spec, samples=samples, res=res)

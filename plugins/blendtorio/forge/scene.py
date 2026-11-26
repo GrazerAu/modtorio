@@ -211,9 +211,11 @@ def fill_location(spec: EntitySpec) -> tuple[float, float, float]:
 def ground_size(spec: EntitySpec) -> float:
     """Side of the square shadow catcher: the shadow frame's reach, soft edge and overhang pad,
     plus the dead band."""
-    elevation = sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg)
-    dx, dy = sunmod.ground_offset(spec.model_height, elevation_deg=elevation)
-    blur = sunmod.penumbra(spec.model_height, elevation_deg=elevation) + SHADOW_FRAME_PAD
+    light = sunmod.of(spec)
+    elevation = sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg, sun=light)
+    dx, dy = sunmod.ground_offset(spec.model_height, elevation_deg=elevation, sun=light)
+    blur = (sunmod.penumbra(spec.model_height, elevation_deg=elevation, sun=light)
+            + SHADOW_FRAME_PAD)
     half_x = spec.tiles[0] / 2.0 + abs(dx) + blur
     half_y = spec.tiles[1] / 2.0 + abs(dy) + blur
     return 2.0 * max(half_x, half_y) + 2.0 * GROUND_DEAD_BAND
@@ -337,8 +339,9 @@ def lighting_contract_problems(observed: Mapping, spec: EntitySpec) -> list[str]
         problems.append(f"default sun: {sun.get('type')!r}, standard a SUN lamp named "
                         f"{sunmod.LAMP!r}")
     else:
-        want("sun.direction", sun.get("direction"), list(sunmod.travel()))
-        want("sun.angle_deg", sun.get("angle_deg"), sunmod.SUN_ANGLE)
+        light = sunmod.of(spec)
+        want("sun.direction", sun.get("direction"), list(sunmod.travel(sun=light)))
+        want("sun.angle_deg", sun.get("angle_deg"), sunmod.body_angle(light))
     if fill.get("casts"):
         problems.append("default fill: casts a shadow; only the sun casts")
     if pinned(spec)["lighting"]:

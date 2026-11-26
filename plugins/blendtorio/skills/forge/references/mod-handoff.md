@@ -16,7 +16,15 @@ compute one over its wired `graphics/entity/<entity>/...` files, plus which cons
 tech-companion paths this build's sheets can make stale. A spec whose `id` names a revision sets
 `entity` to the runtime entity name; wiring paths and the hash use it. A single-view build also
 writes `icon-source.png`, base frame 0 with mechanism frame 0 over it, as the icon pipeline's
-input. The consumer owner still decides destination paths, prototype fields, provenance
+input.
+
+Forge renders an item icon only for a build that declares `ITEM` (`forge.item`).
+`forge render <build> --stage item` writes `<output>/<id>/item/`: `icon.png` and one
+`picture-<n>.png` per belt pose, each a 120x64 mip strip, `item.lua` with `icon`, `icon_size` and
+`pictures`, and `item-receipt.json` with each file's sha256. The Lua names
+`__<mod>__/graphics/icons/<id>.png` for the icon and `<id>-<n>.png` for each picture, so the
+consumer copies the strips to those names or edits the Lua to its own. Any other build's icon
+stays the consumer's, from `icon-source.png` or its own pipeline. The consumer owner still decides destination paths, prototype fields, provenance
 vocabulary, whether those icon paths are actually bespoke, checks, versioning and commit shape.
 
 Fluid connections remain consumer prototype behavior. A fixed building body may use rotating

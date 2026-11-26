@@ -35,6 +35,7 @@ BUILDING = "building"
 BELT = "belt"
 STRUCTURE = "structure"
 ROTATED = "rotated"
+ITEM = "item"
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,24 @@ STAGES: tuple[Stage, ...] = (
                "sweep, the per-sheet sidecars.",
           note="The build supplies ROTATED (a RotatedSpec) and "
                "build_rotated(rspec). The MODEL turns, the rig does not."),
+    Stage("item-geometry", builds_scene=True, can_fail=True, renders=False,
+          fails_via="run.py's _item_spec raises SystemExit on a rejected source; "
+                    "forge.bl.item_render.geometry_set raises SystemExit on a rejected spec, a "
+                    "missing pose collection, a stray light or a pose that shows no geometry",
+          asset_class=ITEM,
+          what="Builds every pose of ITEM in a clean scene and checks that it shows geometry "
+               "and adds no light, with no GPU spent.",
+          note="An item build that declares only ITEM runs `source` and `digest` through the "
+               "item path too; its other stages refuse."),
+    Stage("item", builds_scene=True, can_fail=True, renders=True,
+          fails_via="as item-geometry, and the base pass raises on a stray light; "
+                    "scripts/pack_item.py then fails on a strip or fit check",
+          asset_class=ITEM,
+          what="One still per pose through the item camera profile and the review orbit, "
+               "into out/<id>/item/raw/; `forge render --stage item` packs the 120x64 mip "
+               "strips, item.lua, board.png, orbit.png and item-receipt.json.",
+          note="The build supplies ITEM (an ItemSpec) and, for a procedural source, "
+               "build_item(ispec). The camera, light and framing are the engine's."),
 )
 
 BY_NAME = {stage.name: stage for stage in STAGES}

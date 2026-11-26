@@ -68,6 +68,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     "forge.belt": ("BeltSpec", "CrossSection", "seam_edges"),
     "forge.structure": ("StructureSpec", "Cell"),
     "forge.rotated": ("RotatedSpec",),
+    "forge.item": ("ItemSpec", "Pose"),
     # Geometry kit (C8).
     "forge.bl.bm": ("arc_band", "attach", "box", "brick", "brick_ring", "brick_run", "cylinder",
                     "emit", "gear_turns", "log_row", "loft", "loft_rings", "loft_shells",
@@ -169,12 +170,14 @@ INTERNAL: dict[str, str] = {
 in any release; a skill that starts teaching one moves it to `PUBLISHED`."""
 
 BUILD_MODULE = ("SPEC", "build", "BELT", "build_belt", "STRUCTURE", "ROTATED",
-                "CLEARANCE_ALLOW")
+                "CLEARANCE_ALLOW", "CAMERA", "ITEM", "build_item")
 """What a build module defines: `SPEC` and `build(spec)` for a building, `BELT` with
-`build_belt(belt, direction)`, `STRUCTURE`, `ROTATED`, and an optional `CLEARANCE_ALLOW`."""
+`build_belt(belt, direction)`, `STRUCTURE`, `ROTATED`, an optional `CLEARANCE_ALLOW`, an
+optional `CAMERA`, the camera profile that overrides its project's (`forge.cameras`), and `ITEM`
+with `build_item(ispec)` for an item's icon and pictures (`forge.item`) in a module of its own."""
 
 COMMANDS = ("setup", "new", "find", "scene", "inspect", "validate", "render", "run", "verify",
-            "diag", "review", "promote", "status")
+            "diag", "review", "promote", "status", "camera")
 
 CONFIGURATION = {
     "blender": "the Blender executable",

@@ -20,7 +20,7 @@ from pathlib import Path
 import sys
 from types import ModuleType
 
-from . import paths
+from . import cameras, item, paths
 
 PREFIX = "forge_entity_"
 """Module-name prefix of every build, for callers that purge reloaded modules."""
@@ -165,7 +165,11 @@ def register_shared() -> None:
 
 
 def load(name: str, *, reload: bool = False) -> ModuleType:
-    """Import a build. `reload` re-executes one already imported in this process."""
+    """Import a build. `reload` re-executes one already imported in this process.
+
+    Each spec the module declares then carries the build's camera profile (`forge.cameras.stamp`):
+    its `CAMERA`, else its project's `style.json` `camera`, else `vanilla-45`. A spec whose tilt
+    disagrees with that profile raises `forge.cameras.ProfileError`."""
     build = find(name)
     register_shared()
     if build.module in sys.modules and not reload:
@@ -180,6 +184,9 @@ def load(name: str, *, reload: bool = False) -> ModuleType:
     sys.modules[build.module] = module
     try:
         spec.loader.exec_module(module)
+        item.refuse_beside_entity(module, build.id)
+        # The camera resolves from the build id, never from a spec (`forge.cameras`).
+        cameras.stamp(module, build.id)
     except BaseException:
         sys.modules.pop(build.module, None)
         raise

@@ -14,7 +14,7 @@ decisions and accept the result.
 
 | Component | Supported |
 |---|---|
-| Forge engine | 0.4.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
+| Forge engine | 0.5.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
 | Operating system | Windows 10 or 11 |
 | Blender | 5.2 LTS |
 | Python | 3.12 or later, with `numpy` and `Pillow` |
@@ -308,6 +308,62 @@ Forge never writes into a mod. The mod's owner copies the files listed in
 `build-receipt.json` into the mod under that mod's own policy. The route is
 [mod-handoff.md](skills/forge/references/mod-handoff.md).
 
+## An item icon
+
+A modelled item gets its inventory icon and its belt and ground pictures from the `item` render
+class. Every item renders through one camera and one light, so icons from different builds
+match: orthographic at 45 degrees from vertical, lit by the buildings' sun from the west. The
+build chooses only the model, a yaw and an optional collection per pose.
+
+```powershell
+forge new clay-jar --class item --project pottery --mod pottery
+```
+
+This creates `<content>/pottery/clay-jar/` with an empty item master `clay-jar.blend`, a
+`brief.md`, an item `review.json` and `builds/clay-jar.py`, which declares `ITEM`:
+
+```python
+ITEM = ItemSpec(
+    id="clay-jar",
+    mod="pottery",
+    icon=Pose(yaw_deg=-30),
+    pictures=(Pose(yaw_deg=60), Pose(yaw_deg=150, collection="lying")),
+    source=BlendSource("clay-jar.blend", expected_sha256="..."),
+)
+```
+
+`pictures` are the belt and ground poses in Lua order. A pose with a `collection` shows that
+collection of the master alone, such as the jar lying down; a pose without one shows the master
+less every collection another pose names. `scale_as="<item build>"` draws the item at another
+item's pixels per metre, so a smaller item of a family draws smaller. A procedural item declares
+`build_item(ispec)` and no `BlendSource`. An item build declares `ITEM` alone: a module that also
+declares `SPEC`, `BELT`, `STRUCTURE` or `ROTATED` fails to load, so a building's item is its own
+build.
+
+| Command | Does |
+|---|---|
+| `forge render clay-jar --stage item-geometry` | builds every pose and checks it shows geometry, with no GPU |
+| `forge render clay-jar --stage item` | renders each pose at 512 px, frames it and packs the strips |
+| `forge review clay-jar --source <candidate.blend>` | writes an item packet: the board, the orbit sheet, the strips and the receipt |
+| `forge review clay-jar --accept-owner`, `forge promote clay-jar` | accept and promote, as for a building |
+| `forge verify clay-jar --profile production` | runs `source-audit`, `clean-source`, `style-packet`, `render-class`, `source-pin`, `item-strip` and `item-fit` |
+
+`--stage item` writes `<output>/clay-jar/item/`:
+
+| File | What it is |
+|---|---|
+| `icon.png`, `picture-<n>.png` | 120x64 strips of the 64, 32, 16 and 8 px mips at x 0, 64, 96 and 112; the long axis is 62 px on the 64 px mip |
+| `item.lua` | `icon`, `icon_size = 64` and the `pictures` table, with `scale = 0.5, mipmap_count = 4` |
+| `board.png` | every strip at 64, 32 and 16 px on the inventory slot and on a transport belt, beside base icons |
+| `orbit.png` | the icon pose from nine yaws, for review |
+| `item-receipt.json` | the camera, the framing of every pose, the source and declaration digests and each file's sha256 |
+
+An item review needs no vanilla peers or footprint boards. You look at `board.png` and
+`orbit.png` in the packet and decide; acceptance and promotion bind to the packet as they do for
+a building. To hand off, the mod's owner copies `icon.png` to `graphics/icons/<id>.png`, each
+`picture-<n>.png` to `graphics/icons/<id>-<n>.png`, and pastes `item.lua` into the item
+prototype. Forge writes nothing into the mod.
+
 ## Smoke test
 
 `calib-tank` is a calibration cylinder of exactly known size, shipped with the engine:
@@ -320,6 +376,18 @@ It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json
 export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
+
+0.5.0 adds the `item` render class ([An item icon](#an-item-icon)): a build that declares
+`ITEM = ItemSpec(...)` gets a 120x64 mip strip for its icon and each belt picture, its
+`item.lua`, a review board and orbit sheet, and an item review packet that the owner accepts and
+promotes. `forge new --class item` creates an item bundle, and `--tiles` is needed only for a
+building. The built-in `item` camera profile renders every item; no `CAMERA` or `style.json`
+chooses another. The gates gain `source-pin`, `item-strip` and `item-fit`, and a rotated build is
+now classified as rotated. A new project's `style.json` gains an `item` tone band at vanilla's.
+Nothing published broke. The published surface gains `forge.item.ItemSpec` and `Pose`, `ITEM`
+and `build_item` in a build module, `forge new --class` and the `item` and `item-geometry`
+render stages, and `forge new --tiles` is now optional; see
+[Migrating from 0.4 to 0.5](#migrating-from-04-to-05).
 
 0.4.3 tells the skills that a `docs/...`, `tests/...` or `store:` path, or the control
 workspace, names a maintainer's record that does not ship, and the publish refuses a Markdown
@@ -454,6 +522,16 @@ To keep working while you migrate, keep the previous engine: install the earlier
 or point Claude Code at a checkout of that version. Updates never touch your content root, your
 store, your output or `%APPDATA%\Forge\config.toml`. An older content root with only
 `requires_engine = "X.Y.Z"` is read as `>=X.Y.Z` up to the next series.
+
+### Migrating from 0.4 to 0.5
+
+0.5 adds the item render class and changes nothing a 0.4 build uses: declarations, helpers,
+verbs, flags and configuration keys all still work.
+
+- Admit 0.5 in `forge-content.toml`, for example `engine = ">=0.4.0, <0.6.0"`.
+- The review target of an accepted but unpromoted building hashes the engine's `run.py` and
+  `forge/bl/rig.py`, which 0.5 changes. `forge status` reports such a review as not current;
+  review it again before `forge promote`.
 
 ### Migrating from 0.3 to 0.4
 

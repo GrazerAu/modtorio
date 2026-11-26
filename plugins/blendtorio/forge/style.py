@@ -218,9 +218,10 @@ def envelope(measured: list[dict]) -> dict:
 
 def scaffold_profile(project: str, build: str, template: Path = TEMPLATE) -> dict:
     """The style profile `forge new` writes for a project that has none: the project's own
-    prefix, the new build claimed by name, and a building band at vanilla's tone."""
+    prefix, the new build claimed by name, and building and item bands at vanilla's tone."""
     tpl = json.loads(template.read_text(encoding="utf-8"))
     rows = tpl["vanilla_reference"]["building"]
+    items = tpl["vanilla_reference"]["item"]
     return {
         "$comment": "Written by `forge new` from the engine's library/style/project-template.json. "
                     "This project owns it: tune the band to the project's look, add palette "
@@ -236,8 +237,12 @@ def scaffold_profile(project: str, build: str, template: Path = TEMPLATE) -> dic
             "height_over_footprint": tpl["height_over_footprint"],
             "derivation": "The envelope of vanilla_reference.building (forge.style.envelope).",
             "method": tpl["method"],
+        }, "item": {
+            **envelope(items),
+            "derivation": "The envelope of vanilla_reference.item (forge.style.envelope).",
+            "method": tpl["item_method"],
         }},
-        "vanilla_reference": {"building": rows},
+        "vanilla_reference": {"building": rows, "item": items},
     }
 
 

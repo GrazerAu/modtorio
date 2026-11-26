@@ -290,14 +290,11 @@ def _frame_under(spec, stamp: dict | None):
     A `--sun-az` or `--shadow-el` render derived its frame under the override,
     so measuring it in the standard frame puts the origin in the wrong place.
     """
-    saved = (sun.SUN_ELEVATION, sun.SUN_AZIMUTH, sun.SHADOW_ELEVATION)
-    if stamp is not None:
-        sun.override(azimuth_deg=stamp["azimuth_deg"],
-                     shadow_elevation_deg=stamp["elevation_deg"])
-    try:
+    if stamp is None:
         return geometry(spec, "shadow")
-    finally:
-        sun.override(*saved)
+    with sun.overridden(azimuth_deg=stamp["azimuth_deg"],
+                        shadow_elevation_deg=stamp["elevation_deg"]):
+        return geometry(spec, "shadow")
 
 
 def pole_shadow(pole, out: Path) -> tuple[float, float] | None:

@@ -4,6 +4,8 @@
         [--source <candidate.blend>] [--out <file.blend>] [--samples N]
     blender -b --python-exit-code 1 -P scripts/standard_scene.py -- --empty --build clay-kiln
         --tiles 3 3 [--height 1.5] --out <bundle>/clay-kiln.blend
+    blender -b --python-exit-code 1 -P scripts/standard_scene.py -- --empty --item --build jar
+        --out <bundle>/jar.blend
 
 Internal; run it through `forge scene standard`, and `--empty` through `forge new`, which writes
 a new build's first master: the standard rig for the footprint and no model. Otherwise it loads the build's source, or a saved candidate
@@ -37,9 +39,36 @@ from forge.sources import BlendSource, ProceduralSource, paths as source_paths, 
 from forge.views import resolve as resolve_views  # noqa: E402
 
 
+def _empty_item(a: argparse.Namespace) -> int:
+    """A new item master (`forge new --class item`): the item camera, sun, fill and world framed
+    on a 1 m box at the origin, and no model. The render frames every pose on its own subject."""
+    from forge import cameras, item as itemmod, scene as standard
+
+    if not a.out:
+        raise SystemExit("[scene] --empty --item needs --out")
+    out = Path(a.out).resolve()
+    if out.exists():
+        raise SystemExit(f"[scene] refusing to replace {out}")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    camera = cameras.ITEM.camera
+    values = standard.engine_defaults()
+    corners = [(x, y, z) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (0.0, 1.0)]
+    rig.world(values=values)
+    rig.sun(light=camera.sun, values=values)
+    rig.item_fill((0.0, 0.0, 0.5), 1.0, values=values)
+    rig.render_settings(None, samples=a.samples, res=(itemmod.RESOLUTION, itemmod.RESOLUTION))
+    rig.item_camera(corners, 0.0, camera.tilt_deg, itemmod.MARGIN)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(out))
+    print(f"[scene] {a.build}: empty item scene written to {out}")
+    return 0
+
+
 def _empty(a: argparse.Namespace) -> int:
     from forge.contract import EntitySpec
 
+    if a.item:
+        return _empty_item(a)
     if not a.tiles or not a.out:
         raise SystemExit("[scene] --empty needs --tiles W D and --out")
     out = Path(a.out).resolve()
@@ -64,6 +93,7 @@ def main() -> int:
     ap.add_argument("--empty", action="store_true", help="no source: the rig alone, for a new master")
     ap.add_argument("--tiles", type=int, nargs=2, metavar=("W", "D"))
     ap.add_argument("--height", type=float, default=1.0)
+    ap.add_argument("--item", action="store_true", help="with --empty: an item master")
     a = ap.parse_args(tail)
     if a.empty:
         return _empty(a)

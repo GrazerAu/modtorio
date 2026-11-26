@@ -76,7 +76,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         print(json.dumps([_row(g) for g in rows], indent=2))
         return 0
     for gate in rows:
-        classes = "" if set(gate.classes) == set(gates.ALL_CLASSES) \
+        classes = "" if set(gate.classes) == set(gates.ENTITY_CLASSES) \
             else f"  [{'/'.join(gate.classes)} only]"
         print(f"{gate.key:<17} {gate.profile:<11} {gate.enforcement:<12} {gate.interpreter:<8} "
               f"{gate.title}{classes}")

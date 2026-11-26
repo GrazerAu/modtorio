@@ -1,7 +1,7 @@
-"""Re-sample a project's `building` band off vanilla 2.0 machines.
+"""Re-sample a project's `building` or `item` band off vanilla.
 
     python scripts/vanilla_band.py
-    python scripts/vanilla_band.py [--data <Factorio data dir>]
+    python scripts/vanilla_band.py [--data <Factorio data dir>] [--class building|item]
 
 Frame 0 of each crafting machine's main body sprite, measured with
 `tone.measure`, the same method `tone.py` applies to a rendered build. The
@@ -14,6 +14,9 @@ centrifuge, are left out: one layer of them is not the machine.
 Each row also carries `overhang_tile_rows`, the measure `tone.py` caps a
 build's height with: the art above the footprint's north edge by area, placed
 from the machine's tiles and its prototype's shift.
+
+`--class item` measures the 64 px mip of each icon in `ITEMS` the same way, the mip an item
+strip (`forge.item`) carries at x 0, so a modelled item's icon is judged at the size it ships.
 """
 from __future__ import annotations
 
@@ -50,6 +53,24 @@ MACHINES = (
 PPT = 64.0
 GAME_PX = 32.0
 
+ITEMS = (
+    ("wooden-chest", "base/graphics/icons/wooden-chest.png"),
+    ("iron-chest", "base/graphics/icons/iron-chest.png"),
+    ("pipe", "base/graphics/icons/pipe.png"),
+    ("barrel", "base/graphics/icons/fluid/barreling/empty-barrel.png"),
+    ("iron-gear-wheel", "base/graphics/icons/iron-gear-wheel.png"),
+    ("engine-unit", "base/graphics/icons/engine-unit.png"),
+    ("burner-inserter", "base/graphics/icons/burner-inserter.png"),
+    ("stone-furnace", "base/graphics/icons/stone-furnace.png"),
+    ("repair-pack", "base/graphics/icons/repair-pack.png"),
+    ("battery", "base/graphics/icons/battery.png"),
+)
+"""(item, icon under the data directory). Each is a 120x64 mip strip; the band reads its 64 px
+mip. Solid modelled items. Left out, as split machines are from the building band: icons of
+thin frames, such as the small electric pole, whose median is the background showing through,
+and of lamps, whose lens is the light and not a material."""
+ICON_PX = 64
+
 
 def rows(data: Path) -> list[dict]:
     out = []
@@ -66,11 +87,37 @@ def rows(data: Path) -> list[dict]:
     return out
 
 
+def item_rows(data: Path) -> list[dict]:
+    """Each `ITEMS` icon's 64 px mip, measured with `tone.measure`."""
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for item, icon in ITEMS:
+            crop = Path(tmp) / f"{item}.png"
+            with Image.open(data / icon) as strip:
+                strip.convert("RGBA").crop((0, 0, ICON_PX, ICON_PX)).save(crop)
+            row = measure(crop)
+            out.append({"item": item, **{k: round(row[k], 4 if k == "hot_saturated" else 3
+                                                    if k == "saturation" else 1)
+                                         for k in ("median", "p5", "p95", "saturation",
+                                                   "hot_saturated")}})
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--data", type=Path, default=None,
                     help="the Factorio data directory; default: the configured one (forge.paths)")
+    ap.add_argument("--class", dest="asset_class", choices=("building", "item"),
+                    default="building")
     args = ap.parse_args()
+    if args.asset_class == "item":
+        measured = item_rows(args.data or paths.factorio_data())
+        for row in measured:
+            print(f"{row['item']:22s} median {row['median']:5.1f}  p5 {row['p5']:5.1f}  "
+                  f"p95 {row['p95']:6.1f}  saturation {row['saturation']:.3f}  "
+                  f"hot_saturated {row['hot_saturated']:.4f}")
+        print("band  " + "  ".join(f"{k} {v}" for k, v in envelope(measured).items()))
+        return
     measured = rows(args.data or paths.factorio_data())
     for row in measured:
         print(f"{row['entity']:22s} median {row['median']:5.1f}  p5 {row['p5']:5.1f}  "

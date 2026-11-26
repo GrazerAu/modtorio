@@ -1,6 +1,7 @@
 {
-  "$comment": "The profile `forge new` writes to <content>/<project>/style.json when a project has none (forge.style.scaffold_profile). Its building band is the rounded envelope of these vanilla rows (forge.style.envelope), so a new project starts at vanilla's tone; the project then owns and tunes its copy.",
+  "$comment": "The profile `forge new` writes to <content>/<project>/style.json when a project has none (forge.style.scaffold_profile). Its building and item bands are the rounded envelopes of these vanilla rows (forge.style.envelope), so a new project starts at vanilla's tone; the project then owns and tunes its copy.",
   "method": "Frame 0 of each machine's main body sprite, measured with tone.measure: opaque pixels (alpha over 8), Rec.709 luma 0-255, saturation as the mean over pixels with luma over 12, and hot_saturated as the share of those same pixels with HSV value over 0.75 and HSV saturation over 0.6. `python scripts/vanilla_band.py` reproduces the rows. Machines whose body is split over several layers, such as the centrifuge, are left out.",
+  "item_method": "The 64 px mip of each base 2.1.25 item icon in scripts/vanilla_band.py ITEMS, measured with tone.measure as the building rows are: the mip an item strip carries at x 0 (forge.item). `python scripts/vanilla_band.py --class item` reproduces the rows. Icons of thin frames and of lamps are left out.",
   "vanilla_reference": {
     "building": [
       {
@@ -74,6 +75,88 @@
         "p95": 139.1,
         "saturation": 0.494,
         "hot_saturated": 0.0038
+      }
+    ],
+    "item": [
+      {
+        "item": "wooden-chest",
+        "median": 83.5,
+        "p5": 29.6,
+        "p95": 203.6,
+        "saturation": 0.664,
+        "hot_saturated": 0.1614
+      },
+      {
+        "item": "iron-chest",
+        "median": 72.9,
+        "p5": 25.5,
+        "p95": 192.3,
+        "saturation": 0.321,
+        "hot_saturated": 0.0
+      },
+      {
+        "item": "pipe",
+        "median": 64.6,
+        "p5": 0.0,
+        "p95": 191.9,
+        "saturation": 0.393,
+        "hot_saturated": 0.0
+      },
+      {
+        "item": "barrel",
+        "median": 95.9,
+        "p5": 29.0,
+        "p95": 206.8,
+        "saturation": 0.013,
+        "hot_saturated": 0.0
+      },
+      {
+        "item": "iron-gear-wheel",
+        "median": 74.2,
+        "p5": 15.9,
+        "p95": 210.7,
+        "saturation": 0.078,
+        "hot_saturated": 0.0
+      },
+      {
+        "item": "engine-unit",
+        "median": 72.6,
+        "p5": 15.1,
+        "p95": 202.3,
+        "saturation": 0.271,
+        "hot_saturated": 0.0196
+      },
+      {
+        "item": "burner-inserter",
+        "median": 70.0,
+        "p5": 11.5,
+        "p95": 220.9,
+        "saturation": 0.082,
+        "hot_saturated": 0.0
+      },
+      {
+        "item": "stone-furnace",
+        "median": 86.5,
+        "p5": 11.2,
+        "p95": 205.3,
+        "saturation": 0.482,
+        "hot_saturated": 0.072
+      },
+      {
+        "item": "repair-pack",
+        "median": 156.5,
+        "p5": 30.2,
+        "p95": 236.4,
+        "saturation": 0.241,
+        "hot_saturated": 0.0667
+      },
+      {
+        "item": "battery",
+        "median": 65.7,
+        "p5": 18.9,
+        "p95": 190.4,
+        "saturation": 0.279,
+        "hot_saturated": 0.0531
       }
     ]
   },

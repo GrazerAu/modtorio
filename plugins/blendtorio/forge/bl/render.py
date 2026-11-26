@@ -412,7 +412,9 @@ def _pass(name: str, spec: EntitySpec):
 @contextmanager
 def _shadow_sun(spec: EntitySpec):
     """Repoint the renderer-owned sun to the shadow elevation and disc for the shadow pass."""
-    elevation = sunmod.resolve_shadow_elevation(getattr(spec, "shadow_sun_elevation_deg", None))
+    light = sunmod.of(spec)
+    elevation = sunmod.resolve_shadow_elevation(getattr(spec, "shadow_sun_elevation_deg", None),
+                                                sun=light)
     sun = bpy.data.objects.get(rig.SUN)
     if sun is None or sun.type != "LIGHT" or sun.data.type != "SUN":
         raise ValueError("shadow elevation requires the renderer-owned sun light")
@@ -426,7 +428,7 @@ def _shadow_sun(spec: EntitySpec):
         sun.rotation_mode = "QUATERNION"
         sun.rotation_quaternion = mathutils.Vector(
             sunmod.travel(elevation_deg=elevation)).to_track_quat("-Z", "Y")
-        sun.data.angle = radians(sunmod.SHADOW_SUN_ANGLE)
+        sun.data.angle = radians(sunmod.shadow_angle(light))
         yield
     finally:
         sun.data.angle = angle

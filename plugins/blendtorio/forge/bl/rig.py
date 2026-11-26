@@ -23,6 +23,7 @@ import os
 import bpy
 import mathutils
 
+from .. import cameras
 from .. import scene as standard
 from .. import sun as sunmod
 from . import gpu_queue
@@ -99,6 +100,7 @@ def camera(spec: EntitySpec, yaw_deg: float = 0.0,
     in this repo reads Object coordinates, so turning the objects would
     re-texture the building and you would be reviewing something else.
     """
+    cameras.require_renderable(spec)
     g = geometry(spec, pass_name)
     t = radians(spec.projection.tilt_deg)
 
@@ -147,6 +149,7 @@ def sun(
     azimuth_deg: float | None = None,
     yaw_deg: float = 0.0,
     values: dict | None = None,
+    light: sunmod.Sun | None = None,
 ) -> bpy.types.Object:
     """Key light. Direction is set from a vector, never from hand-typed eulers.
 
@@ -165,10 +168,11 @@ def sun(
     untouched. Leave it at 0 for anything that ships.
 
     `values` are the effective scene defaults (`forge.scene.defaults`), the
-    engine's when None; they set the key's strength and colour.
+    engine's when None; they set the key's strength and colour. `light` is the
+    spec's camera sun (`forge.sun.of`); None lights with `vanilla-45`'s.
     """
     d = values or standard.engine_defaults()
-    elevation_deg = (sunmod.SUN_ELEVATION if elevation_deg is None
+    elevation_deg = (sunmod.body_elevation(light) if elevation_deg is None
                      else elevation_deg)
     azimuth_deg = (sunmod.SUN_AZIMUTH if azimuth_deg is None
                    else azimuth_deg) + yaw_deg
@@ -177,7 +181,7 @@ def sun(
     data.name = SUN
     data.type = "SUN"
     data.energy = d["sun_strength"]
-    data.angle = radians(sunmod.SUN_ANGLE)
+    data.angle = radians(sunmod.body_angle(light))
     data.color = d["sun_color"]
 
     direction = mathutils.Vector(sunmod.travel(elevation_deg, azimuth_deg))
@@ -227,6 +231,76 @@ def fill(spec: EntitySpec, yaw_deg: float = 0.0,
     direction = mathutils.Vector((0.0, 0.0, 0.0)) - mathutils.Vector(ob.location)
     ob.rotation_mode = "QUATERNION"
     ob.rotation_quaternion = direction.to_track_quat("-Z", "Y")
+    return ob
+
+
+def item_camera(points, yaw_deg: float, tilt_deg: float,
+                margin: float) -> tuple[bpy.types.Object, dict]:
+    """The item path of `camera` (`forge.item`): orthographic at `tilt_deg` from vertical, swung
+    `yaw_deg` about world Z like `camera`'s yaw, and fitted to the subject's projected box rather
+    than pinned to a footprint, with `margin` of the frame empty on each side.
+
+    `points` are the subject's evaluated world vertices. The frame is square, as the item still
+    is, and centred on the box's projection; the camera sits `CAMERA_DISTANCE` behind the box
+    centre along the view axis. Returns the camera and its framing record."""
+    data = bpy.data.cameras.get(CAM) or bpy.data.cameras.new(CAM)
+    data.name = CAM
+    data.type = "ORTHO"
+    data.sensor_fit = "HORIZONTAL"
+    data.clip_start = standard.CLIP_START
+    data.clip_end = standard.CLIP_END
+    data.shift_x = 0.0
+    data.shift_y = 0.0
+    ob = _obj(CAM, data)
+    ob.data = data
+    ob.rotation_mode = "XYZ"
+    ob.rotation_euler = (radians(tilt_deg), 0.0, radians(yaw_deg))
+    basis = ob.rotation_euler.to_matrix()
+    right = basis @ mathutils.Vector((1.0, 0.0, 0.0))
+    up = basis @ mathutils.Vector((0.0, 1.0, 0.0))
+    back = basis @ mathutils.Vector((0.0, 0.0, 1.0))
+    points = [mathutils.Vector(p) for p in points]
+    us = [p.dot(right) for p in points]
+    vs = [p.dot(up) for p in points]
+    lo = mathutils.Vector([min(p[i] for p in points) for i in range(3)])
+    hi = mathutils.Vector([max(p[i] for p in points) for i in range(3)])
+    centre = (lo + hi) / 2.0
+    u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
+    span = max(u1 - u0, v1 - v0)
+    ortho = span * (1.0 + 2.0 * margin)
+    data.ortho_scale = ortho
+    ob.location = (right * (u0 + u1) / 2.0 + up * (v0 + v1) / 2.0
+                   + back * (centre.dot(back) + standard.CAMERA_DISTANCE))
+    bpy.context.scene.camera = ob
+    return ob, {"ortho_scale": ortho, "projected_span": [u1 - u0, v1 - v0],
+                "box_min": list(lo), "box_max": list(hi),
+                "toward_camera": list(back.normalized())}
+
+
+def item_fill(centre, side: float, yaw_deg: float = 0.0,
+              values: dict | None = None) -> bpy.types.Object:
+    """The item path of `fill`: the subject's box in place of the footprint. Size and offset
+    scale with the box's longer horizontal side `side` as they scale with a footprint's longer
+    side, and the power with `side` squared, so the subject's centre gets the light a 1x1
+    building's footprint gets at any model size (`docs/evidence/item-render-trial/README.md`).
+    It casts no shadow, as `fill` does not."""
+    d = values or standard.engine_defaults()
+    data = bpy.data.lights.get(FILL) or bpy.data.lights.new(FILL, type="AREA")
+    data.name = FILL
+    data.type = "AREA"
+    data.energy = d["fill_strength"] * side * side
+    data.size = side * standard.FILL_SIZE
+    data.color = d["fill_color"]
+    for owner in (data, getattr(data, "cycles", None)):
+        for attr in ("use_shadow", "cast_shadow"):
+            if owner is not None and hasattr(owner, attr):
+                setattr(owner, attr, False)
+    ob = _obj(FILL, data)
+    ob.data = data
+    offset = _yaw(mathutils.Vector(standard.FILL_OFFSET) * side, yaw_deg)
+    ob.location = mathutils.Vector(centre) + offset
+    ob.rotation_mode = "QUATERNION"
+    ob.rotation_quaternion = (-offset).to_track_quat("-Z", "Y")
     return ob
 
 
@@ -355,12 +429,13 @@ def validate_preserved_sun(spec: EntitySpec, pass_name: str = "base") -> None:
         raise ValueError("preserved source lighting requires scene light 'FORGE_Sun' of type SUN")
     key = key.evaluated_get(bpy.context.evaluated_depsgraph_get())
     direction = (key.matrix_world.to_3x3() @ mathutils.Vector((0.0, 0.0, -1.0))).normalized()
-    elevation = (sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg)
-                 if pass_name == "shadow" else sunmod.SUN_ELEVATION)
+    light = sunmod.of(spec)
+    elevation = (sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg, sun=light)
+                 if pass_name == "shadow" else sunmod.body_elevation(light))
     expected = mathutils.Vector(sunmod.travel(elevation_deg=elevation))
     if (direction - expected).length > 1e-5:
         raise ValueError("preserved source sun direction differs from the calibrated Forge sun")
-    angle = sunmod.SHADOW_SUN_ANGLE if pass_name == "shadow" else sunmod.SUN_ANGLE
+    angle = sunmod.shadow_angle(light) if pass_name == "shadow" else sunmod.body_angle(light)
     if not isclose(key.data.angle, radians(angle), abs_tol=1e-6):
         raise ValueError("preserved source sun angle differs from the calibrated Forge sun disc")
 
@@ -424,7 +499,7 @@ def _thread_override() -> int | None:
     return int(value)
 
 
-def render_settings(spec: EntitySpec, samples: int = 128,
+def render_settings(spec: EntitySpec | None, samples: int = 128,
                     res: tuple[int, int] | None = None) -> None:
     """Cycles on the GPU, transparent film, fixed seed.
 
@@ -436,9 +511,12 @@ def render_settings(spec: EntitySpec, samples: int = 128,
     footprint plus margins -- everything else here (engine, film, colour
     management, GPU) is identical for a belt and must not be forked. Leave it
     None on the building path; the contract is then the only source of the
-    resolution, which is the rule that outranks everything.
+    resolution, which is the rule that outranks everything. The item path has no
+    `EntitySpec`: it passes None and its still's `res` (`forge.item`).
     """
-    g = geometry(spec)
+    if spec is None and not res:
+        raise ValueError("render_settings needs an EntitySpec or a resolution")
+    g = geometry(spec) if spec is not None else None
     scene = bpy.context.scene
     r = scene.render
     _device_override()
@@ -589,7 +667,7 @@ def apply(spec: EntitySpec, samples: int = 128, yaw_deg: float = 0.0,
         world(**values)
     camera(spec, yaw_deg=yaw_deg)
     if spec.source_lighting == "forge":
-        sun(yaw_deg=yaw_deg, **values)
+        sun(yaw_deg=yaw_deg, light=sunmod.of(spec), **values)
         fill(spec, yaw_deg=yaw_deg, **values)
     ground(spec)
     render_settings(spec, samples=samples)

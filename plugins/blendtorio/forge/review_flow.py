@@ -886,6 +886,9 @@ def critique_review(build: str, critique_path: Path, packet: Path | None = None,
     and blocks none. It refuses a packet whose manifest, candidate bytes or evidence changed
     after it was prepared, as a native capture does."""
     import datetime
+    if _item_build(build):
+        from . import item_review
+        return item_review.critique_review(build, critique_path, packet, when)
     spec = entities.load(build).SPEC
     review_root = (paths.out_dir(spec.id) / "review").resolve()
     # An explicit folder is refused before the critique is read: a preview or other folder outside
@@ -1761,7 +1764,13 @@ def review(build: str, source: Path, *, form: bool = False) -> dict:
     target. Every Blender run reads a snapshot of the candidate (`_snapshot`), removed when the
     review ends, so the modeller can keep saving the candidate meanwhile; the packet's
     `source.blend` is the snapshot. The result, `findings.json` and the manifest carry the
-    seconds each stage took and waited for the GPU (`_Stages.record`)."""
+    seconds each stage took and waited for the GPU (`_Stages.record`). An item build reviews
+    through `forge.item_review`."""
+    if _item_build(build):
+        from . import item_review
+        if form:
+            raise item_review.refuse("forge review --form")
+        return item_review.review(build, source)
     with _Stages() as clock:
         module = entities.load(build)
         spec = module.SPEC
@@ -2061,6 +2070,9 @@ def preview(build: str, source: Path) -> dict:
 
     With `review.json` `supplied_geometry`, it first runs the review's supplied geometry check
     (`_supplied_check`): the result gains its `supplied_geometry` record and `findings`."""
+    if _item_build(build):
+        from . import item_review
+        raise item_review.refuse("forge review --preview")
     with _Stages() as clock:
         module = entities.load(build)
         spec = module.SPEC
@@ -2136,22 +2148,43 @@ def _outline(spec, peers: list[dict], folder: Path) -> dict:
     return row
 
 
+def _item_build(build: str) -> bool:
+    """Whether `build` declares only `ITEM`, so it reviews through `forge.item_review`."""
+    from .item import item_only
+    return item_only(entities.load(build))
+
+
 def promote(build: str) -> dict:
+    if _item_build(build):
+        from . import item_review
+        return item_review.promote(build)
     spec = entities.load(build).SPEC
     state = read_state(build)
+    accepted, _ = _accepted_review(build, state)
+    if target_identity(build, spec) != accepted["target"]:
+        raise ValueError("review target changed before promotion")
+    return _promote_pin(build, spec.source, state, accepted)
+
+
+def _accepted_review(build: str, state: dict) -> tuple[dict, str]:
+    """The build's accepted review and who accepted it. Raises ValueError when there is none."""
     accepted = state.get("accepted")
     if not accepted or accepted.get("build") != build:
         raise ValueError("no accepted review for this build")
     accepted_by = accepted.get("by", "native")
     if accepted_by not in ACCEPTED_BY:
         raise ValueError(f"unknown acceptance kind {accepted_by!r}")
-    if target_identity(build, spec) != accepted["target"]:
-        raise ValueError("review target changed before promotion")
+    return accepted, accepted_by
+
+
+def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
+    """Copy the accepted candidate over the master `source` names and rewrite the adapter's one
+    pin to it, restoring both if either write fails. The caller has checked the review target."""
+    accepted_by = accepted.get("by", "native")
     candidate = paths.resolve(paths.record_base(build), state["accepted_source"])
     if sha256(candidate) != accepted["source_sha256"]:
         raise ValueError("accepted candidate bytes changed")
     adapter = entities.find(build).path
-    source = spec.source
     if not isinstance(source, BlendSource) or not adapter.is_file():
         raise ValueError("promotion requires a file adapter and one saved BlendSource")
     old = source.expected_sha256.upper()
@@ -2225,6 +2258,9 @@ def pixel_records(spec, out: Path, indices) -> dict:
 
 def capture_review(build: str, capture_path: Path) -> dict:
     """Ingest the operational agent's captured native terminal result."""
+    if _item_build(build):
+        from . import item_review
+        raise item_review.refuse("a native G1-G9 capture")
     spec = entities.load(build).SPEC
     capture = json.loads(capture_path.read_text(encoding="utf-8"))
     packet = Path(capture["packet"]).resolve()
@@ -2352,6 +2388,9 @@ def accept_owner(build: str, packet: Path | None = None, when: str | None = None
     (asset-release-gate.md). It refuses a packet whose candidate bytes or review target changed
     after it was prepared."""
     import datetime
+    if _item_build(build):
+        from . import item_review
+        return item_review.accept_owner(build, packet, when)
     spec = entities.load(build).SPEC
     config = _config(build)
     review_root = (paths.out_dir(spec.id) / "review").resolve()
@@ -2434,6 +2473,9 @@ def status(build: str, consumer: Path | None = None) -> dict:
     bytes and, given `consumer`, the sheets copied into that folder (`forge.workflow.handoff`).
     """
     from .workflow import handoff
+    if _item_build(build):
+        from . import item_review
+        return item_review.status(build)
     found = entities.find(build)
     spec = entities.load(build).SPEC
     root = entities.source_root(build)
@@ -2487,6 +2529,9 @@ def accept_expert(build: str, when: str | None = None) -> dict:
     reasons left and not recorded."""
     import datetime
     from . import finish as ff
+    if _item_build(build):
+        from . import item_review
+        raise item_review.refuse("forge review --accept-expert")
     spec = entities.load(build).SPEC
     out, bundle = paths.out_dir(spec.id), paths.bundle_dir(build)
     if bundle is None:

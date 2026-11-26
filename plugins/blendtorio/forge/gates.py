@@ -129,7 +129,15 @@ PROFILES = (PRODUCTION, EXPERT, MAINTAINER)
 BUILDING = "building"
 BELT = "belt"
 STRUCTURE = "structure"
-ALL_CLASSES = (BUILDING, BELT, STRUCTURE)
+ROTATED = "rotated"
+ITEM = "item"
+ALL_CLASSES = (BUILDING, BELT, STRUCTURE, ROTATED, ITEM)
+"""Every render class (`forge.render_classes.CLASSES`), in the order `classes_of` reports them."""
+ENTITY_CLASSES = (BUILDING, BELT, STRUCTURE)
+"""The classes a gate applies to unless it names its own. A rotated build runs only the gates
+that name it, as before it was classified; an item build runs the item gates and those that name
+it (`ITEM_GATES`)."""
+WITH_ITEM = ENTITY_CLASSES + (ITEM,)
 
 
 def packet_asset_class(build: str) -> str | None:
@@ -274,7 +282,7 @@ class Gate:
     measures: str
     argv: Callable[[Context], list[str]]
     profile: str = PRODUCTION
-    classes: tuple[str, ...] = ALL_CLASSES
+    classes: tuple[str, ...] = ENTITY_CLASSES
     needs: tuple[str, ...] = ()
     note: str = ""
     unenforced_marker: str = ""
@@ -361,6 +369,7 @@ MODEL_GATES: tuple[Gate, ...] = (
                  "errors; repeated literal calls, big object loops and a material "
                  "factory in a loop are warnings.",
         argv=_script("audit_build.py"),
+        classes=WITH_ITEM,
         note="Errors fail. Warnings fail only under --strict, which this "
              "owner does not pass, so a warning never blocks through here.",
     ),
@@ -548,6 +557,7 @@ MODEL_GATES: tuple[Gate, ...] = (
                  "produce the same evaluated-geometry digest.",
         argv=_blender_stage("digest"),
         concurrent=True,
+        classes=WITH_ITEM,
         note="BRIEF s7's acceptance gate. Catches a build that only works "
              "because of live-session state, and construction that is not "
              "deterministic. Run through run_clean_source(), not directly.",
@@ -696,6 +706,7 @@ MODEL_GATES: tuple[Gate, ...] = (
         argv=lambda ctx: [system_python(),
                           str(ROOT / "scripts" / "style.py"), "check", ctx.build],
         unenforced_marker="NO_PACKET",
+        classes=WITH_ITEM,
         note="Reports STYLE_PACKET_STALE when the profile moved underneath the "
              "packet -- a compiled packet can go stale exactly as STYLE.md did "
              "(BRIEF s4.1). A packet is conditional context, so a build with "
@@ -730,6 +741,7 @@ RENDER_GATES: tuple[Gate, ...] = (
         argv=lambda ctx: [system_python(),
                           str(ROOT / "scripts" / "render_class.py"),
                           "check", ctx.build],
+        classes=WITH_ITEM,
         note="BRIEF s1.3: a build declares what it IS -- footprint, frames, "
              "passes, directions -- and forge-render interprets it. `scale` and "
              "`shift` are derived in closed form from a camera pinned to the "
@@ -848,7 +860,55 @@ RENDER_GATES: tuple[Gate, ...] = (
     ),
 )
 
-GATES: tuple[Gate, ...] = MODEL_GATES + RENDER_GATES
+ITEM_GATES: tuple[Gate, ...] = (
+    Gate(
+        key="source-pin",
+        title="Item source and its pin",
+        sets=(MODEL,),
+        interpreter="blender",
+        enforcement=BLOCKING,
+        measures="The item's source resolves: a BlendSource's master matches its "
+                 "expected_sha256, and every pose loads with its linked files and "
+                 "images present.",
+        argv=_blender_stage("source"),
+        concurrent=True,
+        classes=(ITEM,),
+        note="`run.py --stage source` through the item path, as a building's source "
+             "is checked by its own source stage. Promotion needs the pin too "
+             "(forge promote).",
+    ),
+    Gate(
+        key="item-strip",
+        title="Item strips",
+        sets=(RENDER,),
+        interpreter="system",
+        enforcement=BLOCKING,
+        measures="Every strip is 120x64 with no empty mip, and no subject pixel, by "
+                 "alpha above 2 of 255, touches the 64 px mip's frame edge.",
+        argv=_script("pack_item.py", "--check", "strip"),
+        classes=(ITEM,),
+        note="Reads the strips on disk, not the receipt; run `forge render <build> "
+             "--stage item` first.",
+    ),
+    Gate(
+        key="item-fit",
+        title="Item icon fit",
+        sets=(RENDER,),
+        interpreter="system",
+        enforcement=CONDITIONAL,
+        measures="The icon's long axis on the 64 px mip, by alpha above 2 of 255, "
+                 "is 62 px within 1.",
+        argv=_script("pack_item.py", "--check", "fit"),
+        classes=(ITEM,),
+        unenforced_marker="SCALE_AS",
+        note="An item with scale_as takes its pixels per metre from the named "
+             "build and is capped at the fit, so its long axis is the family's and "
+             "this gate reports NOT-ENFORCED.",
+    ),
+)
+"""The item class's own gates (`forge.item`)."""
+
+GATES: tuple[Gate, ...] = MODEL_GATES + RENDER_GATES + ITEM_GATES
 BY_KEY = {gate.key: gate for gate in GATES}
 
 assert len(BY_KEY) == len(GATES), "duplicate gate key"
@@ -856,7 +916,8 @@ assert len(BY_KEY) == len(GATES), "duplicate gate key"
 
 # ------------------------------------------------------------- build classes
 
-SPEC_CLASSES = {"EntitySpec": BUILDING, "BeltSpec": BELT, "StructureSpec": STRUCTURE}
+SPEC_CLASSES = {"EntitySpec": BUILDING, "BeltSpec": BELT, "StructureSpec": STRUCTURE,
+                "RotatedSpec": ROTATED, "ItemSpec": ITEM}
 """The declaration types, by constructor name, and the render class each gives a build."""
 
 
@@ -887,7 +948,7 @@ def classes_of(build: str) -> tuple[str, ...]:
             if isinstance(node, ast.Call) and _callee(node.func) in SPEC_CLASSES:
                 found.add(SPEC_CLASSES[_callee(node.func)])
         found |= _imported_classes(path, tree, shared, trees)
-    return tuple(c for c in (BUILDING, BELT, STRUCTURE) if c in found)
+    return tuple(c for c in ALL_CLASSES if c in found)
 
 
 def _parsed(path: Path, trees: dict):

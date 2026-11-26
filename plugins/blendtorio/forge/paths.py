@@ -51,6 +51,8 @@ CONTENT_PREFIX = "<content>/"
 """How a recorded or cited path names a file in the content root, wherever that root is."""
 _TEXTURES = "textures"
 """The content root's texture-set folder; never a project."""
+_CAMERAS = "cameras"
+"""The content root's camera-profile folder (`forge.cameras`); never a project."""
 FLAGS: dict[str, str] = {}
 """Roots given as command flags; `configure` sets them."""
 
@@ -443,7 +445,7 @@ def _projects(root: Path | None) -> list[Path]:
     if root is None or not root.is_dir():
         return []
     return [p for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith(("_", "."))
-            and p.name != _TEXTURES]
+            and p.name not in (_TEXTURES, _CAMERAS)]
 
 
 def _project_dirs():

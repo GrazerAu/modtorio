@@ -1,7 +1,8 @@
 """`forge setup`: find what Forge needs on this machine, report readiness and write the user config.
 
-Export readiness: Blender 5.2, numpy and Pillow in the Python running Forge, and the store,
-output and content roots. Setup writes those roots, plus any Blender, Factorio data or MCP
+Export readiness: Blender 5.2, numpy and Pillow in the Python running Forge, the store,
+output and content roots, and the camera profiles: every `<content>/cameras/*.toml` parses and
+every project's `style.json` `camera` names a profile (`forge.cameras.problems`). Setup writes those roots, plus any Blender, Factorio data or MCP
 registration path given as a flag or found in a standard install folder, to the user config
 (`paths.config_file`). Every root it writes lies outside the engine, because an installed
 plugin's folder is replaced on every update.
@@ -150,7 +151,24 @@ def plan(existing: dict) -> tuple[dict[str, str], list[Item]]:
         else:
             items.append(Item(name, None, "optional",
                               "review against vanilla peers needs it; run `forge --factorio-data <dir> setup`"))
+    items.append(_cameras())
     return values, items
+
+
+def _cameras() -> Item:
+    """Every camera profile and every project's choice of one (`forge.cameras`)."""
+    from . import cameras
+
+    try:
+        problems = cameras.problems()
+        count = len(cameras.available())
+    except (paths.ContentRootError, OSError) as error:
+        return Item("cameras", None, "missing", str(error))
+    if problems:
+        return Item("cameras", f"{len(problems)} problem(s)", "missing",
+                    "\n          ".join(problems))
+    return Item("cameras", f"{count} profile(s)", "ok",
+                "every profile parses and every project's choice resolves")
 
 
 def _toml(values: dict[str, str], tables: dict[str, dict] | None = None) -> str:

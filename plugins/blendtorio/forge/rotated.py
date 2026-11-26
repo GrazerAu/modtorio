@@ -84,6 +84,7 @@ from dataclasses import dataclass, field, replace
 from math import cos, hypot, radians, sin
 
 from . import sun as sunmod
+from .cameras import Camera
 from .contract import (CONTRACT_VERSION, DIRECTION_YAW, SHEET_MAX_PX, TILE_PX,
                        Margins, Projection, entity_graphics, pixel_axis)
 
@@ -468,6 +469,9 @@ class RotatedSpec:
     source_frame_range: tuple[int, int] | None = None
     cycle_travel_tiles: float | None = None
     cells: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] | None = None
+    # The build's camera profile, which `forge.entities.load` stores here from the build id
+    # (`forge.cameras`); None for a spec made outside a build module, which renders as vanilla-45.
+    camera: Camera | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         # A mapping from the declaration, or the stored pairs back from `replace`.
@@ -588,7 +592,8 @@ def shadow_envelope(spec: RotatedSpec) -> Envelope:
     a few pixels at this reach and lands inside the margins.
     """
     p = spec.projection
-    dx, dy = sunmod.ground_offset(spec.model_height - min(0.0, spec.model_floor))
+    dx, dy = sunmod.ground_offset(spec.model_height - min(0.0, spec.model_floor),
+                                  sun=sunmod.of(spec))
     us: list[float] = []
     ys: list[float] = []
     for yaw in spec.yaws():
@@ -679,7 +684,7 @@ def frame_stamp(frame: RotatedFrame, spec: RotatedSpec | None = None) -> dict:
         "res": [frame.res_x, frame.res_y],
         "ortho_scale": frame.ortho_scale,
         "centre": [frame.u_centre, frame.v_centre],
-        "sun": sunmod.pass_sun(frame.pass_name),
+        "sun": sunmod.pass_sun(frame.pass_name, sun=sunmod.of(spec)),
     }
     if spec is not None and spec.is_animated():
         stamp["time"] = {

@@ -9,7 +9,7 @@
     is not the contract."
 
 The brief named the three that existed when it was written; `rotated` was added
-for the first vehicle. **`CLASSES` below is the list** -- this docstring does not
+for the first vehicle and `item` for modelled item icons. **`CLASSES` below is the list** -- this docstring does not
 carry a count or an inventory, because the last one went stale the moment a
 fourth arrived, and so did the identical sentence in `forge-render/SKILL.md`.
 `python scripts/render_class.py list` prints them.
@@ -42,6 +42,10 @@ camera pinned to the tile grid. A type cannot express "you may set
 `model_height` but not `scale`", because both are just floats on a spec that the
 build constructs. So the check is a source scan for the fields a build must not
 assign, and it is honest about being one.
+
+The item class (`forge.item`) derives no scale or shift. It locks the camera, the light and the
+framing, which every item shares so icons from different builds match. `item_overrides()` is its
+scan.
 """
 
 from __future__ import annotations
@@ -66,6 +70,10 @@ BUILDING = "building"
 BELT = "belt"
 STRUCTURE = "structure"
 ROTATED = "rotated"
+ITEM = "item"
+
+ITEM_NAMES = frozenset({"ITEM", "ispec"})
+"""Names an item build binds its `ItemSpec` to. An alias outside this set evades the scan."""
 
 
 @dataclass(frozen=True)
@@ -164,8 +172,29 @@ ROTATED_CLASS = RenderClass(
          "ships a boat pointing the wrong way when it is wrong.",
 )
 
-CLASSES: tuple[RenderClass, ...] = (BUILDING_CLASS, BELT_CLASS, STRUCTURE_CLASS,
-                                    ROTATED_CLASS)
+ITEM_CLASS = RenderClass(
+    name=ITEM,
+    schema="ItemSpec",
+    module="forge.item",
+    datum="ITEM",
+    builder="build_item",
+    stages=("item-geometry", "item"),
+    packer="scripts/pack_item.py",
+    geometry="ItemGeometry",
+    what="A modelled item's icon and belt and ground pictures: 120x64 mip strips, "
+         "item.lua, the review board and orbit sheet, through the built-in `item` "
+         "camera profile.",
+    note="The build chooses what the item shows: the model, a yaw and an "
+         "optional collection per pose. The camera, the light and the framing "
+         "are the engine's, so every item matches. A build that sets a tilt, a "
+         "light, a resolution, a fit or a margin has broken that.",
+)
+
+ENTITY_CLASSES: tuple[RenderClass, ...] = (BUILDING_CLASS, BELT_CLASS, STRUCTURE_CLASS,
+                                           ROTATED_CLASS)
+"""The classes whose specs carry the entity contract's derived scale and shift."""
+
+CLASSES: tuple[RenderClass, ...] = ENTITY_CLASSES + (ITEM_CLASS,)
 BY_NAME = {c.name: c for c in CLASSES}
 
 
@@ -198,8 +227,12 @@ def derived(cls: RenderClass) -> tuple[str, ...]:
     out = {f.name for f in dataclasses.fields(_load(cls.module, cls.geometry))}
     spec = _load(cls.module, cls.schema)
     out |= {k for k, v in vars(spec).items() if isinstance(v, property)}
-    projection = _load("forge.contract", "Projection")
-    out |= {k for k, v in vars(projection).items() if isinstance(v, property)}
+    if cls in ENTITY_CLASSES:
+        projection = _load("forge.contract", "Projection")
+        out |= {k for k, v in vars(projection).items() if isinstance(v, property)}
+    else:
+        # The item spec's camera is stamped by the loader, never declared.
+        out |= set(_load(cls.module, "RIG_KEYWORDS"))
     # A field name that is BOTH a spec input and a geometry output belongs to
     # the build: `rows` is on Geometry, but a spec that also declares it is
     # declaring, not overriding.
@@ -265,29 +298,35 @@ def declaration_of(build: str) -> Declaration:
         and (returns := _returns(node))
         and all(_calls(value, "BlendSource") for value in returns)
     }
-    saved_spec = False
+    # A saved source stands in for the builder of the class whose spec pins it: SPEC's build()
+    # and ITEM's build_item(). Another class beside it still needs its own builder.
+    saved = set()
     for node in tree.body:
-        if not isinstance(node, ast.Assign) or not any(
-            isinstance(target, ast.Name) and target.id == "SPEC" for target in node.targets
-        ):
-            continue
-        call = node.value
-        if _calls(call, "EntitySpec"):
-            saved_spec = any(
+        for cls in (BUILDING_CLASS, ITEM_CLASS):
+            if not isinstance(node, ast.Assign) or not any(
+                isinstance(target, ast.Name) and target.id == cls.datum for target in node.targets
+            ):
+                continue
+            call = node.value
+            if _calls(call, cls.schema) and any(
                 kw.arg == "source" and isinstance(kw.value, ast.Call)
                 and isinstance(kw.value.func, ast.Name)
                 and (kw.value.func.id == "BlendSource" or kw.value.func.id in blend_helpers)
                 for kw in call.keywords
-            )
+            ):
+                saved.add(cls.name)
     classes, missing = [], []
     for cls in CLASSES:
         if re.search(rf"^{cls.datum}\s*=\s*{cls.schema}\(", text, re.MULTILINE):
             classes.append(cls.name)
-            if not (cls.name == BUILDING and saved_spec) and not re.search(rf"^def {cls.builder}\b", text, re.MULTILINE):
+            if cls.name not in saved and not re.search(rf"^def {cls.builder}\b", text, re.MULTILINE):
                 missing.append(cls.builder)
+    overrides = rig_overrides(build, paths)
+    if ITEM in classes:
+        overrides += item_overrides(paths, item_only=classes == [ITEM])
     return Declaration(build=build, classes=tuple(classes),
                        missing_builders=tuple(missing),
-                       overrides=tuple(rig_overrides(build, paths)))
+                       overrides=tuple(overrides))
 
 
 def rig_overrides(build: str, paths: list[Path] | None = None
@@ -318,7 +357,7 @@ def rig_overrides(build: str, paths: list[Path] | None = None
     it does not do name-binding analysis, so a clean result means "nothing
     obvious", not "guaranteed none".
     """
-    fields = {f for cls in CLASSES for f in derived(cls)}
+    fields = {f for cls in ENTITY_CLASSES for f in derived(cls)}
     out: list[tuple[str, int, str]] = []
     for path in paths or _sources(build):
         try:
@@ -359,3 +398,183 @@ def rig_overrides(build: str, paths: list[Path] | None = None
                         and what.value in fields):
                     out.append((rel, node.lineno, str(what.value)))
     return out
+
+
+ITEM_LOCKED_MODULES: dict[str, tuple[str, ...] | None] = {
+    "forge.item": None,
+    "forge.cameras": ("ITEM", "ITEM_NAME"),
+    "forge.sun": ("VANILLA",),
+    "forge.scene": ("SUN_STRENGTH", "SUN_COLOR", "FILL_STRENGTH", "FILL_COLOR", "FILL_SIZE",
+                    "FILL_OFFSET", "AMBIENT_STRENGTH", "AMBIENT_SKY", "AMBIENT_HORIZON",
+                    "AMBIENT_GROUND", "AMBIENT_HORIZON_AT", "AMBIENT_RANGE", "CAMERA_DISTANCE",
+                    "VIEW_TRANSFORM", "EXPOSURE", "GAMMA", "engine_defaults"),
+    "forge.bl.rig": ("item_camera", "item_fill", "sun", "render_settings", "observed_sun"),
+    "forge.bl.item_render": None,
+}
+"""What an item's camera, light and framing are read from, by module: the names a build may not
+rebind, or None for every name (for `forge.item`, every name in `forge.item.LOCKED`).
+`forge.cameras` holds the `item` profile, `forge.sun` the vanilla sun it lights by, `forge.scene`
+the engine light defaults and the fill's size and offset, `forge.bl.rig` the item camera, fill
+and sun, and `forge.bl.item_render` the item render itself."""
+
+
+def _item_constants() -> frozenset[str]:
+    """Upper-case locked names, flagged through any root, since a module reached by another
+    name (`importlib.import_module`) is not followed; lower-case names are flagged only through
+    an import of their module."""
+    from . import item as itemmod
+
+    return frozenset(itemmod.LOCKED) | {n for names in ITEM_LOCKED_MODULES.values() if names
+                                        for n in names if n.isupper()}
+
+
+def _chain(node) -> tuple[str | None, list[str]]:
+    """The root name and the attribute names of `a.b.c`, root first."""
+    attrs = []
+    while isinstance(node, ast.Attribute):
+        attrs.append(node.attr)
+        node = node.value
+    return (node.id if isinstance(node, ast.Name) else None), attrs[::-1]
+
+
+def _module_aliases(tree) -> dict[str, str]:
+    """Each name an import binds, mapped to the dotted name it stands for: `import forge.item`
+    binds `forge`, `from forge import item` binds `item` to `forge.item`."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+                else:
+                    head = alias.name.split(".")[0]
+                    aliases[head] = head
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _locked(dotted: str) -> bool:
+    module, _, name = dotted.rpartition(".")
+    if module not in ITEM_LOCKED_MODULES:
+        return False
+    names = ITEM_LOCKED_MODULES[module]
+    if names is None:
+        from . import item as itemmod
+        return module != "forge.item" or name in itemmod.LOCKED
+    return name in names
+
+
+def _module_target(node) -> tuple[str | None, list[str]] | None:
+    """The object `vars(x)` or `x.__dict__` exposes for writing, as a chain; else None."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "vars" and len(node.args) == 1):
+        return _chain(node.args[0])
+    if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+        return _chain(node.value)
+    return None
+
+
+def item_overrides(paths: list[Path], *, item_only: bool = False) -> list[tuple[str, int, str]]:
+    """What an item build sets of the item camera, light and framing. `(file, line, field)`.
+
+    One tilt, one light and one fit for every item is the point of the class (`forge.item`).
+    Flagged:
+
+    * a keyword to `ItemSpec(...)`, `Pose(...)` or `replace(ITEM, ...)` naming the camera, the
+      light or the framing (`forge.item.RIG_KEYWORDS`) or a field the class derives;
+    * an assignment or `setattr` on `ITEM` or `ispec` at any depth (`ITEM.camera.tilt_deg = 30`);
+    * a write to a name in `ITEM_LOCKED_MODULES` through an import of its module, by assignment,
+      `setattr`, `vars(module)[...]`, `module.__dict__[...]` or their `.update(...)`, and to an
+      upper-case one of them through any root;
+    * a module-level `CAMERA` in an item-only build, since only the `item` profile renders an
+      item.
+
+    Like `rig_overrides`, it is a source scan: an alias outside `ITEM_NAMES`, or a value built in
+    another module, is not followed.
+    """
+    from . import item as itemmod
+
+    fields = set(derived(ITEM_CLASS)) | set(itemmod.RIG_KEYWORDS)
+    constants = _item_constants()
+    out: list[tuple[str, int, str]] = []
+    for path in paths:
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        rel = forge_paths.display(path)
+        aliases = _module_aliases(tree)
+
+        def module_write(line: int, root: str | None, attrs: list[str], name: str) -> None:
+            """Flag a write of `name` into the object `root.attrs`."""
+            if root is None:
+                return
+            resolved = ".".join([aliases[root], *attrs, name]) if root in aliases else None
+            if (resolved and _locked(resolved)) or name in constants:
+                out.append((rel, line, ".".join([root, *attrs, name])))
+
+        if item_only:
+            for node in tree.body:
+                targets = (node.targets if isinstance(node, ast.Assign)
+                           else [node.target] if isinstance(node, ast.AnnAssign) else [])
+                if any(isinstance(t, ast.Name) and t.id == "CAMERA" for t in targets):
+                    out.append((rel, node.lineno,
+                                "CAMERA (an item renders only through the built-in 'item' profile)"))
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            if isinstance(node, ast.Assign):
+                targets = list(node.targets)
+            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                targets = [node.target]
+            for target in targets:
+                if isinstance(target, ast.Attribute):
+                    root, attrs = _chain(target)
+                    if root in ITEM_NAMES:
+                        if set(attrs) & fields:
+                            out.append((rel, node.lineno, ".".join(attrs)))
+                        continue
+                    module_write(node.lineno, root, attrs[:-1], attrs[-1])
+                elif (isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant)
+                      and isinstance(target.slice.value, str)):
+                    owner = _module_target(target.value)
+                    if owner:
+                        module_write(node.lineno, *owner, target.slice.value)
+            if not isinstance(node, ast.Call):
+                continue
+            name = _callee_name(node.func)
+            if name in ("ItemSpec", "Pose"):
+                out += [(rel, node.lineno, kw.arg) for kw in node.keywords if kw.arg in fields]
+            elif name == "replace" and node.args and ast.unparse(node.args[0]) in ITEM_NAMES:
+                out += [(rel, node.lineno, kw.arg) for kw in node.keywords if kw.arg in fields]
+            elif name == "setattr" and len(node.args) >= 2:
+                root, attrs = _chain(node.args[0])
+                what = node.args[1]
+                if not (isinstance(what, ast.Constant) and isinstance(what.value, str)):
+                    continue
+                if root in ITEM_NAMES:
+                    if what.value in fields or set(attrs) & fields:
+                        out.append((rel, node.lineno, what.value))
+                else:
+                    module_write(node.lineno, root, attrs, what.value)
+            elif name == "update" and isinstance(node.func, ast.Attribute):
+                owner = _module_target(node.func.value)
+                if owner is None:
+                    continue
+                keys = [kw.arg for kw in node.keywords if kw.arg]
+                for arg in node.args:
+                    if isinstance(arg, ast.Dict):
+                        keys += [k.value for k in arg.keys
+                                 if isinstance(k, ast.Constant) and isinstance(k.value, str)]
+                for key in keys:
+                    module_write(node.lineno, *owner, key)
+    return out
+
+
+def _callee_name(func) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None

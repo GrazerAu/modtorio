@@ -123,7 +123,7 @@ def sun_problems(spec: EntitySpec, outdir: str) -> list[str]:
             if os.path.isfile(os.path.join(src, name, ".absent")):
                 continue
             found = sunmod.stamp_problems(sunmod.recorded_sun(record.get(name)), name,
-                                          spec.shadow_sun_elevation_deg)
+                                          spec.shadow_sun_elevation_deg, sun=sunmod.of(spec))
             problems.extend(f"{key}/{name}: {problem}" for problem in found)
     return problems
 
@@ -144,7 +144,7 @@ def belt_sun_problems(bspec: beltmod.BeltSpec, outdir: str,
         for name in names:
             found = sunmod.stamp_problems(
                 sunmod.read_stamp(os.path.join(root, direction, name)), name,
-                shadow_elevation_deg)
+                shadow_elevation_deg, sun=sunmod.of(bspec))
             problems.extend(f"{direction}/{name}: {problem}" for problem in found)
     return problems
 
@@ -163,7 +163,7 @@ def structure_sun_problems(sspec: structmod.StructureSpec, outdir: str,
         for name in structmod.passes_for(cell):
             found = sunmod.stamp_problems(
                 sunmod.read_stamp(os.path.join(root, cell.variant, cell.direction, name)),
-                name, shadow_elevation_deg)
+                name, shadow_elevation_deg, sun=sunmod.of(sspec))
             problems.extend(f"{cell.name}/{name}: {problem}" for problem in found)
     return problems
 

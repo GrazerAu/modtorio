@@ -80,6 +80,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from .belt import CrossSection  # noqa: F401  (re-exported: builds gate on it)
+from .cameras import Camera
 from .contract import (DIRECTIONS, SHEET_MAX_PX, TILE_PX, Projection, entity_graphics,
                        pixel_axis, yaw_for)  # noqa: F401  (yaw_for re-exported: builds
                                  # import it from here)
@@ -243,6 +244,9 @@ class StructureSpec:
 
     projection: Projection = field(default_factory=Projection)
     mod: str | None = None   # `__<mod-name>__`; required for game paths (`contract.shipping_mod`)
+    # The build's camera profile, which `forge.entities.load` stores here from the build id
+    # (`forge.cameras`); None for a spec made outside a build module, which renders as vanilla-45.
+    camera: Camera | None = field(default=None, kw_only=True)
 
     # ---- frames -----------------------------------------------------------
 

@@ -48,7 +48,7 @@ from math import cos, radians, sin
 import bpy
 import mathutils
 
-from .. import belt as beltmod
+from .. import belt as beltmod, cameras
 from .. import sun as sunmod
 from ..contract import EntitySpec
 from . import rig
@@ -65,6 +65,7 @@ def camera(bspec: beltmod.BeltSpec, spec: EntitySpec) -> bpy.types.Object:
     1/`ppt` of a tile across -- the same guarantee `forge.contract` gives, and
     the reason nothing downstream ever searches an image for the art.
     """
+    cameras.require_renderable(bspec)
     g = beltmod.geometry(bspec)
     t = radians(spec.projection.tilt_deg)
 
@@ -130,7 +131,7 @@ def apply(bspec: beltmod.BeltSpec, spec: EntitySpec, samples: int = 128) -> None
     """Build or refresh the rig for a belt frame. Idempotent, FORGE_* only."""
     g = beltmod.geometry(bspec)
     rig.world()
-    rig.sun()
+    rig.sun(light=sunmod.of(bspec))
     rig.fill(spec)
     rig.ground(spec)
     rig.render_settings(spec, samples=samples, res=(g.frame_px, g.frame_px))

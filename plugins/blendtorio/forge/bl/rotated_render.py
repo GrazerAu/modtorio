@@ -51,7 +51,7 @@ import bpy
 import mathutils
 import numpy as np
 
-from .. import rotated as rotmod
+from .. import cameras, rotated as rotmod, sun as sunmod
 from ..contract import EntitySpec
 from . import rig
 from .render import _kept_between_frames, _pass, turned
@@ -73,6 +73,7 @@ def camera(rspec: rotmod.RotatedSpec,
     points down the screen. Both axes move, because a cast shadow's envelope
     is not centred on the entity in u either.
     """
+    cameras.require_renderable(rspec)
     t = radians(rspec.projection.tilt_deg)
 
     data = bpy.data.cameras.get(rig.CAM) or bpy.data.cameras.new(rig.CAM)
@@ -103,7 +104,7 @@ def apply(rspec: rotmod.RotatedSpec, spec: EntitySpec,
           frame: rotmod.RotatedFrame, samples: int = 128) -> None:
     """Build or refresh the rig for one pass. Idempotent, FORGE_* only."""
     rig.world()
-    rig.sun()
+    rig.sun(light=sunmod.of(rspec))
     rig.fill(spec)
     rig.ground(spec)
     rig.render_settings(spec, samples=samples, res=(frame.res_x, frame.res_y))

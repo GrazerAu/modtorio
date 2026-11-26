@@ -534,6 +534,26 @@ resources = [
     "skills/forge/references/mcp-session.md",
 ]
 
+[capability.C12]
+name = "Item icons"
+user_task = "Model an item and get its icon and belt pictures."
+inputs = "A bundle declaring ITEM = ItemSpec(...): the model, a yaw and an optional collection per pose."
+outputs = "120x64 mip strips of the icon and each picture, item.lua, the review board and orbit sheet, the item receipt, and an item review packet."
+owner = "forge/item.py (declaration, framing, strips, Lua), forge/bl/item_render.py (stills, orbit, geometry check, digest), run.py --stage item and item-geometry, scripts/pack_item.py (strips, board, orbit, receipt, the item-strip and item-fit checks), forge/item_review.py (item packet, acceptance and promotion); the built-in item camera profile lives in forge/cameras.py."
+defect = "Icons from separate rigs that differ in tilt, framing and light: eight content rigs from 30 to 45 degrees and the Carrying Jar's own lights (docs/design/inflight/item-render-class/BRIEF.md); a strip off 120x64, an empty mip or a subject touching the frame edge (item-strip); an icon whose long axis is not 62 px on the 64 px mip (item-fit); an item build that sets its own tilt, light or framing (render-class, tests/test_item_render_class.py)."
+acceptance = "python -m pytest -q tests/test_item.py tests/test_item_render_class.py tests/test_item_review.py; python scripts/forge.py render calib-item --stage item"
+removal = "Plugin users lose modelled item art and go back to per-project icon rigs."
+consumers = "Content builds that declare ITEM; library/calibration/builds/calib-item.py."
+alternatives = "forge icon <build> over any EntitySpec build, promoting item_icons.py: cheaper and reuses entity review, but a standalone item must fake a footprint and pass building gates. A separate picture class: vanilla pictures use the icon format, so pictures are poses of the same declaration."
+derived = ["consumers"]
+entries = [
+    "forge/item.py",
+    "forge/item_review.py",
+    "forge/bl/item_render.py",
+    "scripts/pack_item.py",
+]
+resources = []
+
 # ---------------------------------------------------------------------------------- decisions
 # Ownership questions the brief leaves open, settled for this register (task 3.1).
 

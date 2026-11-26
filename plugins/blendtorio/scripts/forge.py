@@ -4,7 +4,7 @@ One verb per workflow step (BRIEF section 5). Every other script under scripts/ 
 runs through one of these.
 
   set up        setup
-  start         new
+  start         new, camera
   find          find
   author        scene, inspect, validate
   export        render (one stage), run (the full pipeline and the production profile)
@@ -37,7 +37,8 @@ BLENDER = Path(blender())
 
 RUN_STAGES = ("source", "render", "review-render", "preview", "turntable", "lua", "geometry",
               "clearance", "occlusion", "efficiency", "digest", "belt", "belt-geometry",
-              "structure", "structure-geometry", "rotated", "rotated-geometry")
+              "structure", "structure-geometry", "rotated", "rotated-geometry", "item",
+              "item-geometry")
 """`run.py --stage` choices; `tests/test_forge_cli.py` holds them equal to run.py's."""
 
 PASSTHROUGH = ("render", "find", "diag", "scene")
@@ -300,6 +301,103 @@ def _new_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
+ITEM_BRIEF = """# {id}
+
+**Status: DRAFT v1, awaiting approval. No modelling until this is signed off.**
+
+## Role
+
+What the item is in the game: its prototype, recipe and locale text, and where a player sees it.
+
+## Form and size
+
+The object, about how large in metres, and the parts that read at 32 px.
+
+## Poses
+
+The icon's yaw, then each belt and ground picture in Lua order. A pose that shows the item lying
+down or opened is its own collection in the master (`ITEM` in `builds/{id}.py`).
+
+## Materials
+
+The primary material and the surface share it sets; each part's material.
+
+## Neighbours
+
+The base icons it sits beside in the inventory, and what each shows about size and value.
+
+## References
+
+Files under `references/`, each listed in `review.json` design_references.
+"""
+
+
+def _item_adapter(build: str, relative: str, sha: str, mod: str | None, doc: str) -> str:
+    mod_line = f"\n    mod={mod.strip('_')!r}," if mod else ""
+    return (f'"""{doc}"""\n\n'
+            "from forge.item import ItemSpec, Pose\nfrom forge.sources import BlendSource\n\n"
+            f"ITEM = ItemSpec(\n    id={build!r},{mod_line}\n    icon=Pose(yaw_deg=0.0),\n"
+            "    pictures=(),\n"
+            f"    source=BlendSource(\n        path={relative!r},\n"
+            f"        expected_sha256={sha!r},\n    ),\n)\n")
+
+
+def _new_item(args: argparse.Namespace) -> int:
+    """A new item bundle in the content root: brief, item review data, an empty item master
+    and an adapter declaring ITEM pinned to it (`forge.item`)."""
+    if args.source or args.tiles is not None or args.views != "fixed":
+        print("forge new --class item takes no --source, --tiles or --views: an item has no "
+              "footprint and one camera", file=sys.stderr)
+        return 2
+    content = paths.content_root()
+    if content is None:
+        print("no content root is configured: run `forge setup --content <folder>` first",
+              file=sys.stderr)
+        return 2
+    if not args.project or not BUILD_ID.match(args.project):
+        print("--project names the content project folder, lower-case words joined by hyphens",
+              file=sys.stderr)
+        return 2
+    from forge import entities
+    try:
+        entities.find(args.build)
+        print(f"a build named {args.build} already exists", file=sys.stderr)
+        return 2
+    except entities.UnknownBuild:
+        pass
+    bundle = content / args.project / args.build
+    if bundle.exists():
+        print(f"refusing to overwrite {bundle}", file=sys.stderr)
+        return 2
+    if not _blender_ok():
+        return 2
+    master = bundle / f"{args.build}.blend"
+    (bundle / "builds").mkdir(parents=True)
+    (bundle / "references").mkdir()
+    code = _blender_script(ROOT / "scripts" / "standard_scene.py",
+                           ["--empty", "--item", "--build", args.build, "--out", str(master)])
+    if code or not master.is_file():
+        shutil.rmtree(bundle, ignore_errors=True)
+        print(f"Blender could not write the master {master}; nothing was created",
+              file=sys.stderr)
+        return code or 2
+    (bundle / "brief.md").write_text(ITEM_BRIEF.format(id=args.build), encoding="utf-8")
+    review = {"class": "item", "brief": "brief.md", "design_references": []}
+    (bundle / "review.json").write_text(json.dumps(review, indent=2) + "\n", encoding="utf-8")
+    style_path, style_note = _claim_style(content / args.project, args.project, args.build)
+    doc = (f"{args.build}: an item icon and its belt pictures rendered from its saved master, "
+           f"{master.name}.\n\nWritten by `forge new --class item`. The master starts with the "
+           "item rig and no model; author a candidate,\nreview it with `forge review`, and "
+           "`forge promote` replaces the master and this pin.")
+    adapter = bundle / "builds" / f"{args.build}.py"
+    adapter.write_text(_item_adapter(args.build, master.name, _sha(master), args.mod, doc),
+                       encoding="utf-8")
+    print(json.dumps({"bundle": str(bundle), "adapter": str(adapter), "master": str(master),
+                      "brief": str(bundle / "brief.md"), "review": str(bundle / "review.json"),
+                      "style": str(style_path), "style_change": style_note}, indent=2))
+    return 0
+
+
 def _claim_style(project_dir: Path, project: str, build: str) -> tuple[Path, str]:
     """Make the project's style profile claim the new build: write a vanilla-toned profile when
     the project has none, or list the build under `extra_builds` when the profile's prefix does
@@ -325,7 +423,77 @@ def cmd_new(args: argparse.Namespace) -> int:
         print("a build id is lower-case words joined by hyphens, such as clay-kiln",
               file=sys.stderr)
         return 2
+    if getattr(args, "render_class", "building") == "item":
+        return _new_item(args)
+    if args.tiles is None:
+        print("forge new: a building needs --tiles WxD, its footprint", file=sys.stderr)
+        return 2
     return _new_for_source(args) if args.source else _new_bundle(args)
+
+
+# ------------------------------------------------------------------------------- camera
+
+def cmd_camera(args: argparse.Namespace) -> int:
+    """`forge camera new|list|show`: the camera profiles in `<content>/cameras/` and the
+    built-in `vanilla-45` (`forge.cameras`)."""
+    from forge import cameras
+    try:
+        if args.action == "list":
+            if args.name or args.tilt is not None or args.source or args.sun_elevation is not None:
+                print("forge camera list takes no name or values", file=sys.stderr)
+                return 2
+            failed = False
+            listed = dict(cameras.available())
+            shadowed = cameras.parsed_files().get(cameras.BUILT_IN)
+            if shadowed is not None:
+                listed[cameras.BUILT_IN + ".toml"] = shadowed
+            for name, found in listed.items():
+                if isinstance(found, cameras.ProfileError):
+                    failed = True
+                    print(f"{name:<20} INVALID  {found}")
+                    continue
+                c = found.camera
+                where = "built in" if found.path is None else paths.display(found.path)
+                print(f"{name:<20} tilt {c.tilt_deg:g}, sun {c.sun.elevation_deg:g} "
+                      f"(disc {c.sun.angle_deg:g})  {where}")
+            return 1 if failed else 0
+        if not args.name:
+            print(f"forge camera {args.action} needs a profile name", file=sys.stderr)
+            return 2
+        if args.action == "show":
+            print("\n".join(cameras.lines(cameras.load(args.name))))
+            return 0
+        return _camera_new(args, cameras)
+    except cameras.ProfileError as error:
+        print(error, file=sys.stderr)
+        return 2
+
+
+def _camera_new(args: argparse.Namespace, cameras) -> int:
+    if (args.tilt is None) == (args.source is None):
+        print("forge camera new takes --tilt <degrees> or --from <file.blend>, one of them",
+              file=sys.stderr)
+        return 2
+    if (problem := cameras.name_problem(args.name)) is not None:
+        print(problem, file=sys.stderr)
+        return 2
+    if not _content_ok():
+        return 2
+    tilt, note = args.tilt, args.note
+    if args.source:
+        source = Path(args.source).resolve()
+        if not source.is_file() or source.suffix.lower() != ".blend":
+            print(f"not a Blender file: {source}", file=sys.stderr)
+            return 2
+        if not _blender_ok():
+            return 2
+        tilt = cameras.tilt_from_record(cameras.read_blend(source, str(BLENDER)))
+        note = note or f"Read from the active camera of {paths.display(source)}."
+    path = cameras.write(args.name, cameras.toml_text(args.name, tilt, args.sun_elevation,
+                                                      note=note))
+    print(f"wrote {paths.display(path)}")
+    print("\n".join(cameras.lines(cameras.load(args.name))))
+    return 0
 
 
 # --------------------------------------------------------------------------------- find
@@ -502,8 +670,10 @@ def cmd_validate(args: argparse.Namespace) -> int:
 # ------------------------------------------------------------------------------- export
 
 PACKERS = {"render": "pack.py", "belt": "pack_belt.py", "structure": "pack_structure.py",
-           "rotated": "pack_rotated.py"}
+           "rotated": "pack_rotated.py", "item": "pack_item.py"}
 """The packer that turns each sheet-producing stage's passes into the shipped sheet."""
+PACKED = ("item",)
+"""Stages `forge render` always packs: the item stills are not an output on their own."""
 BAKED_SHADOW = ("belt", "structure")
 """Stages whose sheet has no shadow layer, so the packer bakes the shadow in at engine strength."""
 
@@ -517,11 +687,11 @@ def cmd_render(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 2
     code = _blender(args.build, args.stage, extra + list(args.extra))
-    if code or not args.pack:
+    if code or not (args.pack or args.stage in PACKED):
         return code
     out = list(args.extra)
     out = out[out.index("--out"):out.index("--out") + 2] if "--out" in out else []
-    if args.stage in BAKED_SHADOW:
+    if args.stage in BAKED_SHADOW or args.stage in PACKED:
         return _run(_python(PACKERS[args.stage], args.build, *out))
     opacity = _shadow_opacity(args.build, args.shadow_opacity)
     return _run(_python(PACKERS[args.stage], args.build, "--shadow-opacity", str(opacity), *out))
@@ -561,7 +731,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.build and (tiles is None or frame is None):
         from forge import entities, pipeline
         try:
-            derived = pipeline.verify_inputs(args.build, entities.load(args.build).SPEC)
+            module = entities.load(args.build)
+            # an item-only build declares no SPEC and runs no tone gate
+            derived = (pipeline.verify_inputs(args.build, module.SPEC) if hasattr(module, "SPEC")
+                       else (None, None))
         except Exception as exc:  # the gates report the missing input by name
             print(f"[verify] tone inputs not derived: {exc}", file=sys.stderr)
             derived = (None, None)
@@ -703,7 +876,10 @@ def parser() -> argparse.ArgumentParser:
                "review data, a standard-scene master and a pinned declaration")
     new.add_argument("build", help="the build id, such as clay-kiln")
     new.add_argument("--project", help="the content project folder the bundle goes in")
-    new.add_argument("--tiles", required=True, type=_tiles, help="footprint, WxD tiles")
+    new.add_argument("--class", dest="render_class", choices=("building", "item"),
+                     default="building", help="building, the default, or item: an item icon "
+                     "and its belt pictures (forge.item); an item takes no footprint")
+    new.add_argument("--tiles", type=_tiles, help="footprint, WxD tiles; required for a building")
     new.add_argument("--height", type=float, default=1.0, help="model height in tiles")
     new.add_argument("--views", choices=("fixed", "cardinal"), default="fixed")
     new.add_argument("--authorization", help="who approved cardinal views or replace mode")
@@ -822,6 +998,21 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("build")
     status.add_argument("--consumer", help="the consumer folder the receipt's sheets were copied "
                         "into; status compares each sheet's bytes there")
+
+    camera = verb("camera", cmd_camera, "camera profiles: new <name> --tilt <deg> "
+                  "[--sun-elevation D] or --from <file.blend> writes <content>/cameras/<name>.toml; "
+                  "list names every profile; show <name> prints its resolved values and where "
+                  "each came from", content=False)
+    camera.add_argument("action", choices=("new", "list", "show"))
+    camera.add_argument("name", nargs="?", help="the profile name, such as foundry-30")
+    camera.add_argument("--tilt", type=float, help="with new: degrees from vertical, 0 to 90")
+    camera.add_argument("--sun-elevation", type=float, dest="sun_elevation",
+                        help="with new and --tilt: the sun's elevation for body and shadow; "
+                             "default keeps vanilla-45's shadow reach")
+    camera.add_argument("--from", dest="source", metavar="FILE",
+                        help="with new: read the tilt from this .blend's active scene camera, "
+                             "which must be orthographic with no yaw or roll")
+    camera.add_argument("--note", help="with new: the profile's note")
     return top
 
 
