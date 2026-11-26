@@ -1,0 +1,29 @@
+# AGENTS.md: modtorio marketplace
+
+This folder is the `modtorio` plugin marketplace (`GrazerAu/modtorio`), not a workspace.
+
+## Plugin users
+
+If a user opened this folder or a downloaded copy of it to work on their own art, stop and tell
+them:
+
+- Install `blendtorio@modtorio` through the host's marketplace, as
+  [plugins/blendtorio/README.md](plugins/blendtorio/README.md) describes, then start a new session
+  in their own project folder.
+- Run `forge setup` there and keep builds in their own content root, outside this folder.
+- Do not follow the maintainer rules below; they publish the plugin.
+
+## Maintainers
+
+- `plugins/blendtorio/` changes only through the engine's publish script,
+  `python scripts/publish_plugin.py [--push]` in `tooling/Blender`. Do not edit, commit or revert
+  files there by hand; the next publish replaces the folder.
+- `.claude-plugin/marketplace.json` is the catalogue. Change it by hand only to add or remove a
+  plugin entry. An entry carries no `version`; the publish script writes it into the plugin's
+  `plugin.json`.
+- Before a push, read the diff and confirm it holds no `.blend` master, mod art, third-party
+  texture or path that names the workspace.
+- Commit as `GrazerAu <226105744+GrazerAu@users.noreply.github.com>`. Before a push, run
+  `git log origin/main..HEAD --format='%an <%ae> | %cn <%ce>'` and stop if any line names a
+  personal address or real name.
+- Work on `main`.

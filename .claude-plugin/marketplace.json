@@ -1,0 +1,13 @@
+{
+  "name": "modtorio",
+  "owner": {
+    "name": "GrazerAu"
+  },
+  "plugins": [
+    {
+      "name": "blendtorio",
+      "source": "./plugins/blendtorio",
+      "description": "Blender Forge: author, render and verify Factorio entity art from Blender sources."
+    }
+  ]
+}

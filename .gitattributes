@@ -1,0 +1,6 @@
+# LF on every checkout, overriding core.autocrlf=true (the Git for Windows default).
+* text=auto eol=lf
+*.blend -text
+*.png -text
+*.jpg -text
+*.exr -text
