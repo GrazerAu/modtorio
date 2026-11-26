@@ -1,0 +1,23 @@
+id = "stone-sandstone"
+family = "masonry"
+status = "draft"
+source = "a stone igniter build's `Sandstone`: rubble_stone (.395,.262,.142), scale 26, variation .34, roughness .90, bump .35; pale and joint colours as rubble_stone derives them"
+
+[look]
+base = [0.395, 0.262, 0.142]
+pale = [0.5493, 0.3711, 0.2103]
+cell_scale = 26.0
+relief = 0.35
+tone_band = []
+
+[wear]
+cavity_color = [0.1245, 0.0846, 0.0486]
+
+[construction.wall]
+fasteners = []
+block_w = 0.30
+seam = "Arris V-groove is the joint; pinning stones and gallets; no perpend over the joint below; headers about 1 in 7 on fronts; none under 3 x arris"
+edge = "Arris 0.011"
+readable = "Block 9.6 px; smallest about 1 px, reads only as a course"
+part = "masonry.*"
+evidence = "masonry.py:253-683"

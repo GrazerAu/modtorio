@@ -1,0 +1,23 @@
+{
+  "$comment": "Forge's shared style data: the render fundamentals every consumer is measured under, and the builds that are not mod art. Each project's numeric profile -- palette, tiers and tonal bands -- is <content>/<project>/style.json, and forge.style assembles them. BRIEF s4.2: 'Move numerical palette/tier/tone targets into one machine-readable owner. Tools and generated human documentation read the same values. Do not hardcode tone values in tone.py while restating them in STYLE.md.' The general doctrine -- form, composition, lighting and how a band is derived from vanilla -- is skills/forge/references/building-doctrine.md; a project's STYLE.md holds only its own prose.",
+  "schema": 1,
+  "fundamentals": {
+    "$comment": "Shared visual fundamentals. These follow from the camera and from vanilla's own pixels, so they hold for every consumer and are not a consumer's to fork.",
+    "view_transform": "Standard",
+    "view_transform_note": "Not AgX. AgX's highlight rolloff reads muddy at 32 screen px per tile, and Factorio art is graded flat and contrasty on purpose.",
+    "sun_angular_diameter_deg": 6.0,
+    "sun_angular_diameter_note": "On the body: not 2.5, because hard raytraced contact shadows are the strongest CG tell. Direction is calibrated against vanilla and does not move -- forge/sun.py owns it.",
+    "shadow_sun_angular_diameter_deg": 1.0,
+    "shadow_sun_angular_diameter_note": "The cast shadow matches vanilla's sheets, whose edges fall off within a few pixels; 6 degrees read blurred beside them in game. forge/sun.py SHADOW_SUN_ANGLE; skills/forge/references/projection-sun.md.",
+    "render_px_per_tile": 64,
+    "shipped_px_per_tile": 32,
+    "px_per_tile_note": "A sprite renders at forge.contract.Projection.ppt = 64 px/tile with scale 0.5, vanilla's density, and draws at forge.contract.TILE_PX = 32 at zoom 1 (skills/forge/references/spec-render-contract.md). A legibility gate counts SHIPPED pixels, which do not change with the render density.",
+    "source": "skills/forge/references/building-doctrine.md s Lighting, cross-checked against forge/sun.py; forge/contract.py TILE_PX"
+  },
+  "non_asset_builds": {
+    "$comment": "Builds that are deliberately not mod art and therefore have no house style. Asking for their consumer is an error with its own message rather than a missing-prefix error, so nobody adds a prefix to make a tone check run on something that was never meant to pass one.",
+    "calib_tank": "Calibration target: a cylinder of exactly known size, so the projection can be checked with a ruler instead of an opinion. Not mod art.",
+    "test_structure": "A fixture that exercises forge.structure end to end without spending a design brief. Three boxes. NOT ART.",
+    "proto_rotated_solid": "A placeholder solid that exercises forge.rotated end to end -- the yaw sweep, the envelope frame, the multi-file page split -- at the skiff's declared size, while stage 2 of a reed boat's brief owns the hull. Three boxes. NOT ART."
+  }
+}

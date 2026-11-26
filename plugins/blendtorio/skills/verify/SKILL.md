@@ -1,0 +1,31 @@
+---
+name: verify
+description: Diagnose or review a built or rendered Forge asset when the failure class is unknown; routine model and render gates stay with their owning skills.
+version: 2.0.0
+---
+
+# Forge verify
+
+The engine is the plugin root: the folder that holds `engine.json` and the `skills` folder this skill is in. Claude Code shows it as `${CLAUDE_PLUGIN_ROOT}`; where that text appears unexpanded, use that folder. `forge <verb>` in this skill and the references it links runs as `python "${CLAUDE_PLUGIN_ROOT}/scripts/forge.py" <verb>`; links resolve relative to this file. Before the first forge command of a session, run `forge setup --check`. When it prints `export: not ready`, stop and give the user its `missing` lines; if the user chooses to continue without Forge, say in every delivery that no Forge check ran. `forge setup` also records the store, output and content folders (README.md). A `<content>/<project>/...` path in a recipe or reference names the author's own builds, which do not ship; the recipe's `impl` helper is the reusable part. Engine output naming forge-model, forge-render, forge-verify, forge-update, forge-critic means blendtorio:model, blendtorio:render, blendtorio:verify, blendtorio:update, blendtorio:critic.
+
+
+
+Measure before modifying. This skill diagnoses; it does not become a mandatory stage for routine
+model or render work.
+
+## Procedure
+
+1. Run `forge diag classify "<symptom>" --build <build>`.
+2. Execute the cheapest discriminating command it returns.
+3. Open only the one conditional reference named by the classifier.
+4. State the failure class, evidence, affected source/view/pass, and owning fix route.
+5. After correction, rerun the affected gate and review the unchanged final candidate.
+
+For source damage or missing shaders, run `forge validate <build>` before
+geometry work. For visual review, inspect fresh output at game scale and compare every declared view,
+idle/working state, shadow and optional pass. Gate membership and thresholds come only from
+`forge/gates.py` through `forge verify --list` and `forge verify --show <gate>`; never reproduce
+the list here. `forge diag --list` names the measurement tools, which report without a verdict.
+
+Do not generalize one finding into shared policy. Promote only a repeatable failure with an identified
+owner and executable or uniquely necessary guidance.

@@ -1,0 +1,23 @@
+id = "brick-cream"
+family = "brick"
+status = "draft"
+source = "forge/bl/mat.py firebrick pale clay (.30,.2625,.2025), Color2 .78 of it, mortar (.112,.078,.050); splash .56 as a rotary kiln's KilnMasonry lower_dirt"
+
+[look]
+clay = [0.3, 0.2625, 0.2025]
+clay_dark = [0.234, 0.2048, 0.158]
+mortar = [0.112, 0.078, 0.05]
+tone_band = []
+
+[wear]
+splash = 0.56
+
+[construction.wall]
+fasteners = []
+course_h = 0.145
+block_t = 0.115
+seam = "Mapped texture by default; geometric courses where crisp arrises matter. Thin joints, equal courses"
+edge = "Arris 0.0028"
+readable = "Course 4.6 px"
+part = "masonry.coursed_run"
+evidence = "construction-wall-tier-fired-brick.md:57-71"

@@ -1,0 +1,47 @@
+id = "steel-polished"
+family = "metal"
+status = "draft"
+source = "a contact chamber's materials() `tread` (the bright tread over `dark`, the machined finish of the fan lips) with Bare Roughness .24 from a clockwork crusher's CrSteel; colours retuned 2026-10-19 under the chamber look (forge.bl.look): cool bare and neutral tarnish, so the grey reads cool beside copper and rust reads from patina alone"
+
+[look]
+bare = [0.23, 0.237, 0.245]
+edge = [0.38, 0.39, 0.4]
+variation = 0.18
+mottle = 0.7
+roughness = 0.24
+tone_band = []
+
+[wear]
+tarnish_color = [0.07, 0.076, 0.08]
+tarnish_dark_color = [0.028, 0.03, 0.033]
+heat_color = [0.05, 0.035, 0.035]
+patina_color = [0.26, 0.1, 0.025]
+cavity_shade = [0.32, 0.28, 0.26]
+rim_shade = [0.55, 0.5, 0.46]
+tarnish = 0.35
+tarnish_roughness = 0.8
+tarnish_metallic = 0.0
+edge_polish = 1.0
+patina = 0.7
+drip = 0.65
+dirt = 0.55
+
+[construction.plate]
+fasteners = ["rivet"]
+seam = "Lapped plates, top plate with a rounded edge; riveted cover straps on edge seams ending under riveted caps"
+spacing = "A rivet row along each lap"
+edge = "Rounded lap edge"
+readable = "Rows, straps and caps read; single rivets do not"
+part = "metal.strap, bm.rivet_line"
+evidence = "an approved contact-chamber brief"
+
+[construction.section]
+fasteners = ["bolt", "nut", "rivet"]
+flange_t = 0.040
+web_t = 0.036
+bolt_count = { below_r = 0.12, small = 8, large = 12 }
+bolt_even = true
+seam = "Bolted flanges; riveted box columns and girts"
+edge = "Bevel 0.007 to 0.010"
+part = "structural.col_i, structural.rail_i"
+evidence = "structural.py; chamber cooler frame"

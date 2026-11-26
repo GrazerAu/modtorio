@@ -1,0 +1,22 @@
+# Glass: sight glasses, lids and viewports (STANDARD-materials.md section 4).
+#
+# Group FORGE_Glass (forge/bl/materials/glass.py) is `mat.glass`'s treatment with its levers as
+# inputs: transmissive, tinted, faintly smudged, so a cover keeps its ring of specular at game
+# size. Colours are linear RGB.
+
+family = "glass"
+group = "FORGE_Glass"
+doc = "Tinted transmissive glass with handling smudges."
+layers = ["smudge", "source_soot"]
+masks = ["smudge", "soot"]
+
+[look]
+tint = { kind = "rgb", socket = "Tint", required = true }
+roughness = { kind = "float", socket = "Roughness", default = 0.06, min = 0.0, max = 1.0 }
+ior = { kind = "float", socket = "IOR", default = 1.45, min = 1.0, max = 3.0 }
+
+[wear]
+smudge = { kind = "float", socket = "Smudge", default = 0.22, min = 0.0, max = 0.6, doc = "Roughness a smudge adds" }
+smudge_scale = { kind = "float", socket = "Smudge Scale", default = 9.0, min = 0.5, max = 16.0 }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.012, 0.010, 0.009] }

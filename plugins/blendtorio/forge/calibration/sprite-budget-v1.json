@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "status": "provisional",
+  "factorio_version": "2.1",
+  "texture_compression": "high-quality",
+  "metric": "estimated_hq_compressed_source_bytes",
+  "bytes_per_pixel": {
+    "color_hq": 1.5,
+    "color_low_quality": 1.0,
+    "shadow": 0.5,
+    "decoded_rgba": 4.0
+  },
+  "threshold_mib": {
+    "target": 8,
+    "hard": 16,
+    "redesign": 24
+  },
+  "enforced": false,
+  "uncertainty": "Factorio atlas diagnostics have not yet calibrated this source model."
+}

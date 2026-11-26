@@ -1,0 +1,39 @@
+# Brick: fired brick in a running bond (STANDARD-materials.md section 4).
+#
+# Group FORGE_Brick (forge/bl/materials/brick.py) is new, after `mat.firebrick`: a bond of
+# `brick_width` by `row_height` tiles with thin mortar joints, firing variation and aggregate. The
+# bond reads object coordinates, or the UV map in tile units at `uv_bond` 1 so courses register to
+# authored masonry. Colours are linear RGB.
+
+family = "brick"
+group = "FORGE_Brick"
+doc = "Fired brick in a running bond with firing variation, splash and runs."
+layers = ["cavity_grime", "splash", "drip_runs", "source_soot"]
+masks = ["cavity", "dirt", "drip", "soot"]
+
+[look]
+clay = { kind = "rgb", socket = "Clay Color", required = true }
+clay_dark = { kind = "rgb", socket = "Clay Dark Color", required = true, doc = "The alternate brick" }
+mortar = { kind = "rgb", socket = "Mortar Color", required = true }
+firing_color = { kind = "rgb", socket = "Firing Color", default = [0.205, 0.108, 0.064] }
+firing = { kind = "float", socket = "Firing", default = 0.30, min = 0.0, max = 1.0 }
+brick_width = { kind = "float", socket = "Brick Width", default = 0.28, min = 0.02, max = 2.0 }
+row_height = { kind = "float", socket = "Row Height", default = 0.18, min = 0.02, max = 1.0 }
+mortar_size = { kind = "float", socket = "Mortar Size", default = 0.0055, min = 0.0, max = 0.05 }
+uv_bond = { kind = "float", socket = "UV Bond", default = 0.0, min = 0.0, max = 1.0 }
+aggregate = { kind = "float", socket = "Aggregate", default = 0.16, min = 0.0, max = 1.0 }
+roughness = { kind = "float", socket = "Roughness", default = 0.78, min = 0.0, max = 1.0 }
+specular = { kind = "float", socket = "Specular", default = 0.055, min = 0.0, max = 1.0 }
+relief = { kind = "float", socket = "Relief", default = 0.48, min = 0.0, max = 2.0, doc = "Joint bump strength" }
+noise_scale = { kind = "float", socket = "Noise Scale", default = 1.0, min = 0.1, max = 10.0 }
+
+[wear]
+cavity = { kind = "float", socket = "Cavity", default = 0.60, min = 0.0, max = 1.0 }
+cavity_shade = { kind = "rgb", socket = "Cavity Shade", default = [0.40, 0.36, 0.32] }
+splash = { kind = "float", socket = "Splash", default = 0.40, min = 0.0, max = 1.0 }
+splash_height = { kind = "float", socket = "Splash Height", default = 0.52, min = 0.0, max = 4.0 }
+splash_color = { kind = "rgb", socket = "Splash Color", default = [0.105, 0.067, 0.036] }
+drip = { kind = "float", socket = "Drip", default = 0.30, min = 0.0, max = 1.0 }
+drip_color = { kind = "rgb", socket = "Drip Color", default = [0.12, 0.083, 0.048] }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.028, 0.026, 0.023] }

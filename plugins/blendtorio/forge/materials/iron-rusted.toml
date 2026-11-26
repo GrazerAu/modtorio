@@ -1,0 +1,59 @@
+id = "iron-rusted"
+family = "metal"
+status = "draft"
+source = "a contact chamber's materials() `rust` (rusted iron, Bare .20,.19,.18, Tarnish 1.3), which inherits LEAD_WORN's Dents .8"
+
+[look]
+bare = [0.2, 0.19, 0.18]
+edge = [0.4, 0.38, 0.36]
+tone = 1.45
+variation = 0.14
+mottle = 0.4
+roughness = 0.7
+rim_radius = 0.18
+tone_band = []
+
+[wear]
+tarnish_color = [0.15, 0.052, 0.026]
+tarnish_dark_color = [0.06, 0.024, 0.012]
+heat_color = [0.05, 0.04, 0.05]
+patina_color = [0.2, 0.07, 0.025]
+cavity_shade = [0.3, 0.3, 0.3]
+rim_shade = [0.42, 0.4, 0.38]
+drip_color = [0.025, 0.02, 0.016]
+dirt_color = [0.07, 0.052, 0.036]
+tarnish = 1.3
+tarnish_roughness = 0.92
+tarnish_metallic = 0.0
+edge_polish = 0.7
+rim = 0.95
+patina = 0.6
+drip = 0.7
+dents = 0.8
+
+[construction.plate]
+fasteners = ["rivet"]
+rivet_r = 0.02
+rivet_h = 0.012
+strap_w = 0.055
+strap_t = 0.028
+band_h = 0.055
+band_t = 0.03
+seam = "Lapped plates, riveted; straps wrap past their ends"
+spacing = "Rows along real joints; no arbitrary grids"
+edge = "Bevel 0.008"
+readable = "Rivet 1.3 px: reads only in rows"
+part = "metal.strap, metal.band, bm.rivet_line"
+evidence = "metal.py:3-52; bm.py:1328-1352"
+
+[construction.cast]
+fasteners = ["bolt"]
+bolt_r = 0.028
+bolt_count = { below_r = 0.12, small = 8, large = 12 }
+bolt_even = true
+flange_t = { min = 0.03, per_r = 0.28 }
+seam = "Foot flange to the ground or frame, convex cast shoulder, cast webs with bolted seam flanges joining neighbours; no rivets in the casting"
+edge = "Rounded casting edges"
+readable = "Bolt head 1.8 px"
+part = "structural.bolt, metal.bolt_ring"
+evidence = "an approved contact-chamber build and its brief"

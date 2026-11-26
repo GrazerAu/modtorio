@@ -1,0 +1,17 @@
+id = "reed"
+family = "fibre"
+status = "draft"
+source = "a papyrus-reed palette colour (.52,.44,.22) on reed_rope's defaults"
+
+[look]
+base = [0.52, 0.44, 0.22]
+tone_band = []
+
+[construction.lashing]
+lashing_turns = { min = 2 }
+lashing_rope_r = 0.015
+lashing_pitch_ratio = 1.8
+lashing_band_px = { min = 2 }  # K8
+seam = "At least 2 turns plus a frapping turn; turns bed into each other"
+part = "cordage.lash"
+evidence = "cordage.py:12-183"

@@ -1,0 +1,21 @@
+id = "stone-limestone"
+family = "masonry"
+status = "draft"
+source = "a limestone palette colour (.62,.55,.42) on rubble_stone's defaults; pale and joint colours as rubble_stone derives them"
+
+[look]
+base = [0.62, 0.55, 0.42]
+pale = [0.8508, 0.757, 0.5828]
+tone_band = []
+
+[wear]
+cavity_color = [0.192, 0.171, 0.132]
+
+[construction.wall]
+fasteners = []
+block_w = 0.30
+seam = "Arris V-groove is the joint; pinning stones and gallets; no perpend over the joint below; headers about 1 in 7 on fronts; none under 3 x arris"
+edge = "Arris 0.011"
+readable = "Block 9.6 px; smallest about 1 px, reads only as a course"
+part = "masonry.*"
+evidence = "masonry.py:253-683"

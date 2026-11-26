@@ -1,0 +1,43 @@
+# Timber: sawn and palm timber (STANDARD-materials.md section 4).
+#
+# Group FORGE_Timber is the worn-timber graph without its rim grime, which the standard assigns
+# to metal only, and with source soot (forge/bl/materials/timber.py). Timber reads at game size
+# through the plank: each connected island gets its own weathering and value
+# (`forge.bl.materials.wear.island_ids`). Weathering mixes brown (fresh) toward grey
+# (sun-silvered). Colours are linear RGB; defaults are the worn group's.
+
+family = "timber"
+group = "FORGE_Timber"
+doc = "Planks weathered brown to grey, edges silvered, tar on low members."
+layers = ["edge_wear", "cavity_grime", "splash", "dust", "drip_runs", "tar", "source_soot"]
+masks = ["edge", "cavity", "tar", "drip", "dirt", "dust", "soot"]
+
+[look]
+brown = { kind = "rgb", socket = "Brown Color", required = true, doc = "Fresh wood" }
+grey = { kind = "rgb", socket = "Grey Color", required = true, doc = "Sun-silvered wood" }
+edge = { kind = "rgb", socket = "Edge Color", required = true, doc = "Weathered arrises" }
+roughness = { kind = "float", socket = "Roughness", default = 0.85, min = 0.0, max = 1.0 }
+tone = { kind = "float", socket = "Tone", default = 1.0, min = 0.0, max = 4.0 }
+weathering = { kind = "float", socket = "Weathering", default = 0.40, min = 0.0, max = 1.0 }
+plank_variation = { kind = "float", socket = "Plank Variation", default = 0.45, min = 0.0, max = 1.0 }
+centre_lift = { kind = "float", socket = "Centre Lift", default = 0.10, min = 0.0, max = 1.0 }
+bevel_radius = { kind = "float", socket = "Bevel Radius", default = 0.012, min = 0.0, max = 0.5 }
+rim_radius = { kind = "float", socket = "Rim Radius", default = 0.06, min = 0.0, max = 0.5 }
+noise_scale = { kind = "float", socket = "Noise Scale", default = 1.0, min = 0.1, max = 10.0 }
+
+[wear]
+edge_wear = { kind = "float", socket = "Edge Wear", default = 0.75, min = 0.0, max = 1.0 }
+cavity = { kind = "float", socket = "Cavity", default = 0.90, min = 0.0, max = 1.0 }
+cavity_shade = { kind = "rgb", socket = "Cavity Shade", default = [0.15, 0.13, 0.11] }
+tar = { kind = "float", socket = "Tar", default = 0.85, min = 0.0, max = 1.0 }
+tar_height = { kind = "float", socket = "Tar Height", default = 0.60, min = 0.0, max = 4.0 }
+tar_color = { kind = "rgb", socket = "Tar Color", default = [0.022, 0.017, 0.013] }
+drip = { kind = "float", socket = "Drip", default = 0.50, min = 0.0, max = 1.0 }
+drip_color = { kind = "rgb", socket = "Drip Color", default = [0.030, 0.024, 0.018] }
+dirt = { kind = "float", socket = "Dirt", default = 0.55, min = 0.0, max = 1.0 }
+dirt_color = { kind = "rgb", socket = "Dirt Color", default = [0.045, 0.034, 0.024] }
+dirt_height = { kind = "float", socket = "Dirt Height", default = 0.90, min = 0.0, max = 4.0 }
+dust = { kind = "float", socket = "Dust", default = 0.15, min = 0.0, max = 1.0 }
+dust_color = { kind = "rgb", socket = "Dust Color", default = [0.16, 0.14, 0.11] }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.012, 0.010, 0.009] }

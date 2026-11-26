@@ -1,0 +1,11 @@
+{
+  "name": "blendtorio",
+  "displayName": "Blendtorio",
+  "description": "Blender Forge: author, render and verify Factorio entity art from Blender sources.",
+  "author": {
+    "name": "GrazerAu"
+  },
+  "repository": "https://github.com/GrazerAu/modtorio",
+  "license": "MIT",
+  "version": "0.4.1"
+}

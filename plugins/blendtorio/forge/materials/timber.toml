@@ -1,0 +1,35 @@
+id = "timber"
+family = "timber"
+status = "draft"
+source = "forge/bl/mat.py TIMBER_WORN, the worn-timber group's preset"
+
+[look]
+brown = [0.065, 0.036, 0.018]
+grey = [0.055, 0.048, 0.038]
+edge = [0.24, 0.2, 0.15]
+tone_band = []
+
+[construction.frame]
+fasteners = ["treenail"]      # iron straps hold it too; a strap is a part, not a fastener kind
+treenail_r = 0.026
+treenail_count = 2
+treenail_spread = 0.07
+board_w = { min = 0.17 }
+board_gap = { below = "board_chamfer", default = 0.012 }
+board_chamfer = { min = 0.014, max = 0.018, default = 0.018 }
+seam = "Chamfer is the joint: slot 0.008 against a 0.018 chamfer; plank gap 0.012"
+spacing = "Two pegs per joint"
+edge = "Chamfered arrises 0.014 to 0.018"
+readable = "Peg 1.7 px"
+part = "timber.*"
+evidence = "timber.py:19-195; building-doctrine.md § Form"
+
+[construction.stave]
+fasteners = ["hoop"]
+hoop_w = 0.075
+hoop_t = 0.028
+stave_joint = 0.0035
+seam = "Stave joint 0.0035; iron hoop on the bilge"
+edge = "Stave ends eased"
+part = "cooperage.*"
+evidence = "cooperage.py:262-346"

@@ -1,0 +1,11 @@
+id = "radium"
+family = "emissive"
+status = "draft"
+source = "a contact chamber's materials() CC_RadiumDial: luminous paint (.50,.30,.04) at roughness .55 emitting mat.RADIUM linearised (1.0,.6866,.0597) at strength 1.8"
+
+[look]
+color = [1.0, 0.6866, 0.0597]
+strength = 1.8
+surface = [0.5, 0.3, 0.04]
+roughness = 0.55
+tone_band = []

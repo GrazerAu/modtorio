@@ -1,0 +1,31 @@
+# Masonry: quarried and dressed stone (STANDARD-materials.md section 4).
+#
+# Group FORGE_Masonry (forge/bl/materials/masonry.py) is new, after `mat.rubble_stone`: per-cell
+# and per-block tone, a pitted face, dark joints. Each block is its own object in the masonry
+# parts, so the block tone reads Object Info random. Colours are linear RGB.
+
+family = "masonry"
+group = "FORGE_Masonry"
+doc = "Stone blocks with per-block tone, a pitted face and dark joints."
+layers = ["edge_wear", "cavity_grime", "source_soot"]
+masks = ["edge", "cavity", "soot"]
+
+[look]
+base = { kind = "rgb", socket = "Base Color", required = true }
+pale = { kind = "rgb", socket = "Pale Color", required = true, doc = "Light cells and weathered arrises" }
+cell_scale = { kind = "float", socket = "Cell Scale", default = 5.0, min = 0.5, max = 64.0, doc = "Tone cells per tile" }
+variation = { kind = "float", socket = "Variation", default = 0.34, min = 0.0, max = 1.0 }
+block_variation = { kind = "float", socket = "Block Variation", default = 0.15, min = 0.0, max = 1.0, doc = "Tone difference between neighbouring blocks" }
+roughness = { kind = "float", socket = "Roughness", default = 0.90, min = 0.0, max = 1.0 }
+relief = { kind = "float", socket = "Relief", default = 0.30, min = 0.0, max = 2.0, doc = "Pock bump strength" }
+pit_scale = { kind = "float", socket = "Pit Scale", default = 11.0, min = 1.0, max = 16.0, doc = "Pocks per tile, under the 16 per tile ceiling" }
+grit = { kind = "float", socket = "Grit", default = 0.55, min = 0.0, max = 2.0, doc = "Fine roughness bump" }
+bevel_radius = { kind = "float", socket = "Bevel Radius", default = 0.011, min = 0.0, max = 0.5 }
+noise_scale = { kind = "float", socket = "Noise Scale", default = 1.0, min = 0.1, max = 10.0 }
+
+[wear]
+edge_wear = { kind = "float", socket = "Edge Wear", default = 0.20, min = 0.0, max = 1.0, doc = "Proposed cause: weathering of arrises" }
+cavity = { kind = "float", socket = "Cavity", default = 0.70, min = 0.0, max = 1.0 }
+cavity_color = { kind = "rgb", socket = "Cavity Color", required = true, doc = "Joint colour" }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.035, 0.032, 0.030] }

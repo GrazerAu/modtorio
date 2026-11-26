@@ -1,0 +1,11 @@
+id = "ceramic-river-clay"
+family = "ceramic"
+status = "draft"
+source = "a river-clay treatment through forge/bl/mat.py canal_ceramic"
+
+[look]
+body = [0.088, 0.052, 0.028]
+rim = [0.101, 0.068, 0.04]
+raw = [0.065, 0.04, 0.023]
+dark = [0.052, 0.033, 0.02]
+tone_band = []

@@ -1,0 +1,34 @@
+# Ceramic: fired clay (STANDARD-materials.md section 4).
+#
+# Group FORGE_Ceramic (forge/bl/materials/ceramic.py) is `mat.canal_ceramic`'s treatment with its
+# levers as inputs: body mottle, crazing gathered into patches, chips of raw body, grit roughness
+# and two-scale relief. Its height bands (crest bleach, bed silt) belong to the canal build and
+# are not part of the material, and neither is its arris brightening: section 3 gives ceramic
+# no edge-wear layer. Colours are linear RGB.
+
+family = "ceramic"
+group = "FORGE_Ceramic"
+doc = "Worn fired clay: mottled body, patchy crazing, chips and grit."
+layers = ["cavity_grime", "source_soot"]
+masks = ["cavity", "soot"]
+
+[look]
+body = { kind = "rgb", socket = "Body Color", required = true }
+rim = { kind = "rgb", socket = "Rim Color", required = true, doc = "Pale fired skin, the mottle's light end" }
+raw = { kind = "rgb", socket = "Raw Color", required = true, doc = "Raw body chips expose" }
+dark = { kind = "rgb", socket = "Dark Color", required = true, doc = "Body mottle" }
+craze = { kind = "float", socket = "Craze", default = 0.35, min = 0.0, max = 1.0 }
+craze_scale = { kind = "float", socket = "Craze Scale", default = 4.5, min = 0.5, max = 16.0 }
+craze_width = { kind = "float", socket = "Craze Width", default = 0.027, min = 0.0, max = 0.2 }
+chip = { kind = "float", socket = "Chip", default = 0.25, min = 0.0, max = 1.0 }
+grit = { kind = "float", socket = "Grit", default = 0.0045, min = 0.0, max = 0.05, doc = "Micro bump distance" }
+form = { kind = "float", socket = "Form", default = 0.028, min = 0.0, max = 0.2, doc = "Forming bump distance" }
+roughness_min = { kind = "float", socket = "Roughness Min", default = 0.88, min = 0.0, max = 1.0 }
+roughness_max = { kind = "float", socket = "Roughness Max", default = 0.99, min = 0.0, max = 1.0 }
+specular = { kind = "float", socket = "Specular", default = 0.06, min = 0.0, max = 1.0 }
+
+[wear]
+cavity = { kind = "float", socket = "Cavity", default = 0.78, min = 0.0, max = 1.0 }
+cavity_color = { kind = "rgb", socket = "Cavity Color", default = [0.005, 0.010, 0.011] }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.020, 0.016, 0.013] }

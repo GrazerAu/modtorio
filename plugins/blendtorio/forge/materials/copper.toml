@@ -1,0 +1,48 @@
+id = "copper"
+family = "metal"
+status = "draft"
+source = "a contact chamber's materials() `copper` (#C57842, Tarnish .75); runs verdigris as GRIME_VERDIGRIS"
+
+[look]
+bare = [0.559, 0.188, 0.055]
+edge = [0.95, 0.52, 0.3]
+tone_band = []
+
+[wear]
+tarnish_color = [0.24, 0.08, 0.028]
+tarnish_dark_color = [0.085, 0.035, 0.018]
+heat_color = [0.09, 0.03, 0.04]
+tarnish = 0.75
+dirt = 0.7
+runs = "verdigris"
+
+[construction.plate]
+fasteners = ["rivet"]
+rivet_h = { of = "rivet_r", factor = 0.6 }   # head height about 0.3 x diameter
+seam = "Narrow dark seams; lap seam on rolled pipe"
+spacing = "Unequal panels; staggered joints"
+edge = "Bevel visible sheet edges"
+readable = "Rows, not single heads"
+part = "pipework.riveted_run; kettle seams"
+evidence = "construction-riveted-sheet-metal.md:25-38"
+
+[construction.pipe]
+fasteners = ["rivet"]
+rivet_count = { below_r = 0.15, small = 8, large = 10 }
+collar_w = { base = 0.05, per_r = 0.12 }
+seam = "Lapped collar; collar plus rivet ring at each cut; seam rivet row"
+edge = "Collar chamfer"
+part = "pipework.riveted_run"
+evidence = "pipework.py:104-196"
+
+[construction.band]
+fasteners = ["rivet"]
+rivet_count = 12
+rivet_r = 0.016
+rivet_even = true
+band_h = 0.11
+band_t = 0.016
+seam = "Lap seam"
+edge = "Bevel 0.005"
+part = "metal.band"
+evidence = "an approved vent build"

@@ -1,0 +1,9 @@
+id = "ember"
+family = "emissive"
+status = "draft"
+source = "forge/bl/mat.py ember defaults (EMBER 1.0,.324,.055 at strength 12, roughness .88); coal .085,.070,.062 per decision M7"
+
+[look]
+color = [1.0, 0.324, 0.055]
+strength = 12.0
+tone_band = []

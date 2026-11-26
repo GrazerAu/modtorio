@@ -1,0 +1,38 @@
+# Plaster: mud and lime render (STANDARD-materials.md section 4).
+#
+# Group FORGE_Plaster (forge/bl/materials/plaster.py) is `mat.mud_plaster`'s treatment with its
+# levers as inputs: patch repairs on a coarse cell grid, an optional limewash surviving as islands,
+# relief off the meso octave. Its waterline stain is a placement of the build that has the water,
+# and its streaked grime and arris brightening are layers section 3 does not give plaster, so
+# neither is part of the material. Colours are linear RGB.
+
+family = "plaster"
+group = "FORGE_Plaster"
+doc = "Slumped render with patch repairs, an optional limewash and dark hollows."
+layers = ["cavity_grime", "source_soot"]
+masks = ["cavity", "soot"]
+
+[look]
+base = { kind = "rgb", socket = "Base Color", required = true }
+pale = { kind = "float", socket = "Pale", default = 1.75, min = 0.0, max = 4.0, doc = "Patch colour as a multiple of base" }
+pale_lift = { kind = "float", socket = "Pale Lift", default = 0.015, min = 0.0, max = 0.2 }
+scale = { kind = "float", socket = "Scale", default = 3.4, min = 0.5, max = 16.0, doc = "Relief cells per tile" }
+patch_scale = { kind = "float", socket = "Patch Scale", default = 2.1, min = 0.2, max = 16.0 }
+patch = { kind = "float", socket = "Patch", default = 0.40, min = 0.0, max = 1.0 }
+roughness_min = { kind = "float", socket = "Roughness Min", default = 0.84, min = 0.0, max = 1.0 }
+roughness_max = { kind = "float", socket = "Roughness Max", default = 0.96, min = 0.0, max = 1.0 }
+relief = { kind = "float", socket = "Relief", default = 0.62, min = 0.0, max = 2.0 }
+relief_distance = { kind = "float", socket = "Relief Distance", default = 0.028, min = 0.0, max = 0.2 }
+specular = { kind = "float", socket = "Specular", default = 0.07, min = 0.0, max = 1.0 }
+wash_color = { kind = "rgb", socket = "Wash Color", default = [0.36, 0.33, 0.28] }
+wash = { kind = "float", socket = "Wash", default = 0.0, min = 0.0, max = 1.0, doc = "Limewash opacity; 0 is bare render" }
+wash_scale = { kind = "float", socket = "Wash Scale", default = 1.05, min = 0.2, max = 16.0 }
+wash_low = { kind = "float", socket = "Wash Low", default = 0.50, min = 0.0, max = 1.0 }
+wash_high = { kind = "float", socket = "Wash High", default = 0.60, min = 0.0, max = 1.0 }
+wash_warp = { kind = "float", socket = "Wash Warp", default = 0.35, min = 0.0, max = 2.0 }
+
+[wear]
+cavity = { kind = "float", socket = "Cavity", default = 0.62, min = 0.0, max = 1.0 }
+deep = { kind = "float", socket = "Deep", default = 0.18, min = 0.0, max = 1.0, doc = "Hollow colour as a multiple of base" }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.020, 0.016, 0.013] }

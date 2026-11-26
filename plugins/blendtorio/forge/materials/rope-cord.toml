@@ -1,0 +1,17 @@
+id = "rope-cord"
+family = "fibre"
+status = "draft"
+source = "forge/bl/mat.py reed_rope defaults (base .098,.070,.040)"
+
+[look]
+base = [0.098, 0.07, 0.04]
+tone_band = []
+
+[construction.lashing]
+lashing_turns = { min = 2 }
+lashing_rope_r = 0.015
+lashing_pitch_ratio = 1.8
+lashing_band_px = { min = 2 }  # K8: cordage.lash refuses a band under 2 shipped px
+seam = "At least 2 turns plus a frapping turn; turns bed into each other"
+part = "cordage.lash"
+evidence = "cordage.py:12-183"

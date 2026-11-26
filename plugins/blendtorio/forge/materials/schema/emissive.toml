@@ -1,0 +1,22 @@
+# Emissive: coal and luminous paint (STANDARD-materials.md section 4).
+#
+# Group FORGE_Emissive (forge/bl/materials/emissive.py) is the cold surface, after `mat.ember`:
+# a rough BSDF the base pass sees with every emitter muted. The light is an Emission node on the
+# material itself, added to the group's shader, so `mat.pulse` keyframes its strength and the
+# glow pass keeps only it. `color` and `strength` set that node. Colours are linear RGB.
+
+family = "emissive"
+group = "FORGE_Emissive"
+doc = "A cold surface that is dark when unlit, plus an emitter the glow pass keeps."
+layers = ["source_soot"]
+masks = ["soot"]
+
+[look]
+color = { kind = "rgb", node = "emission", input = "Color", required = true, doc = "Emitted colour" }
+strength = { kind = "float", node = "emission", input = "Strength", required = true, min = 0.0, max = 100.0 }
+surface = { kind = "rgb", socket = "Surface Color", default = [0.085, 0.070, 0.062], doc = "The cold surface; M7's ember coal" }
+roughness = { kind = "float", socket = "Roughness", default = 0.88, min = 0.0, max = 1.0 }
+
+[wear]
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.012, 0.010, 0.009] }

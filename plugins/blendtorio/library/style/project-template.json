@@ -1,0 +1,85 @@
+{
+  "$comment": "The profile `forge new` writes to <content>/<project>/style.json when a project has none (forge.style.scaffold_profile). Its building band is the rounded envelope of these vanilla rows (forge.style.envelope), so a new project starts at vanilla's tone; the project then owns and tunes its copy.",
+  "method": "Frame 0 of each machine's main body sprite, measured with tone.measure: opaque pixels (alpha over 8), Rec.709 luma 0-255, saturation as the mean over pixels with luma over 12, and hot_saturated as the share of those same pixels with HSV value over 0.75 and HSV saturation over 0.6. `python scripts/vanilla_band.py` reproduces the rows. Machines whose body is split over several layers, such as the centrifuge, are left out.",
+  "vanilla_reference": {
+    "building": [
+      {
+        "entity": "stone-furnace",
+        "median": 45.5,
+        "p5": 2.1,
+        "p95": 172.9,
+        "saturation": 0.582,
+        "hot_saturated": 0.0329
+      },
+      {
+        "entity": "steel-furnace",
+        "median": 43.3,
+        "p5": 5.1,
+        "p95": 163.8,
+        "saturation": 0.393,
+        "hot_saturated": 0.0002
+      },
+      {
+        "entity": "electric-furnace",
+        "median": 55.8,
+        "p5": 9.6,
+        "p95": 175.5,
+        "saturation": 0.236,
+        "hot_saturated": 0.0004
+      },
+      {
+        "entity": "assembling-machine-1",
+        "median": 48.7,
+        "p5": 8.2,
+        "p95": 176.4,
+        "saturation": 0.405,
+        "hot_saturated": 0.0001
+      },
+      {
+        "entity": "assembling-machine-2",
+        "median": 45.2,
+        "p5": 8.7,
+        "p95": 161.9,
+        "saturation": 0.408,
+        "hot_saturated": 0.0019
+      },
+      {
+        "entity": "assembling-machine-3",
+        "median": 49.4,
+        "p5": 10.6,
+        "p95": 166.1,
+        "saturation": 0.527,
+        "hot_saturated": 0.0
+      },
+      {
+        "entity": "oil-refinery",
+        "median": 40.5,
+        "p5": 6.1,
+        "p95": 131.9,
+        "saturation": 0.465,
+        "hot_saturated": 0.009
+      },
+      {
+        "entity": "chemical-plant",
+        "median": 45.2,
+        "p5": 10.3,
+        "p95": 171.7,
+        "saturation": 0.457,
+        "hot_saturated": 0.0233
+      },
+      {
+        "entity": "foundry",
+        "median": 40.4,
+        "p5": 3.8,
+        "p95": 139.1,
+        "saturation": 0.494,
+        "hot_saturated": 0.0038
+      }
+    ]
+  },
+  "height_over_footprint": [
+    1.14,
+    1.18
+  ],
+  "height_over_footprint_note": "The v1 measurement: stone-furnace 1.14, assembling-machine-1 1.18."
+}

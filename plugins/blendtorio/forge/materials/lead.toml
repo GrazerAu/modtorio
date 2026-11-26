@@ -1,0 +1,56 @@
+id = "lead"
+family = "metal"
+status = "draft"
+source = "forge/bl/mat.py LEAD_WORN with a contact chamber's materials() `lead` where it differs (Bare .150,.145,.160); runs none as GRIME_LEAD"
+
+[look]
+bare = [0.15, 0.145, 0.16]
+edge = [0.34, 0.33, 0.345]
+variation = 0.1
+roughness = 0.65
+rim_radius = 0.18
+tone_band = []
+
+[wear]
+tarnish_color = [0.112, 0.106, 0.116]
+tarnish_dark_color = [0.048, 0.045, 0.05]
+heat_color = [0.05, 0.04, 0.05]
+patina_color = [0.22, 0.21, 0.2]
+cavity_shade = [0.3, 0.3, 0.3]
+rim_shade = [0.42, 0.4, 0.38]
+drip_color = [0.025, 0.02, 0.016]
+dirt_color = [0.07, 0.052, 0.036]
+tarnish = 1.0
+tarnish_roughness = 0.75
+tarnish_metallic = 0.0
+edge_polish = 0.7
+rim = 0.95
+drip = 0.6
+dirt = 0.8
+dents = 0.8
+runs = "none"
+
+[construction.plate]
+fasteners = ["nail"]          # K7: none through lead; copper nails or straps hold it to a backing
+seam = "Burned bead r 0.009 to 0.010, half sunk; patches. A bolted flange only where lead meets a cast valve or pump"
+edge = "Fused finish: more polish, no dents"
+readable = "Reads as a smooth swelling and a dark band"
+part = "leadwork.beads"
+evidence = "construction-lead-joints.md:29-71; K7"
+
+[construction.joint]
+fasteners = []                # K7: lead joins by wiped joints and burned beads
+wiped_length = 0.15
+wiped_swell = 0.035
+bead_r = { min = 0.009, max = 0.010 }
+seam = "Wiped joint about 0.15 long, 0.035 proud; burned bead r 0.009 to 0.010, half sunk"
+edge = "Fused finish: more polish, no dents"
+readable = "Reads as a smooth swelling and a dark band"
+part = "leadwork.wiped_joint, leadwork.beads"
+evidence = "construction-lead-joints.md:29-71; K7"
+
+[construction.pipe]
+fasteners = []                # K7: no rivets through lead; pipe joins by wiped joints
+seam = "Wiped joints between lengths"
+part = "leadwork.wiped_joint"
+evidence = "K7; construction-lead-joints.md:29-71"

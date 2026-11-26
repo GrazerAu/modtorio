@@ -1,0 +1,141 @@
+# The wear-layer contract every material family shares (STANDARD-materials.md section 3).
+#
+# A layer exists only with a physical cause and a placement that follows from it. `mask` is the
+# family group's output that carries the layer, written to the `wear_<mask>` shader AOV; an empty
+# mask is a layer that only bends the normal. `source` is what places it: `geometry` (normals,
+# bevels, occlusion, height) or a wear-source kind (`SRC_<KIND>_<name>` empties,
+# `forge.bl.materials.wear.wear_sources`). `families` are those the standard assigns it to; a family
+# schema may list only layers assigned to it. `status = "proposed"` marks a cause the code does not
+# state; the layer is used as written (owner, 2026-10-17). How a build applies each layer:
+# skills/forge/references/wear-by-cause.md.
+
+[layer.edge_wear]
+cause = "Hands and tools rub metal bare; weather silvers timber arrises"
+placement = "Exposed convex edges"
+mask = "edge"
+source = "geometry"
+families = ["metal", "timber", "masonry"]
+status = "stated"
+note = "Masonry's cause, weathering of arrises, is proposed."
+
+[layer.cavity_grime]
+cause = "Dust and oil collect where air does not move"
+placement = "Ambient occlusion"
+mask = "cavity"
+source = "geometry"
+families = ["metal", "timber", "masonry", "brick", "ceramic", "plaster", "fibre"]
+status = "stated"
+
+[layer.rim_grime]
+cause = "Dirt settles against lower edges"
+placement = "Wide bevel, lower edges"
+mask = "rim"
+source = "geometry"
+families = ["metal"]
+status = "proposed"
+
+[layer.splash]
+cause = "Rain splash from the ground"
+placement = "Below the family's dirt height"
+mask = "dirt"
+source = "geometry"
+families = ["metal", "brick", "timber"]
+status = "proposed"
+
+[layer.dust]
+cause = "Settling"
+placement = "Up-facing faces"
+mask = "dust"
+source = "geometry"
+families = ["metal", "timber"]
+status = "proposed"
+
+[layer.drip_runs]
+cause = "Water runs off lips"
+placement = "Below a lip, sheltered from above"
+mask = "drip"
+source = "geometry"
+families = ["metal", "timber", "brick"]
+status = "stated"
+
+[layer.tarnish]
+cause = "Oxidation film"
+placement = "Thicker in cavities, thinner on rubbed edges"
+mask = "tarnish"
+source = "geometry"
+families = ["metal"]
+status = "stated"
+
+[layer.rust]
+cause = "Wet oxidation of iron"
+placement = "Runs hanging from lips and from the part's top edge"
+mask = "runs"
+source = "geometry"
+families = ["metal"]
+status = "stated"
+note = "Iron and steel: `runs = \"rust\"` in the material file."
+
+[layer.verdigris]
+cause = "Water on copper or brass, dried by heat"
+placement = "Crevices, leaks, weeps under lips; never on edges or hot zones"
+mask = "patina"
+source = "PATINA, LEAK, SWEAT"
+families = ["metal"]
+status = "stated"
+
+[layer.carbonate]
+cause = "Water on lead"
+placement = "Seams"
+mask = "patina"
+source = "geometry"
+families = ["metal"]
+status = "stated"
+note = "Lead: the patina layer with a pale carbonate colour and `runs = \"none\"`."
+
+[layer.ambient_soot]
+cause = "Settled combustion products"
+placement = "Grime layer, on tops and in runs"
+mask = "settled"
+source = "geometry"
+families = ["metal"]
+status = "stated"
+
+[layer.source_soot]
+cause = "Combustion at a firebox, flue or vent"
+placement = "Only within a SOOT source"
+mask = "soot"
+source = "SOOT"
+families = ["metal", "timber", "masonry", "brick", "ceramic", "plaster", "fibre", "glass", "emissive"]
+status = "stated"
+
+[layer.heat_tint]
+cause = "Temperature"
+placement = "Only within a HEAT source; colour per material"
+mask = "heat"
+source = "HEAT"
+families = ["metal"]
+status = "stated"
+
+[layer.tar]
+cause = "Tar or creosote on low members"
+placement = "Below the tar height"
+mask = "tar"
+source = "geometry"
+families = ["timber"]
+status = "stated"
+
+[layer.dents]
+cause = "Knocks on soft metal"
+placement = "Broad, low frequency"
+mask = ""
+source = "geometry"
+families = ["metal"]
+status = "proposed"
+
+[layer.smudge]
+cause = "Handling"
+placement = "Raises roughness in patches"
+mask = "smudge"
+source = "geometry"
+families = ["glass"]
+status = "stated"

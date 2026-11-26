@@ -1,0 +1,44 @@
+# Forge's default construction style (STANDARD-construction.md sections 2 and 3; plan task 9.2).
+#
+# Read by `forge.construction.library()`, with the `[construction.<form>]` tables of the material
+# files in forge/materials/. These are style defaults, not Factorio requirements: a project's style
+# profile may override a named rule with a value and reason, and a build's review.json may record a
+# narrower exception (rule authority, STANDARD-construction.md). Sizes are in tiles, readable sizes
+# in shipped px at 32 px per tile (K1, K2).
+#
+# Rule names: `<material>.<form>.<key>`, `style.<key>` and `mounting.<key>`. A form table's
+# checked keys are `fasteners` (the fastener kinds the form allows) and `<kind>_<dim>` sizes and
+# counts, kind a fastener kind or a part role. A part's tag declares its sizes under these keys, and
+# `host_r`, the radius of the pipe or vessel it sits on. A value is:
+#   a number                 expected within `style.tolerance` (relative); a count exactly
+#   {min, max}               bounds, either optional
+#   {base, per_r, min}       expected max(min, base + per_r * host_r)
+#   {below_r, small, large}  a count: small when host_r < below_r, else large
+#   {of, factor}             expected factor times the part's own size `of`
+#   {below = "<key>"}        less than the part's own size `<key>`
+#   true                     for `<kind>_even`: the group's members are evenly spaced
+# A table value may add `default`, the size a helper uses when its caller leaves it unset; a
+# number is its own default. `<kind>_count` and `<kind>_even` judge a fastener group.
+# Strings (seam, spacing, edge, readable, part, evidence, note) are the standard's prose, reported
+# only.
+
+[style]
+tolerance = 0.15              # relative error a sized rule allows; sizes are "about" in the standard
+strap_contacts = 2            # every strap or band touches at least two non-fastener solids
+band_contacts = 2
+bolt_contacts = 1             # every bolt touches one
+even_spread = 0.15            # largest coefficient of variation of neighbour gaps that reads as even
+note = "Overlap, never abut. No booleans. mod.array only for bolt rings, rungs and treads. A detail that does not read at 32 px per tile is dropped unless it reads as a row or band."
+
+[mounting]
+# K9 and section 3. A unit stands on feet, slim legs, saddles, a cradle or a container on the ground.
+bedplate = false              # no bedplate, slab or deck under the whole footprint or several units
+ground_tolerance = 0.03       # a solid whose base is this close to the ground stands on it
+max_height_ratio = 0.25       # a slab is no taller than this fraction of its longest span
+min_fill = 0.6                # and covers this share of its own plan box on the ground
+min_area = 0.1                # tiles squared; smaller solids are feet, not slabs
+footprint_share = 0.5         # "most of the footprint"
+unit_overlap = 0.25           # a slab spans a unit when it covers this share of the unit's plan box
+container_roles = ["vessel", "container"]
+note = "Single-vessel bedplates are a review checklist item; the check catches spans across several units or most of the footprint."
+

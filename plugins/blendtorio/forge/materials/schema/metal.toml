@@ -1,0 +1,79 @@
+# Metal: iron, steel, copper, brass and lead (STANDARD-materials.md section 4).
+#
+# Group FORGE_Metal is the worn-metal graph with the grime layer always on
+# (forge/bl/materials/metal.py). Each key maps to one group input; colours are linear RGB. Bare
+# metal is metallic 1; thin oxide films stay metallic and thick oxide (`tarnish_metallic` 0) and
+# every deposit are metallic 0 (section 3). Defaults are the worn group's copper values.
+
+family = "metal"
+group = "FORGE_Metal"
+doc = "Bare metal under a tarnish film, with wear placed by cause and the vanilla grime layer."
+layers = ["edge_wear", "cavity_grime", "rim_grime", "splash", "dust", "drip_runs", "tarnish",
+          "rust", "verdigris", "carbonate", "ambient_soot", "source_soot", "heat_tint", "dents"]
+masks = ["edge", "rim", "cavity", "tarnish", "heat", "patina", "drip", "soot", "dirt", "dust",
+         "runs", "settled"]
+
+[look]
+bare = { kind = "rgb", socket = "Bare Color", required = true, doc = "Clean metal, scaled by tone" }
+edge = { kind = "rgb", socket = "Edge Color", required = true, doc = "Metal rubbed bright on edges" }
+roughness = { kind = "float", socket = "Bare Roughness", default = 0.52, min = 0.0, max = 1.0 }
+tone = { kind = "float", socket = "Tone", default = 1.0, min = 0.0, max = 4.0 }
+variation = { kind = "float", socket = "Variation", default = 0.08, min = 0.0, max = 1.0 }
+centre_lift = { kind = "float", socket = "Centre Lift", default = 0.25, min = 0.0, max = 1.0 }
+mottle = { kind = "float", socket = "Mottle", default = 0.25, min = 0.0, max = 2.0 }
+bevel_radius = { kind = "float", socket = "Bevel Radius", default = 0.04, min = 0.0, max = 0.5 }
+rim_radius = { kind = "float", socket = "Rim Radius", default = 0.10, min = 0.0, max = 0.5 }
+noise_scale = { kind = "float", socket = "Noise Scale", default = 1.0, min = 0.1, max = 10.0 }
+
+[wear]
+tarnish = { kind = "float", socket = "Tarnish", default = 0.85, min = 0.0, max = 3.0 }
+tarnish_color = { kind = "rgb", socket = "Tarnish Color", default = [0.12, 0.042, 0.018] }
+tarnish_dark_color = { kind = "rgb", socket = "Tarnish Dark Color", default = [0.045, 0.028, 0.020] }
+tarnish_roughness = { kind = "float", socket = "Tarnish Roughness", default = 0.70, min = 0.0, max = 1.0 }
+tarnish_metallic = { kind = "float", socket = "Tarnish Metallic", default = 1.0, min = 0.0, max = 1.0 }
+edge_polish = { kind = "float", socket = "Edge Polish", default = 0.85, min = 0.0, max = 1.0 }
+heat = { kind = "float", socket = "Heat", default = 0.80, min = 0.0, max = 2.0 }
+heat_color = { kind = "rgb", socket = "Heat Color", required = true, doc = "Each material sets its own (section 3)" }
+patina = { kind = "float", socket = "Patina", default = 0.35, min = 0.0, max = 2.0 }
+patina_color = { kind = "rgb", socket = "Patina Color", default = [0.11, 0.26, 0.21] }
+cavity = { kind = "float", socket = "Cavity", default = 0.90, min = 0.0, max = 1.0 }
+cavity_shade = { kind = "rgb", socket = "Cavity Shade", default = [0.28, 0.25, 0.23] }
+rim = { kind = "float", socket = "Rim", default = 0.85, min = 0.0, max = 1.0 }
+rim_shade = { kind = "rgb", socket = "Rim Shade", default = [0.42, 0.36, 0.31] }
+drip = { kind = "float", socket = "Drip", default = 0.40, min = 0.0, max = 1.0 }
+drip_color = { kind = "rgb", socket = "Drip Color", default = [0.030, 0.022, 0.016] }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.012, 0.010, 0.009] }
+dirt = { kind = "float", socket = "Dirt", default = 0.60, min = 0.0, max = 1.0 }
+dirt_color = { kind = "rgb", socket = "Dirt Color", default = [0.075, 0.055, 0.038] }
+dirt_height = { kind = "float", socket = "Dirt Height", default = 0.90, min = 0.0, max = 4.0 }
+dust = { kind = "float", socket = "Dust", default = 0.20, min = 0.0, max = 1.0 }
+dust_color = { kind = "rgb", socket = "Dust Color", default = [0.19, 0.16, 0.12] }
+dents = { kind = "float", socket = "Dents", default = 0.0, min = 0.0, max = 2.0 }
+sweat = { kind = "float", socket = "Sweat", default = 0.0, min = 0.0, max = 1.0 }
+weather = { kind = "float", socket = "Weather", default = 1.0, min = 0.0, max = 2.0 }
+grime = { kind = "float", socket = "Grime", default = 0.7, min = 0.0, max = 2.0 }
+grime_color = { kind = "rgb", socket = "Grime Color", default = [0.016, 0.012, 0.009] }
+
+[wear.runs]
+kind = "choice"
+default = "rust"
+doc = "What hangs from lips: rust (iron, steel), verdigris that needs water (copper, brass), none (lead)"
+
+[wear.runs.choices.rust]
+"Runs" = 0.4
+"Run Color" = [0.25, 0.075, 0.042]
+"Run Light Color" = [0.45, 0.22, 0.13]
+"Run Water" = 0.0
+
+[wear.runs.choices.verdigris]
+"Runs" = 0.4
+"Run Color" = [0.075, 0.105, 0.070]
+"Run Light Color" = [0.16, 0.22, 0.15]
+"Run Water" = 1.0
+
+[wear.runs.choices.none]
+"Runs" = 0.0
+"Run Color" = [0.25, 0.075, 0.042]
+"Run Light Color" = [0.45, 0.22, 0.13]
+"Run Water" = 0.0

@@ -1,0 +1,26 @@
+# Fibre: rope, cord and reed (STANDARD-materials.md section 4).
+#
+# Group FORGE_Fibre (forge/bl/materials/fibre.py) is `mat.reed_rope`'s treatment with its levers as
+# inputs: fine directionless grain, a strong bump and almost no sheen, and per-object tone so each
+# lashing is its own piece of cord. Colours are linear RGB.
+
+family = "fibre"
+group = "FORGE_Fibre"
+doc = "Matte fibrous cord or reed with per-piece tone."
+layers = ["cavity_grime", "source_soot"]
+masks = ["cavity", "soot"]
+
+[look]
+base = { kind = "rgb", socket = "Base Color", required = true }
+lay = { kind = "float", socket = "Lay", default = 46.0, min = 1.0, max = 200.0, doc = "Grain frequency, not a twist pitch" }
+fibre = { kind = "float", socket = "Fibre", default = 0.30, min = 0.0, max = 1.0 }
+fuzz = { kind = "float", socket = "Fuzz", default = 0.45, min = 0.0, max = 2.0 }
+variation = { kind = "float", socket = "Variation", default = 0.16, min = 0.0, max = 1.0 }
+roughness = { kind = "float", socket = "Roughness", default = 0.95, min = 0.0, max = 1.0 }
+specular = { kind = "float", socket = "Specular", default = 0.04, min = 0.0, max = 1.0 }
+
+[wear]
+cavity = { kind = "float", socket = "Cavity", default = 0.70, min = 0.0, max = 1.0 }
+cavity_shade = { kind = "rgb", socket = "Cavity Shade", default = [0.30, 0.27, 0.24] }
+soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
+soot_color = { kind = "rgb", socket = "Soot Color", default = [0.020, 0.016, 0.013] }

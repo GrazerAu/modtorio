@@ -1,0 +1,28 @@
+id = "brass"
+family = "metal"
+status = "draft"
+source = "a contact chamber's materials() `brass` (Bare .36,.235,.045, Bare Roughness .45); runs verdigris as GRIME_VERDIGRIS; colours retuned 2026-10-19 under the chamber look (forge.bl.look): warmer, more saturated gold, lit band saturation 0.51 to 0.57 on the finish-boiler test"
+
+[look]
+bare = [0.5, 0.32, 0.06]
+edge = [0.9, 0.7, 0.32]
+variation = 0.12
+roughness = 0.45
+tone_band = []
+
+[wear]
+tarnish_color = [0.24, 0.13, 0.025]
+tarnish_dark_color = [0.08, 0.045, 0.01]
+heat_color = [0.09, 0.03, 0.04]
+patina_color = [0.12, 0.11, 0.04]
+tarnish = 1.15
+edge_polish = 0.9
+patina = 0.25
+runs = "verdigris"
+
+[construction.fitting]
+fasteners = ["bolt", "nut"]
+seam = "Fittings, bezels, bolts and clamp dogs; not structural"
+readable = "Separate by value, not hue"
+part = "structural.bolt"
+evidence = "chamber viewport bezel brief.md:213; building-doctrine.md § At 64 pixels"

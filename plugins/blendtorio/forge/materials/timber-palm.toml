@@ -1,0 +1,24 @@
+id = "timber-palm"
+family = "timber"
+status = "draft"
+source = "forge/bl/mat.py palm_boards as a mud-brick house's `timber_flat` calls it: PALM_TIMBER .28,.18,.10, weather .22,.19,.16 on the arrises, variation .14, roughness .90; the source has no tar"
+
+[look]
+brown = [0.28, 0.18, 0.1]
+grey = [0.22, 0.19, 0.16]
+edge = [0.22, 0.19, 0.16]
+roughness = 0.9
+weathering = 0.15
+plank_variation = 0.14
+tone_band = []
+
+[wear]
+tar = 0.0
+
+[construction.log]
+fasteners = ["lashing"]
+post_r = 0.036
+seam = "Lashed, not pegged"
+readable = "A 0.07 log is 2.2 px"
+part = "a canal housing's lashing (to promote)"
+evidence = "an approved canal housing build"

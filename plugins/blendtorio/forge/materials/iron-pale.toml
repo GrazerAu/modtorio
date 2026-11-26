@@ -1,0 +1,56 @@
+id = "iron-pale"
+family = "metal"
+status = "draft"
+source = "a contact chamber's materials() `pale` (pale iron, Bare .27,.235,.20)"
+
+[look]
+bare = [0.27, 0.235, 0.2]
+edge = [0.74, 0.67, 0.58]
+tone = 1.15
+variation = 0.26
+mottle = 0.85
+roughness = 0.55
+tone_band = []
+
+[wear]
+tarnish_color = [0.23, 0.11, 0.034]
+tarnish_dark_color = [0.075, 0.032, 0.012]
+heat_color = [0.07, 0.045, 0.04]
+patina_color = [0.34, 0.13, 0.03]
+cavity_shade = [0.3, 0.25, 0.22]
+rim_shade = [0.52, 0.45, 0.38]
+tarnish = 1.05
+tarnish_roughness = 0.85
+tarnish_metallic = 0.0
+edge_polish = 0.75
+patina = 0.8
+drip = 0.8
+dirt = 0.65
+dust = 0.25
+
+[construction.plate]
+fasteners = ["rivet"]
+rivet_r = 0.02
+rivet_h = 0.012
+strap_w = 0.055
+strap_t = 0.028
+band_h = 0.055
+band_t = 0.03
+seam = "Lapped plates, riveted; straps wrap past their ends"
+spacing = "Rows along real joints; no arbitrary grids"
+edge = "Bevel 0.008"
+readable = "Rivet 1.3 px: reads only in rows"
+part = "metal.strap, metal.band, bm.rivet_line"
+evidence = "metal.py:3-52; bm.py:1328-1352"
+
+[construction.cast]
+fasteners = ["bolt"]
+bolt_r = 0.028
+bolt_count = { below_r = 0.12, small = 8, large = 12 }
+bolt_even = true
+flange_t = { min = 0.03, per_r = 0.28 }
+seam = "Foot flange to the ground or frame, convex cast shoulder, cast webs with bolted seam flanges joining neighbours; no rivets in the casting"
+edge = "Rounded casting edges"
+readable = "Bolt head 1.8 px"
+part = "structural.bolt, metal.bolt_ring"
+evidence = "an approved contact-chamber build and its brief"

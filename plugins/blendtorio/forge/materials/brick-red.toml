@@ -1,0 +1,23 @@
+id = "brick-red"
+family = "brick"
+status = "draft"
+source = "forge/bl/mat.py firebrick red clay (.23,.115,.065), Color2 .78 of it, mortar (.112,.078,.050); splash .34 as a rotary kiln's WorkshopRedBrick lower_dirt"
+
+[look]
+clay = [0.23, 0.115, 0.065]
+clay_dark = [0.1794, 0.0897, 0.0507]
+mortar = [0.112, 0.078, 0.05]
+tone_band = []
+
+[wear]
+splash = 0.34
+
+[construction.wall]
+fasteners = []
+course_h = 0.145
+block_t = 0.115
+seam = "Mapped texture by default; geometric courses where crisp arrises matter. Thin joints, equal courses"
+edge = "Arris 0.0028"
+readable = "Course 4.6 px"
+part = "masonry.coursed_run"
+evidence = "construction-wall-tier-fired-brick.md:57-71"

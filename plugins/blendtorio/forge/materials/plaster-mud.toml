@@ -1,0 +1,26 @@
+id = "plaster-mud"
+family = "plaster"
+status = "draft"
+source = "forge/bl/mat.py mud_plaster as a mud-brick house's `plaster_wall` calls it: MUD_FACE (MUD_RED .43,.27,.163 authored at sink .70, warm 1.40), patch_scale 1.25, patch .55, pale 1.08, pale_lift .003, deep .12, cavity .98, bump .75 at .032, matte .07"
+
+[look]
+base = [0.3409, 0.1841, 0.0792]
+pale = 1.08
+pale_lift = 0.003
+patch_scale = 1.25
+patch = 0.55
+relief = 0.75
+relief_distance = 0.032
+tone_band = []
+
+[wear]
+cavity = 0.98
+deep = 0.12
+
+[construction.wall]
+fasteners = []
+seam = "One battered mass, batter 1:10; erosion in the mesh"
+edge = "Soft rounded arrises"
+readable = "2 px"
+part = "egypt.battered (content)"
+evidence = "construction-wall-tier-mud.md:45-73"

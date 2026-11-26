@@ -1,0 +1,542 @@
+# Blender Forge
+
+Forge turns a Blender source or a procedural build declaration into Factorio sprite sheets, Lua
+graphics definitions and a build receipt. It applies one scene, material and construction standard
+to every build and checks each export before review and handoff. It ships as the `blendtorio`
+plugin for Claude Code and Codex Desktop with asset skills `blendtorio:model`, `blendtorio:render`
+and `blendtorio:verify`, plus the Codex Desktop update shortcut `blendtorio:update`.
+
+You give the AI a brief, a footprint and references. The AI creates the build declaration and
+review data, works in Blender, checks the saved result and exports it. You make the artistic
+decisions and accept the result.
+
+## Versions
+
+| Component | Supported |
+|---|---|
+| Forge engine | 0.3.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
+| Operating system | Windows 10 or 11 |
+| Blender | 5.2 LTS |
+| Python | 3.12 or later, with `numpy` and `Pillow` |
+| Claude Code | a release with plugin marketplaces; tested with 2.1.301 |
+| Codex Desktop | Windows build with `plugin marketplace upgrade`; tested with bundled 0.163.0-alpha.10.2 |
+| Live authoring | Blender Lab MCP server and extension 1.0.3, started through `uvx` from uv |
+
+A content root states the engine versions it supports (see [Updates and
+compatibility](#updates-and-compatibility)).
+
+## Prerequisites
+
+1. Install Blender 5.2 LTS into its standard folder, `%ProgramFiles%\Blender Foundation\Blender
+   5.2`. Setup finds it there. Otherwise run `forge --blender <path to blender.exe> setup`.
+2. Install Python 3.12 or later, put it on `PATH`, then run `python -m pip install numpy Pillow`.
+3. For live authoring, where the AI edits a running Blender, install
+   [uv](https://docs.astral.sh/uv/) so `uvx` is on `PATH`. In Blender 5.2, install the Blender
+   Lab `mcp` extension 1.0.3 from its `projects.blender.org/lab/blender_mcp` release and enable
+   it. Then turn on Allow Online Access under Preferences, System, Network. The extension does
+   not open its local socket without it. The PyPI package `blender-mcp` is a different add-on
+   that Forge refuses.
+4. Optional: a Factorio installation. Review boards place your building beside vanilla
+   buildings at game size, and they read those sprites from Factorio's `data` folder.
+
+## Installation
+
+Install the plugin through your host's marketplace, as below. Do not work inside a clone or a
+downloaded copy of the marketplace repository: its `AGENTS.md` is for the plugin's maintainers,
+and the skills expect to run from an installed plugin. Keep your builds in your own content root
+([Set up](#set-up-forge-setup)).
+
+### Codex Desktop
+
+Install once for your Windows account. In Codex, ask:
+
+```text
+Register https://github.com/GrazerAu/modtorio.git as the modtorio Git marketplace,
+tracking main, with sparse paths .claude-plugin and plugins/blendtorio. Install
+and enable blendtorio@modtorio globally. Use the executable bundled with Codex
+Desktop and verify the installed version.
+```
+
+Codex performs the setup through its tools. You do not need to open a terminal or repeat it
+in each repository. A repository that explicitly disables the plugin still takes precedence.
+Git must be available to Codex, with credentials that can access this private repository without
+an interactive prompt. Codex checks the Git marketplace and refreshes installed plugin files at
+app-server startup. Fully quit and reopen Codex to trigger that check. Starting a new chat in an
+already running app does not itself trigger a GitHub check. No scheduled task is needed.
+
+To update immediately from the desktop app, select `blendtorio:update` in the skill picker or
+type its explicit invocation:
+
+```text
+$blendtorio:update
+```
+
+The skill runs the bundled executable with `plugin marketplace upgrade modtorio --json` and checks
+the returned errors and installed version. Users with the Codex CLI can instead run:
+
+```text
+codex plugin marketplace upgrade modtorio
+```
+
+Start a fresh chat to use newly downloaded skill instructions. An existing chat retains the
+instructions it has already loaded; updates do not rewrite that conversation or restart the app.
+Build sources, renders and configuration remain outside the plugin cache.
+
+### Claude Code
+
+In Claude Code, add the marketplace and install the plugin:
+
+```text
+/plugin marketplace add GrazerAu/modtorio
+/plugin install blendtorio@modtorio
+```
+
+The marketplace is a private GitHub repository, so your GitHub account needs access to it.
+Start a new Claude Code session after installing. To update, run
+`claude plugin marketplace update modtorio`, then `claude plugin update blendtorio@modtorio`, and
+start a new session. The plugin registers the `blender` MCP server
+for live authoring; nothing in the installed folder needs editing.
+
+In this guide `forge <verb>` means `python "<plugin root>/scripts/forge.py" <verb>`, where the
+plugin root is the installed `blendtorio` folder that holds `engine.json`. The skills run it for
+you, and run `forge setup --check` before their first command in a session. `forge --help` lists the verbs and `forge <verb> --help` their options.
+
+## Set up: `forge setup`
+
+```powershell
+forge setup
+```
+
+Setup prints the engine version, finds Blender and checks the Python packages. It writes your user configuration to
+`%APPDATA%\Forge\config.toml`. The defaults are:
+
+| Root | Default | Holds |
+|---|---|---|
+| `store` | `%LOCALAPPDATA%\Forge\store` | work files and iteration renders; a candidate lives in its bundle's `candidate/` folder |
+| `output` | `%USERPROFILE%\Forge\output` | render passes, sheets, Lua, receipts and review packets |
+| `content` | none | your builds: `<content>/<project>/<build>/` |
+| `factorio_data` | Factorio's `data` folder, when setup finds one | the game whose whole vanilla entities, and sprites, review boards compare with |
+| `mcp_config` | the plugin's own `.mcp.json` | another MCP registration for live authoring |
+
+A bundle whose review composes layers from its shipped mod (`<runtime>/` review inputs, see the
+[build contract](skills/forge/references/build-contract.md#runtime-layers)) needs that mod's
+folder, keyed by its content project folder:
+
+```toml
+[runtime]
+my-mod = "%APPDATA%/Factorio/mods/my-mod"
+```
+
+`FORGE_REVIEW_RUNTIME_ROOT` names one folder for every project instead.
+
+Put a root flag before the verb to choose another location, for example
+`forge --content %USERPROFILE%\Art\forge-content setup`. A flag beats the environment variable
+(`FORGE_CONTENT`, `FORGE_OUTPUT`, `FORGE_STORE`, `FORGE_BLENDER`, `FORGE_FACTORIO_DATA`,
+`FORGE_MCP_CONFIG`), which beats the user configuration. Setup refuses a root inside the plugin
+folder, because an update replaces that folder. `forge setup --check` reports without writing.
+
+A content root is a folder holding `forge-content.toml`, which states the engine range it
+supports:
+
+```toml
+engine = ">=0.3.0, <0.4.0"
+```
+
+Setup reports two kinds of readiness:
+
+- Export: Blender, the Python packages and the roots. Each missing item is named with the step
+  that fixes it, and setup exits 1.
+- Live authoring: the registered provider, `uvx`, the Blender extension, a responding GUI
+  Blender and, with `--source <file.blend>`, the file it has open. `forge setup --live` exits 1
+  when any of these is missing.
+
+Export can be ready while live authoring is not. Then every export command works, but the AI
+cannot edit in a running Blender, and setup says so.
+
+Each agent session reaches its own Blender. The plugin's `blender` server leases its session a
+port from 9877 to 9976 when it starts, Forge's live commands in that session use the same port,
+and `forge scene gui` starts the session's Blender listening on it, so two sessions never edit
+each other's scene. The server's `session_port` tool reports the port. Outside an agent session,
+and off Windows, the endpoint is `localhost:9876`, the extension's default. Setting
+`FORGE_MCP_PORT` (and `FORGE_MCP_HOST`) before starting Claude Code pins one endpoint instead, and
+a Blender you start yourself then needs the same port in the extension's preferences. Forge's live
+commands ask for `FORGE_MCP_PORT`, which the session's `session_port` tool reports, when they
+cannot tell which session's Blender is theirs. That happens when one Codex process, which runs
+every thread, runs several servers, or when Forge cannot find a command's session process.
+
+## The first build
+
+### Start: what the AI creates
+
+```powershell
+forge new clay-kiln --project pottery --mod pottery --tiles 2x2 --height 1.5
+```
+
+`forge new` needs a configured content root, and creates a bundle at
+`<content>/pottery/clay-kiln/`:
+
+| File | What it is |
+|---|---|
+| `clay-kiln.blend` | the master: an empty scene in the standard rig (camera, sun, world and passes) |
+| `builds/clay-kiln.py` | the declaration: footprint, height, views and the master pinned by its sha256 |
+| `brief.md` | the design brief, for you to fill in |
+| `review.json` | the review set-up: vanilla peers, construction parts and evidence names |
+| `../style.json` | the project's style profile, written when the project has none: a building tone band at vanilla's, for you to tune. An existing profile gets the build under `extra_builds` unless its prefix claims it |
+| `references/` | your reference images |
+
+The declaration is the minimum the engine needs:
+
+```python
+SPEC = EntitySpec(
+    id='clay-kiln',
+    mod='__pottery__',
+    tiles=(2, 2),
+    model_height=1.5,
+    source=BlendSource(path='clay-kiln.blend', expected_sha256='...', mode='open-scene',
+                       preservation='preserve', scene=None, collections=()),
+    views=FixedView(),
+)
+```
+
+To declare a master you already have, place it inside a bundle folder and run
+`forge new <id> --source <file.blend> --mod <mod> --tiles WxD --height H`. `mod` names the mod
+whose `graphics/entity/` ships the sheets; the Lua and the handoff need it.
+
+### Author and revise
+
+The AI models in a running Blender, through the live session or `forge scene gui`, and saves each
+attempt as a candidate `.blend` in the bundle. It never saves over the master. Useful commands:
+
+| Command | Does |
+|---|---|
+| `forge find <words>` | finds existing builds, parts and recipes to start from |
+| `forge scene standard <id> [--source <candidate>]` | writes a disposable copy with the standard rig applied, to look through the shipped camera |
+| `forge scene health --source <file>` | confirms that the responding Blender has that file open |
+| `forge scene reload <id>` | reloads the build in the running Blender, with fresh modules and geometry |
+| `forge scene lease`, `forge scene release <port>` | takes and frees another port for a subagent's own Blender ([live session](skills/forge/references/mcp-session.md)) |
+| `forge inspect <file.blend>` | lists objects, materials, images and external dependencies |
+| `forge validate <id>` | loads the declared source headless and checks its pins and dependencies |
+| `forge render <id> --stage preview` | renders one stage for a quick look |
+
+To ask for a revision, describe what should change. The AI edits a new candidate and keeps the
+accepted parts as they are.
+
+### Review and accept
+
+```powershell
+forge review clay-kiln --source <content>/pottery/clay-kiln/candidate-1.blend
+```
+
+Review renders the candidate at game size beside the vanilla peers in `review.json`. It also
+renders a close-up and a wireframe, and measures construction and grime. It refuses a candidate
+that drops an object of the accepted model unless `review.json` `removed_objects` names it. When
+the owner supplied a `.blend`, `review.json` `supplied_geometry` names that file, and review and
+`--preview` refuse a candidate that moves, resizes, edits or drops any of its objects unless the
+block lists the object as changed or replaced with a reason. Both print the kept, changed and
+replaced table for the handoff. The
+packet lands in `<output>/clay-kiln/review/<key>/` and review stops at `NEEDS_NATIVE_REVIEW`.
+
+You look at the board, `game.png`, `context.png` and, for an animated build, `loop.gif` (every
+frame playing as one loop) in the packet, and decide. When you accept it, the AI records your
+acceptance:
+
+```powershell
+forge review clay-kiln --accept-owner
+```
+
+This accepts the latest packet, or the one `--packet <dir>` names. It refuses when the candidate
+was saved again or the review inputs changed after the packet was made; review again then. An
+independent native review is optional and runs only in Codex
+([asset-release-gate.md](skills/forge/references/asset-release-gate.md)).
+
+The modeller owns mechanical checks and resolves their failures before visual review. The
+independent reviewer judges Factorio art direction, proportions, features, material readability,
+wear and lighting from the current images and references. Technical pass summaries are kept
+outside that review. Acceptance preserves both the measured checks and the separate visual
+decision. A passing export alone does not establish visual acceptance.
+
+After acceptance, `forge promote clay-kiln` copies the accepted candidate over the master and
+updates the pin. `forge status clay-kiln` shows the pins, the accepted review and who accepted it,
+where the bundle is, and whether the receipt still matches the source and its outputs.
+
+### First export: `forge run`
+
+```powershell
+forge run clay-kiln
+```
+
+`forge run` plans the build first. Then it runs the production model checks, renders the passes,
+packs the sheets within the sprite memory budget, writes the Lua and placement preview, writes
+the receipt and runs the production render checks. It stops at the first failure and names it.
+A rerun always repeats the checks. It reuses the render, pack and placement when their inputs
+have not changed; `--force` makes it redo them. A building with more than one facing needs
+`--directions`.
+
+Output for a build lands in `<output>/<build>/`:
+
+| File | What it is |
+|---|---|
+| `*.png` sheets, such as `animation.png` and `shadow.png` | the packed sprite sheets |
+| `wiring.lua`, or `structure.lua` for a structure | the graphics definitions |
+| `build-receipt.json` | the hashes of the source, the inputs and every output, and the engine that made them |
+| `base/`, `shadow/` | the raw render passes |
+| `placement.png`, `preview.png` | the build placed on game tiles, and a quick look |
+
+### When a check fails
+
+`forge run` prints each check's verdict with the path of its log, then a total. Then:
+
+1. Read the log line it names. A check's verdict says what it measured and against which limit.
+2. Rerun only the checks: `forge verify clay-kiln --profile production`. `forge verify --list`
+   names each check with its set and profile, and `forge verify --show <check>` explains one.
+3. Measure without a verdict: `forge diag --list` names the measurement tools, which cannot fail,
+   and `forge diag <tool> <args>` runs one.
+4. Fix the source or the declaration, never the check, and run `forge run` again.
+
+`forge run` refuses before starting Blender when the plan already shows a problem. This covers an
+over-budget sheet, a body with several facings without `--directions`, and fewer than 64
+samples for a build with a smoke pass. A content root outside the engine's range is refused before any build loads, with
+`incompatible-engine:` (see below).
+
+### Hand off
+
+Forge never writes into a mod. The mod's owner copies the files listed in
+`build-receipt.json` into the mod under that mod's own policy. The route is
+[mod-handoff.md](skills/forge/references/mod-handoff.md).
+
+## Smoke test
+
+`calib-tank` is a calibration cylinder of exactly known size, shipped with the engine:
+
+```powershell
+forge run calib-tank
+```
+
+It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json`. A calibration
+export shows that the installation works; it does not show that authoring works.
+
+## Updates and compatibility
+
+0.4.1 locks owner-supplied geometry and checks the mod before rendering.
+- `review.json` `supplied_geometry` names the owner's `.blend` in the bundle, with `changed` and
+  `replaced` maps of object name to reason. Every other object in that file must reach the
+  candidate unmoved and unedited, or review and `--preview` report a finding. Both print the kept,
+  changed and replaced table. Changing the supplied file invalidates prepared packets.
+- `forge run` refuses a spec without `mod` before it renders, and no longer empties the previous
+  Lua file when it does.
+- The helpers the skills teach are now published: `forge.connections` `declare`, `build` and
+  `screen`, `bm.key_channel`, `mod.subsurf`, `parts.coat` `cover_alpha` and `shell_on`,
+  `parts.ground.deposit` and `finish.bake_world_reads`.
+
+0.4.0 names no default mod. A spec declares the mod that ships its sheets with `mod=`, and
+`forge new --mod` writes it; see [Migrating from 0.3 to 0.4](#migrating-from-03-to-04).
+
+0.3.8 adds an independent form critique and makes missing review evidence an input failure.
+- `forge review <build> --source <candidate.blend> --form` prepares a form packet: a clay view
+  with footprint, origin and front, the body silhouette and a proof element beside its reference
+  crop at game size. `review.json` names `form_body_parts`, `form_proof_parts`,
+  `form_proof_view` and the `form_proof_reference` with its region and scale.
+- `review.json` must declare `runtime_composite`: `"none"`, or a bundle compositor whose shipping
+  states the brief's `## Shipping composites` table lists. A `<runtime>/` input reads the mod
+  folder named under `[runtime]` in your user config.
+- A review image or evidence that cannot be written is reported under `input_failures`, apart
+  from the findings, and `forge review` prints `INPUT_FAILURE`.
+- A critique records `input_failures`, and each finding its `effort`,
+  `owner_approval_required` and `owner_approval_reason`. Critiques recorded before 0.3.8 still
+  read.
+- Peers may carry a `role` and animation evidence, and an animated review needs it.
+- `BeltSpec.ending_reach` keeps an ending row's art that lies on the run's last tile.
+
+0.3.7 makes a small owner-directed change quick to show.
+- `forge review <build> --source <candidate.blend> --preview` renders frame 0 of every shipping
+  view at game size and prints the straight-outline share beside the vanilla peers. It writes no
+  packet and changes no review state.
+- Review and preview read a hidden copy of the candidate, so you can keep saving it while they
+  run. Their results record seconds per stage and the time spent waiting for the GPU.
+- The model skill sends each directed change as a preview, and runs the full review, critique
+  re-check, `forge run`, install and in-game capture once, when the owner approves the batch.
+- New: closed solids in `forge.geom` (`ring_solid`, `loft_solid`, `polygon_ring`, `frustum`,
+  `cylinder_between`, `dome`, `cone`), `forge diag tint-options`, and `review.json`
+  `local_materials` waivers.
+
+0.3.6 fixes two handoff faults and adds tools for figures, tints and flying entities.
+- A moving part whose finish reads only its facing or position now bakes and certifies. Before,
+  the rest bake crashed on it.
+- The icon handoff's `entity_art_hash` now covers the files a split build ships (its static frame
+  and tiles, not the full sheet), as its documented convention says. A split build's receipt fails
+  `icon-handoff` until `forge run` rewrites it.
+- A pass sampled across the source loop now plays at the loop's time in the wiring Lua and in the
+  review composite.
+- New: `tint_mode="lit"` recipe tints, bone posing, a spring chain and a base-mesh figure for
+  organic parts, `EntitySpec.flying` for flying robots, and `part_focus` in `review.json`.
+- Rotated passes render only the cells a consumer ships.
+
+0.3.5 lets a subagent model in its own Blender. `forge scene lease --label <name>` prints a free
+port for that agent alone, the live commands reach its Blender when `FORGE_MCP_PORT` is set to that
+port, and `forge scene release <port>` gives it back. The session's own port and Blender are
+unchanged, and a session on 0.3.4 never takes an agent's port. The route is
+[mcp-session.md](skills/forge/references/mcp-session.md).
+
+0.3.4 makes `forge review` fail plain parts: an object covering at least 16 game-size pixels that
+is an untouched primitive, has only untextured materials, or is box-like with unbevelled hard edges,
+unless `review.json` `plain_parts` waives it with the owner's words. A brief's technique plan must
+now have a `Finish` column, and the packet adds a close-up of each part under `parts/`. Existing
+builds fail review until they add the column and fix or waive their plain parts. A lookback report
+follows each master approval.
+
+0.3.3 makes the review packet complete and its tone bands advisory. `forge review` writes every
+review image from the packet's own render even when a check finds a problem, adds `context.png`
+(the build beside its vanilla peers at game size), `grid.png` (the footprint grid) and
+`working.png` (every review frame with its glow), and records each output's hash and freshness in
+`findings.json`, which is now an object with `findings` and `outputs`. Tone median, p5, p95,
+saturation and the band's height ratio report `(advisory)` and no longer fail the tone check.
+Inside a Factorio workspace the workspace store outranks the user config's store and output.
+
+0.3.2 starts the `blender` server in about two seconds instead of eight or more. The plugin pins
+the same Blender Lab 1.0.3 release by its commit, which uv reuses from its cache, where the tag
+made it fetch from projects.blender.org on every start. The server's note naming the session's
+port now comes first in its instructions, which Claude Code cuts at 4096 characters.
+
+0.3.1 gives each agent session its own Blender. The plugin's `blender` server leases its
+session a port, and `forge scene gui` starts that session's Blender listening on it. The server
+no longer reaches a Blender you start yourself on the extension's default port. Start Blender
+with `forge scene gui`, or enter the port the server's `session_port` tool reports in the
+extension's preferences.
+
+0.2.5 adds `blendtorio:update`, an instruction-only skill for an immediate native update in Codex
+Desktop. Restart Codex once to receive the release and discover the new shortcut.
+
+0.2.4 uses Codex's native startup update and immediate-update command. It removes the optional
+scheduled updater introduced in 0.2.3. If you enabled that updater, ask Codex to remove your
+`Blendtorio-CodexDesktop-<Windows user SID>` task in Windows Task Scheduler. Existing files under
+`%LOCALAPPDATA%\Blendtorio\updater` are inactive once the task is removed. Each published change
+increments the plugin version so that installed caches can identify the new release.
+
+0.2.2 separates independent visual review from the modeller's technical checks. Fresh native
+results require image-bound observations under the generated request's schema. Regenerate a
+pending review packet after updating rather than reusing an older reviewer request. Existing
+accepted records remain readable. Production scene checking blocks camera, lighting-direction
+and shadow-contract failures while reporting differences in look defaults separately.
+
+Versions are `MAJOR.MINOR.PATCH`. A series is the major number, or `0.MINOR` while the major
+number is 0; 0.2.0 and 0.2.5 are in one series. An update inside a series keeps the published
+interface working: build declarations, the helpers the skills teach with their parameters and
+defaults, the `forge` verbs with their flags, and the configuration keys with their environment
+variables. They are listed in [forge/api.py](forge/api.py) and recorded in
+`forge/api-surface.json`. Everything else in the engine is internal and may change in any
+release.
+
+A removal, a signature change or a behaviour change that breaks your builds needs a new series.
+Its migration steps are added to this section, and the engine is not published without them.
+Your `forge-content.toml` names the range of engine versions your content supports, with a lower
+and an upper bound, such as `engine = ">=0.2.0, <0.3.0"`. An engine outside that range refuses
+the content before loading any build:
+
+```text
+incompatible-engine: <content> supports Forge >=0.2.0, <0.3.0; this engine is 0.3.0. Run an
+engine in that range, or migrate the content and widen its range (README.md, Updates and
+compatibility).
+```
+
+To keep working while you migrate, keep the previous engine: install the earlier plugin version,
+or point Claude Code at a checkout of that version. Updates never touch your content root, your
+store, your output or `%APPDATA%\Forge\config.toml`. An older content root with only
+`requires_engine = "X.Y.Z"` is read as `>=X.Y.Z` up to the next series.
+
+### Migrating from 0.3 to 0.4
+
+`EntitySpec`, `RotatedSpec`, `StructureSpec` and `BeltSpec` no longer default `mod` to a
+particular mod. It is `None`, and every game path the engine writes (the wiring Lua, a rotated or
+structure sheet path, the belt Lua, a connection kit and an in-game payload) stops with
+`ValueError: <build>: the spec names no mod for its game paths; set mod="__<mod-name>__" on its
+<spec class>`. `forge run` checks the mod before it renders.
+
+- Add `mod="__<mod-name>__"` to every spec that writes a game path, with the `name` from the
+  shipping mod's `info.json`. A spec that only renders, such as a preview or an authoring board,
+  needs none.
+- Before 0.4, a spec without `mod` wrote paths into a mod the engine's author ships, and
+  `EntitySpec` defaulted to a different one from the other three. A spec that relied on a default
+  other than its own mod's writes new paths once it declares that mod: re-run `forge run` and hand
+  off again.
+- Admit 0.4 in `forge-content.toml`, for example `engine = ">=0.4.0, <0.5.0"`.
+- Coming from 0.3.7 or earlier, also take the 0.3.8 review changes:
+  - Add `runtime_composite` to each `review.json`: `"none"`, or a bundle compositor that the
+    brief's `## Shipping composites` table covers.
+  - A critique file you record now needs an `input_failures` list, and each finding its
+    `effort`, `owner_approval_required` and `owner_approval_reason`. Critiques already recorded
+    still read.
+  - An animated build's review needs a vanilla peer with an `animation` entry: PNG poses or a GIF
+    loop, or `no_equivalent` with the reason the closest peer has none.
+  - A `<runtime>/` compositor input needs the mod folder under `[runtime]` in your user config,
+    keyed by the content project folder, or `FORGE_REVIEW_RUNTIME_ROOT`.
+
+### Migrating from 0.2 to 0.3
+
+0.3 renders at vanilla's density, 64 px per tile with `scale = 0.5`, in place of 128 px per tile
+with `scale = 0.25` ([render contract](skills/forge/references/spec-render-contract.md#projection)).
+The default `ppt` of `Projection`, `BeltSpec` and `StructureSpec` is 64.
+Nothing else in the published interface changed.
+
+- A build that declares no `ppt` renders at 64 after the update. One that declares 128 renders
+  at 64 once that declaration is removed or set to 64. Its frames hold a quarter of the pixels,
+  and its `scale` and `shift` follow by themselves.
+  Re-render and re-pack its sheets before shipping them again; sheets rendered at 128 keep working
+  in game until then, because their Lua carries their own `scale`.
+- A build that must stay at 128 declares `ppt=128` on its `Projection`, `BeltSpec` or
+  `StructureSpec`.
+- A threshold written in render pixels at 128 halves at 64. Write it in shipped pixels
+  (`contract.TILE_PX`, 32 per tile) or in tiles.
+- Admit 0.3 in `forge-content.toml`, for example `engine = ">=0.1.0, <0.4.0"`.
+
+### Migrating from 0.1 to 0.2
+
+0.2 merged the separate scripts into one `forge` command and removed some material helpers and
+one parts module. Build declarations and configuration are unchanged. Content written for 0.1
+works on 0.2 once its `forge-content.toml` admits 0.2, for example
+`engine = ">=0.1.0, <0.3.0"`, and once its builds replace any removed helper they call.
+
+Commands:
+
+| 0.1 | 0.2 |
+|---|---|
+| `forge scaffold <master>` | `forge new <id> --source <master>` |
+| `forge validate-source <id>` | `forge validate <id>` |
+| `forge emit <id>` | `forge render <id> --stage lua` |
+| `forge batch a b c` | `forge run a b c` |
+| `forge render <id> --preview` | `forge render <id> --stage preview` |
+| `scripts/build.ps1 <id>` | `forge run <id>` |
+| `scripts/build.ps1 -Preview` | `forge render <id> --stage preview` |
+| `scripts/build.ps1 -Clearance` | removed: `forge run` always checks clearance |
+| `scripts/build.ps1 -FullReview`, `-Turntable`, `-Archive` | `forge run --full-review`, `--turntable`, `--archive` |
+| `scripts/workflow.py plan`, `receipt` | `forge run` |
+| `scripts/gate.py list`, `show`, `run` | `forge verify --list`, `--show`, `--profile` |
+| `scripts/find.py`, `scripts/find_asset.py` | `forge find`, `forge find --assets` |
+| `scripts/mcp.py health`, `code`, `shot` | `forge scene health`, `code`, `shot` |
+| `scripts/reload_live.py` | `forge scene reload` |
+| `scripts/blender_gui.ps1` | `forge scene gui` |
+| a diagnostic script such as `scripts/grade_compare.py` | `forge diag grade-compare` |
+
+Removed helpers. Each replacement in the middle column builds the same material the 0.1 helper
+built; `forge.bl.materials.get(<id>)` with the library material in the last column is the route
+for new work, and it looks different. `mat` is `forge.bl.mat`.
+
+| 0.1 | 0.2, same result | 0.2, library material |
+|---|---|---|
+| `mat.rust_iron()` | `mat.metal("RustIron", (0.290, 0.278, 0.267, 1.0), roughness=0.62, grime=0.45)` | `iron-rusted` |
+| `mat.brass_aged()` | `mat.metal("BrassAged", (0.412, 0.318, 0.122, 1.0), roughness=0.38, grime=0.34)` | `brass-old` |
+| `mat.lead()` | `mat.metal("Lead", (0.203, 0.212, 0.235, 1.0), roughness=0.55, grime=0.40)` | `lead` |
+| `mat.steel_blued()` | `mat.metal("SteelBlued", (0.106, 0.122, 0.161, 1.0), roughness=0.30, grime=0.26)` | `steel-blackened` |
+| `mat.ember_glow()` | `mat.emissive("EmberGlow", strength=14.0)` | `ember` |
+| `mat.radium_glow()` | `mat.emissive("RadiumGlow", mat.RADIUM, 9.0)` | `radium` |
+| `mat.RUST_IRON` | `(0.290, 0.278, 0.267, 1.0)` | |
+| `mat.BRASS_AGED` | `(0.412, 0.318, 0.122, 1.0)` | |
+| `mat.LEAD` | `(0.203, 0.212, 0.235, 1.0)` | |
+| `mat.STEEL_BLUED` | `(0.106, 0.122, 0.161, 1.0)` | |
+| `mat.SANDSTONE` | `(0.560, 0.412, 0.262, 1.0)` | `stone-sandstone` |
+| `mat.set_part_offsets` | none: it was internal wear plumbing, now in `forge.bl.materials.wear` | |
+| `forge.bl.parts.egypt` (`battered`, `batter_top`, `batter_inset`, `pylon`, `corner_pylon`, `canal_stub` and its constants) | none: the module moved out of the engine unchanged. Copy its code into a project's `<content>/<project>/_shared/` package, which a build in that content root imports as `<project>_shared` | |
+
+Texture sets. The engine ships no image textures. `forge.paths.textures_dir()` now returns
+`<content>/textures/`, so a build that reads a photographic set needs that set and its
+`ATTRIBUTION.md` row in its own content root; the sets and their rules are in
+`skills/forge/references/image-textures.md`.

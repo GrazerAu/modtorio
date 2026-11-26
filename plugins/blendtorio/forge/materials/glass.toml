@@ -1,0 +1,9 @@
+id = "glass"
+family = "glass"
+status = "draft"
+source = "a contact chamber's materials() CC_ViewportGlass (tint .90,.94,.95, roughness .04) through forge/bl/mat.py glass"
+
+[look]
+tint = [0.9, 0.94, 0.95]
+roughness = 0.04
+tone_band = []
