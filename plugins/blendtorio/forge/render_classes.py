@@ -299,7 +299,19 @@ def declaration_of(build: str) -> Declaration:
         and all(_calls(value, "BlendSource") for value in returns)
     }
     # A saved source stands in for the builder of the class whose spec pins it: SPEC's build()
-    # and ITEM's build_item(). Another class beside it still needs its own builder.
+    # and ITEM's build_item(). Another class beside it still needs its own builder. A
+    # VariantSource is saved when it builds BlendSources and no ProceduralSource.
+    def saved_source(value) -> bool:
+        if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)):
+            return False
+        if value.func.id == "BlendSource" or value.func.id in blend_helpers:
+            return True
+        if value.func.id != "VariantSource":
+            return False
+        called = {n.func.id for n in ast.walk(value)
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        return "ProceduralSource" not in called and bool(called & ({"BlendSource"} | blend_helpers))
+
     saved = set()
     for node in tree.body:
         for cls in (BUILDING_CLASS, ITEM_CLASS):
@@ -309,10 +321,7 @@ def declaration_of(build: str) -> Declaration:
                 continue
             call = node.value
             if _calls(call, cls.schema) and any(
-                kw.arg == "source" and isinstance(kw.value, ast.Call)
-                and isinstance(kw.value.func, ast.Name)
-                and (kw.value.func.id == "BlendSource" or kw.value.func.id in blend_helpers)
-                for kw in call.keywords
+                kw.arg == "source" and saved_source(kw.value) for kw in call.keywords
             ):
                 saved.add(cls.name)
     classes, missing = [], []

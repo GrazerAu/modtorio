@@ -27,7 +27,7 @@ from .gates import blender
 from .review_gate import (ROOT, compositor_inputs, compositor_script, config_path, digest,
                           evidence_input, family_review_source, read_state, save_state,
                           supplied_geometry, target_identity, vanilla_animation_input)
-from .sources import BlendSource, blend_sources, sha256
+from .sources import blend_sources, master as source_master, sha256
 from .views import output_names, resolve
 from .construction import validate_declaration
 from . import connections
@@ -42,6 +42,10 @@ def _config(build: str, *, form: bool = False) -> dict:
     if (not data.get("brief") or not isinstance(peers, list) or not (2 <= len(peers) <= 5)
             or not all(isinstance(row, dict) for row in peers)):
         raise ValueError("review.json needs a brief and two to five vanilla peers")
+    if not _text(data.get("asset_class")):
+        raise ReviewFindings([], input_failures=[
+            "review.json asset_class must name the tone band this build is measured against, "
+            "such as building, flora or vessel (build-contract.md, Review declaration)"])
     if "shadow_opacity" in data:
         raise ValueError("review.json shadow_opacity is retired: shadows pack opaque and the engine "
                          "sets their strength (skills/forge/references/compositing.md)")
@@ -251,8 +255,11 @@ def _predecessor(build: str, spec, state: dict, root: Path) -> Path | None:
         accepted = paths.resolve(paths.record_base(build), state["accepted_source"])
         if accepted.is_file():
             return accepted
-    master = (root / spec.source.path).resolve()
-    if master.is_file() and sha256(master) == spec.source.expected_sha256.upper():
+    pinned = source_master(spec.source)
+    if pinned is None:
+        return None
+    master = (root / pinned.path).resolve()
+    if master.is_file() and sha256(master) == pinned.expected_sha256.upper():
         return master
     return None
 
@@ -1174,27 +1181,31 @@ def _family(spec, packet: Path, sources: list[dict]) -> list[dict]:
 
 
 def _grid(spec, packet: Path, index: int) -> None:
-    """`grid.png`: the first review frame at render size on the game's tile grid. The game's tiles
-    are square, `ppt` render pixels a side, and the footprint is a block of them centred on the
-    entity position, where the derived `shift` puts the sprite. Over the frame go the footprint's
-    tile lines, its bold outline and the entity position, the live inspection's placement image.
+    """Write the registered composite of the first review frame."""
+    direction = next(iter(output_names(spec.views, spec.directions)), None)
+    view = resolve(spec.views, spec.directions)[0]
+    _write_grid(spec, packet, index, direction, view.yaw_deg, "grid.png")
 
-    The camera foreshortens ground depth to `cos(tilt)` of a tile, so the model's ground plan
-    covers less of the footprint than its square, its front edge on the south edge
-    (`skills/forge/references/projection-contract.md`)."""
-    from .composite import _frame_with_origin, on_game_grid
-    from .contract import yaw_for
+
+def _write_grid(spec, packet: Path, index: int, direction: str | None,
+                yaw: float, name: str, *, base_only: bool = False) -> Path:
+    """Draw the nominal footprint round the sprite's registered entity origin."""
+    from .composite import GAME_TILE_PX, _frame_with_origin, on_game_grid, to_screen_at
     from .review import draw_grid
     from .views import effective_footprint
 
-    directions = output_names(spec.views, spec.directions)
-    direction = directions[0] if directions else None
-    subject, origin = _frame_with_origin(spec, packet / "raw", index, direction)
+    subject, origin = _frame_with_origin(spec, packet / "raw", index, direction,
+                                         include_shadow=not base_only, include_working=not base_only)
     ppt = spec.projection.ppt
-    footprint = effective_footprint(spec.tiles, yaw_for(direction)) if direction else spec.tiles
+    if base_only:
+        subject, origin = to_screen_at(subject, origin, GAME_TILE_PX / ppt)
+        ppt = GAME_TILE_PX
+    footprint = effective_footprint(spec.tiles, yaw)
     ground, (ox, oy) = on_game_grid(subject, origin, footprint, ppt)
     transform = {"origin_px": [ox, oy], "x_tile_px": [ppt, 0.0], "y_tile_px": [0.0, -ppt]}
-    draw_grid(ground, transform, footprint).convert("RGB").save(packet / "grid.png")
+    path = packet / name
+    draw_grid(ground, transform, footprint).convert("RGB").save(path)
+    return path
 
 
 def _form_images(spec, packet: Path) -> list[str]:
@@ -1235,6 +1246,10 @@ def _form_images(spec, packet: Path) -> list[str]:
         silhouette.putalpha(body)
         to_screen(silhouette, GAME_TILE_PX / ppt).save(folder / "silhouette.png")
         paths_out.extend(f"form/{name}/{file}" for file in ("clay-grid.png", "silhouette.png"))
+        if "base" in spec.passes and not spec.flying:
+            grid = f"form/{name}/base-grid.png"
+            _write_grid(spec, packet, PREVIEW_INDEX, direction, view.yaw_deg, grid, base_only=True)
+            paths_out.append(grid)
     return paths_out
 
 
@@ -1774,8 +1789,9 @@ def review(build: str, source: Path, *, form: bool = False) -> dict:
     with _Stages() as clock:
         module = entities.load(build)
         spec = module.SPEC
-        if not isinstance(spec.source, BlendSource):
-            raise ValueError("review requires one saved BlendSource; variant review is unsupported")
+        if source_master(spec.source) is None:
+            raise ValueError("review requires one saved .blend: a BlendSource, or variants that "
+                             "are scenes of one pinned master")
         config = _config(build, form=True) if form else _config(build)
         root = entities.source_root(module)
         _connections(config, spec)
@@ -2061,9 +2077,10 @@ def preview(build: str, source: Path) -> dict:
     0 of every shipping view and direction, without the review's checks, evidence, loop frames,
     variants, part close-ups, richness scene pass or finish-role, tone and evidence findings.
 
-    It writes the packet's game-size images (`_images`) to `preview/<hash>/` in the build's
-    output folder, keyed by the candidate's bytes, and measures the straight-outline share of
-    the base frame beside the vanilla peers' (`richness.outline_row`, image-only). It is not a
+    It writes the game-size images and a registered base grid for each ground view to
+    `preview/<hash>/` in the build's output folder, keyed by the candidate's bytes. It measures the
+    straight-outline share of the base frame beside the vanilla peers' (`richness.outline_row`,
+    image-only). It is not a
     packet: no manifest or native request, nothing `--critique` or `--accept-owner` can bind,
     and no review state is read or written. Blender reads a snapshot of the candidate, as a
     review does.
@@ -2076,8 +2093,8 @@ def preview(build: str, source: Path) -> dict:
     with _Stages() as clock:
         module = entities.load(build)
         spec = module.SPEC
-        if not isinstance(spec.source, BlendSource):
-            raise ValueError("preview requires one saved BlendSource")
+        if source_master(spec.source) is None:
+            raise ValueError("preview requires one saved .blend source")
         declared = supplied_geometry(paths.record_base(build), _preview_config(build))
         candidate, _ = _candidate(source, entities.source_root(module))
         with clock.stage("snapshot"):
@@ -2099,10 +2116,16 @@ def preview(build: str, source: Path) -> dict:
             snapshot.unlink(missing_ok=True)
         with clock.stage("images"):
             samples = _images(spec, folder, [PREVIEW_INDEX])
+            images = {name: str(folder / name) for name in ("game.png", "states.png", "detail.png")
+                      if (folder / name).is_file()}
+            if "base" in spec.passes and not spec.flying:
+                directions = output_names(spec.views, spec.directions) or (None,)
+                for view, direction in zip(resolve(spec.views, spec.directions), directions, strict=True):
+                    name = f"grid-{direction}.png" if direction else "grid.png"
+                    images[name] = str(_write_grid(spec, folder, PREVIEW_INDEX, direction,
+                                                   view.yaw_deg, name, base_only=True))
         with clock.stage("outline"):
             outline = _outline(spec, _preview_peers(build), folder)
-        images = {name: str(folder / name) for name in ("game.png", "states.png", "detail.png")
-                  if (folder / name).is_file()}
         result = {"status": "PREVIEW", "build": build,
                   "candidate": paths.record(paths.record_base(build), candidate),
                   "source_sha256": source_hash, "folder": str(folder), "images": images,
@@ -2185,8 +2208,9 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
     if sha256(candidate) != accepted["source_sha256"]:
         raise ValueError("accepted candidate bytes changed")
     adapter = entities.find(build).path
-    if not isinstance(source, BlendSource) or not adapter.is_file():
-        raise ValueError("promotion requires a file adapter and one saved BlendSource")
+    source = source_master(source)
+    if source is None or not adapter.is_file():
+        raise ValueError("promotion requires a file adapter and one saved .blend source")
     old = source.expected_sha256.upper()
     text = adapter.read_text(encoding="utf-8")
     matches = list(re.finditer(r"expected_sha256\s*=\s*(['\"])([0-9a-fA-F]{64})\1", text))

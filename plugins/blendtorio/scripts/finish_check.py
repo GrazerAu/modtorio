@@ -48,6 +48,7 @@ if ROOT not in sys.path:
 from forge import entities, paths  # noqa: E402
 from forge import finish as ff  # noqa: E402
 from forge.bl import finish, rig, sources  # noqa: E402
+from forge.sources import master as source_master  # noqa: E402
 
 
 def main() -> int:
@@ -73,7 +74,7 @@ def main() -> int:
     t0 = time.time()
     mod = entities.load(a.build)
     spec = mod.SPEC
-    declared_path = getattr(spec.source, 'path', None)
+    declared_path = getattr(source_master(spec.source), 'path', None)
     source_root = entities.source_root(a.build)
     source_path = Path(a.source).resolve() if a.source else (
         (source_root / declared_path).resolve() if declared_path else None)
@@ -81,7 +82,7 @@ def main() -> int:
     if a.check == "certify":
         return certify(a, mod, spec, source_root, source_path, identity, t0)
     if a.source:
-        sources.open_whole(spec.source, Path(a.source).resolve())
+        sources.open_whole(spec.source, Path(a.source).resolve(), variant=sources.check_variant(spec))
     else:
         sources.prepare(mod, spec, source_root)
     rest, loop = ff.loop_of(spec)
@@ -158,7 +159,7 @@ def main() -> int:
 
 def certify(a, mod, spec, source_root, source_path, identity, t0) -> int:
     if source_path is not None:
-        sources.open_whole(spec.source, source_path)
+        sources.open_whole(spec.source, source_path, variant=sources.check_variant(spec))
     else:
         sources.prepare(mod, spec, source_root)
     rest, loop = ff.loop_of(spec)

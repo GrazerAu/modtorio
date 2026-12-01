@@ -43,6 +43,7 @@ if ROOT not in sys.path:
 from forge import construction, entities, mounting, paths  # noqa: E402
 from forge.bl import construction as scene_construction  # noqa: E402
 from forge.bl import sources  # noqa: E402
+from forge.sources import master as source_master  # noqa: E402
 
 UNSUPPORTED = "UNSUPPORTED_COVERAGE"
 
@@ -82,11 +83,11 @@ def main() -> int:
     mod = entities.load(a.build)
     spec = mod.SPEC
     source_root = entities.source_root(a.build)
-    declared = getattr(spec.source, "path", None)
+    declared = getattr(source_master(spec.source), "path", None)
     source = Path(a.source).resolve() if a.source else (
         (source_root / declared).resolve() if declared else None)
     if source is not None:
-        sources.open_whole(spec.source, source)
+        sources.open_whole(spec.source, source, variant=sources.check_variant(spec))
     else:
         sources.prepare(mod, spec, source_root)
     bpy.context.view_layer.update()

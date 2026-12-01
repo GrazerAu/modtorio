@@ -503,12 +503,26 @@ def review_config(build: str) -> Path:
     return asset_dir(build) / "review.json"
 
 
+def _review_slot(build: str) -> Path | None:
+    """A build's own review folder, `review/<build-id>/`, or None for the bundle's primary
+    build, whose id is the folder name and whose review files sit at the bundle level. A bundle
+    can hold several builds; each keeps its own state and accepted review, so one build's
+    acceptance is never read as, or overwritten by, another's."""
+    from . import entities
+
+    bundle = asset_dir(build)
+    build_id = entities.find(build).id
+    return None if build_id == bundle.name else bundle / "review" / build_id
+
+
 def review_state(build: str) -> Path:
-    return asset_dir(build) / "review-state.json"
+    slot = _review_slot(build)
+    return asset_dir(build) / "review-state.json" if slot is None else slot / "state.json"
 
 
 def accepted_dir(build: str) -> Path:
-    return asset_dir(build) / "review" / "accepted"
+    slot = _review_slot(build)
+    return (asset_dir(build) / "review" if slot is None else slot) / "accepted"
 
 
 def style_data() -> Path:

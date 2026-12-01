@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from ..sources import BlendSource, sha256
+from ..sources import master, sha256, with_master
 from ..views import output_names, resolve as resolve_views
 
 
@@ -23,13 +23,12 @@ def load(build: str, source: str | None = None):
     mod = run.load_build(build)
     spec = mod.SPEC
     if source:
-        if not isinstance(spec.source, BlendSource):
-            raise SystemExit(f"[forge] --source needs a build pinned to one BlendSource: {build}")
+        if master(spec.source) is None:
+            raise SystemExit(f"[forge] --source needs a build pinned to one saved .blend: {build}")
         path = Path(source).resolve()
         if path.suffix.lower() != ".blend" or not path.is_file():
             raise SystemExit(f"[forge] --source is not a saved .blend: {path}")
-        spec = replace(spec, source=replace(spec.source, path=str(path),
-                                            expected_sha256=sha256(path)))
+        spec = replace(spec, source=with_master(spec.source, str(path), sha256(path)))
     rows = resolve_views(spec.views, spec.directions)
     if spec.views is not None:
         spec = replace(spec, directions=output_names(spec.views), views=None)

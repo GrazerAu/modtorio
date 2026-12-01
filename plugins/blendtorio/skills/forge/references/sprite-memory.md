@@ -44,7 +44,7 @@ past it in this order:
 ## How the split works
 
 [spec-render-contract.md](spec-render-contract.md#split) states when `forge.split` marks a pixel
-as moving and how it merges tiles. A faint change far from any moving part, such as light from a
+as moving, how it cuts tiles and when a tile replays a frame. A faint change far from any moving part, such as light from a
 turning viewport on a still tower, is held at frame 0. The pack reports `held_share`, `held_max` and the largest error of each rebuilt frame
 against its render in `sheet-metadata.json` under the pass's `split.stats`. For a normal-blend
 pass the error compares premultiplied pixels, as the engine draws them, so colour under zero

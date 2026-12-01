@@ -42,7 +42,9 @@ from forge.sources import (  # noqa: E402
     BlendSource,
     ProceduralSource,
     VariantSource,
+    master as source_master,
     paths as source_paths,
+    with_master,
     sha256 as source_sha256,
     validate as validate_source,
 )
@@ -403,8 +405,8 @@ def main() -> None:
     if a.stage == "review-render":
         if not a.review_source or not a.review_sha256:
             raise SystemExit("[forge] review-render requires source and digest")
-        if not isinstance(spec.source, BlendSource):
-            raise SystemExit("[forge] review-render requires one saved BlendSource")
+        if source_master(spec.source) is None:
+            raise SystemExit("[forge] review-render requires one saved .blend source")
         candidate = Path(a.review_source).resolve()
         try:
             relative = candidate.relative_to(entities.source_root(mod).resolve()).as_posix()
@@ -414,8 +416,7 @@ def main() -> None:
             raise SystemExit("[forge] review source is not a saved .blend file")
         if source_sha256(candidate) != a.review_sha256.upper():
             raise SystemExit("[forge] review source digest changed before Blender loaded it")
-        spec = replace(spec, source=replace(spec.source, path=relative,
-                                          expected_sha256=a.review_sha256.upper()))
+        spec = replace(spec, source=with_master(spec.source, relative, a.review_sha256.upper()))
         from forge.bl.sources import dependency_problems, linked_libraries
         from forge.bl.construction import evaluate as construction_check
         from forge.bl.mat import grime_check
@@ -546,14 +547,19 @@ def main() -> None:
         # another part fails in seconds rather than after a full sheet.
         from forge.bl import clearance
 
+        # An allow-list entry may earn its place in one view's scene only (a variant source),
+        # so staleness is judged across every view swept.
         rows = view_rows if authored_views is not None else (None,)
+        used: set[int] = set()
         for view in rows:
             direction = getattr(view, "factorio_key", None) or getattr(view, "name", None)
             label = f" ({direction})" if direction else ""
             print(f"[forge] clearance{label}")
             with _prepared_view(mod, spec, view) as view_spec:
-                if clearance.check(view_spec, mod, stride=a.stride, show_allowed=True):
+                if clearance.check(view_spec, mod, stride=a.stride, show_allowed=True, used=used):
                     raise SystemExit(f"[forge] clearance{label} FAILED")
+        if clearance.stale_entries(mod, used):
+            raise SystemExit("[forge] clearance FAILED: stale allow-list entries")
         return
     if a.stage == "occlusion":
         # Diagnostic, never a pass/fail: it says which part drew which pixel.
@@ -794,8 +800,8 @@ def main() -> None:
     else:
         shipping_mod(spec)  # refuse before rendering, not after
         runtime_setup = {"schema": 1, "build": a.build,
-                         "source_sha256": (spec.source.expected_sha256.upper()
-                                           if isinstance(spec.source, BlendSource) else None),
+                         "source_sha256": (source_master(spec.source).expected_sha256.upper()
+                                           if source_master(spec.source) else None),
                          "views": {}}
         if source_driven:
             _production_render(

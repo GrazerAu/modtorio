@@ -84,7 +84,7 @@ class Connection:
     z         the tube axis height, plan units.
     uses      ((fluid box, quarter turns), ...): the boxes whose connection stands here, and in
               which facing of the entity; empty for heat.
-    socket    the objects built only to meet this place's fitting, hidden from the body render and
+    socket    the objects carrying the fluid from the host to this place's fitting, hidden from the body render and
               drawn by the consumer in the facings that use the place; empty for none.
     """
 
@@ -1347,7 +1347,7 @@ def body_check(spec, records, scene=None) -> dict:
     target tile, where the engine draws the vanilla pipe. Heat places are exempt, since their
     sockets draw with the body.
 
-    A fluid place's socket (`Connection.socket`) is the solids built only to meet its fitting,
+    A fluid place's socket (`Connection.socket`) is the line carrying the fluid from its host to its fitting,
     which the body render does not draw and the consumer draws in the facings that use the place,
     joined or free, such as a vessel's elbow nozzle and its hub. Each socket object must be a mesh
     hidden from the body render, and a tube ray must meet the socket. A ray ends at the socket as

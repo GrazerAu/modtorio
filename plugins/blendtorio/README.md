@@ -377,6 +377,20 @@ export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
 
+0.5.1 keeps each build's review record apart. A bundle's primary build, the one named after its
+folder, keeps `review-state.json` and `review/accepted/`; any other build in the bundle now has its
+own `review/<build-id>/state.json`, `accepted/` and `failed/`. Before, every build in a bundle
+shared one record, the last acceptance replaced the others', and `forge status` reported it as
+each build's own. `review.json` gains `asset_class`, the tone band the build is measured against:
+a review stops without it, the tone gate reads it before the packet's class and fails when the
+two disagree, and `scripts/style.py packet` compiles for it when `--class` is omitted. `forge new`
+writes `asset_class: building`. To migrate content, move a non-primary build's
+`review-state.json`, `review/accepted/` and `review/failed/` into its `review/<build-id>/` slot,
+as `state.json`, `accepted/` and `failed/`, with its `accepted_source` updated; add `asset_class`
+to a bundle's `review.json` when the bundle is next reviewed; and set the content root's engine
+range to start at 0.5.1. A content root that tracks `review/accepted/` as binary in
+`.gitattributes` adds `review/*/accepted/` too.
+
 0.5.0 adds the `item` render class ([An item icon](#an-item-icon)): a build that declares
 `ITEM = ItemSpec(...)` gets a 120x64 mip strip for its icon and each belt picture, its
 `item.lua`, a review board and orbit sheet, and an item review packet that the owner accepts and

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 from pathlib import Path
 from typing import TypeAlias
@@ -63,6 +63,40 @@ def select(source: Source, variant: str | None = None) -> Source:
         return choices[variant]
     except KeyError as exc:
         raise ValueError(f"unknown source variant {variant!r}; expected {tuple(choices)}") from exc
+
+
+def master(source: Source) -> BlendSource | None:
+    """The one saved file `source` renders: a BlendSource, or a VariantSource whose variants are
+    all BlendSources pinned to one path and digest (scenes of one master). Review, preview and
+    promotion work on that file; None when there is no such file."""
+    if isinstance(source, BlendSource):
+        return source
+    if not isinstance(source, VariantSource) or not source.variants:
+        return None
+    children = [child for _, child in source.variants]
+    if not all(isinstance(child, BlendSource) for child in children):
+        return None
+    first = children[0]
+    if any(child.path != first.path
+           or child.expected_sha256.upper() != first.expected_sha256.upper()
+           for child in children[1:]):
+        return None
+    return first
+
+
+def with_master(source: Source, path: str, expected_sha256: str | None = None) -> Source:
+    """`source` with its one saved file (`master`) replaced by `path`, and its pin by
+    `expected_sha256` when given; every variant keeps its own scene or collections."""
+    if master(source) is None:
+        raise ValueError("source does not render one saved .blend")
+
+    def moved(child: BlendSource) -> BlendSource:
+        return replace(child, path=path, expected_sha256=(
+            child.expected_sha256 if expected_sha256 is None else expected_sha256))
+
+    if isinstance(source, BlendSource):
+        return moved(source)
+    return replace(source, variants=tuple((name, moved(child)) for name, child in source.variants))
 
 
 def blend_sources(source: Source) -> tuple[BlendSource, ...]:

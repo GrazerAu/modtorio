@@ -30,6 +30,7 @@ if ROOT not in sys.path:
 
 from forge import entities, paths  # noqa: E402
 from forge.bl import sources  # noqa: E402
+from forge.sources import master as source_master  # noqa: E402
 from forge.bl.materials import roles  # noqa: E402
 
 UNDECLARED = "FINISH_ROLES_UNDECLARED"
@@ -52,13 +53,14 @@ def main() -> int:
     if a.source:
         source = Path(a.source).resolve()
     else:
-        declared = getattr(spec.source, "path", None)
+        declared = getattr(source_master(spec.source), "path", None)
         source_root = entities.source_root(a.build)
         source = (source_root / declared).resolve() if declared else None
         if source is None:
             sources.prepare(mod, spec, source_root)
     if source is not None:
-        sources.open_whole(spec.source if spec else None, source)
+        sources.open_whole(spec.source if spec else None, source,
+                           variant=sources.check_variant(spec) if spec else None)
     bpy.context.view_layer.update()
 
     result = roles.check()

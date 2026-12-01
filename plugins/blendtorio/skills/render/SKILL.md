@@ -43,6 +43,8 @@ Before handoff, inspect the isolated packed shadow and the registered body compo
 [the shadow contract](../forge/references/projection-sun.md). A sun stamp checks lighting
 parameters. It cannot establish that the delivered shadow has the correct layer shift or
 orientation. Trace a mismatch through render, packing and placement before changing any light.
+A corpse or remnant takes its shadow as an ordinary tinted layer, not `draw_as_shadow`
+([combining the layers](../forge/references/compositing.md#combining-the-layers)).
 
 Report construction checks, export integrity, functional tests and visual acceptance separately.
 Name the source and images actually reviewed and any open defect. A successful production run

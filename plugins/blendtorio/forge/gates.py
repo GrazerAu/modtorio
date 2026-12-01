@@ -140,38 +140,51 @@ it (`ITEM_GATES`)."""
 WITH_ITEM = ENTITY_CLASSES + (ITEM,)
 
 
-def packet_asset_class(build: str) -> str | None:
-    """The tonal asset class the build's compiled style packet declares.
+def declared_asset_class(build: str) -> str | None:
+    """The tonal asset class the build declares: its bundle's `review.json`
+    `asset_class`, else the class its compiled style packet records.
 
     **Not the same axis as `ALL_CLASSES`.** Those say which kind of build a
-    gate applies to; this says which BAND the build is measured against, and a
-    build states it in its bundle's `packet.json` when its packet is
-    compiled. `tone.py` defaults to the building band, which is right for most
+    gate applies to; this says which BAND the build is measured against.
+    `tone.py` defaults to the building band, which is right for most
     of the corpus and wrong for anything that is not a building: a
     reed boat measured against a band sampled from `stone-furnace`
     fails p95 on all 64 yaws for sitting at the value its own fleet sits at.
+    A review requires `review.json` `asset_class`; a bundle not reviewed since
+    may carry the class only in `packet.json`, or nowhere. When both files name
+    one, they must agree: otherwise the band would depend on which was read.
 
     Read as JSON here, importing `forge.style` only inside the call for the
     path, so this module keeps the no-dependency rule that lets either
     interpreter ask what the gates are.
-    Returns None when there is no packet, which is a build the default suits.
+    Returns None when neither file names a class, which leaves tone.py's default.
 
-    A malformed packet RAISES rather than reporting None. Those are different
-    facts -- "this build has no packet, the default suits it" against "this
-    build's packet is broken" -- and collapsing them would silently measure a
-    vessel against the building band because a comma was missing.
+    A malformed file RAISES rather than reporting None. Those are different
+    facts -- "this build declares no class" against "this build's file is
+    broken" -- and collapsing them would silently measure a vessel against the
+    building band because a comma was missing.
     """
     from .style import packet_path
 
-    path = packet_path(build)
-    if path is None or not path.exists():
+    packet = packet_path(build)
+    if packet is None:
         return None
-    return json.loads(path.read_text(encoding="utf-8")).get("asset_class")
+    declared = {}
+    for path in (packet.with_name("review.json"), packet):
+        if path.exists():
+            name = json.loads(path.read_text(encoding="utf-8")).get("asset_class")
+            if name:
+                declared[path.name] = name
+    if len(set(declared.values())) > 1:
+        raise Unresolved(f"{build}: review.json asset_class {declared['review.json']!r} and "
+                         f"packet.json asset_class {declared['packet.json']!r} disagree; "
+                         f"recompile the packet with `scripts/style.py packet {build} --write`")
+    return next(iter(declared.values()), None)
 
 
 def _class_flag(build: str) -> list[str]:
-    """`--class <cls>` for tone.py, or nothing. ONE packet read, not two."""
-    cls = packet_asset_class(build)
+    """`--class <cls>` for tone.py, or nothing."""
+    cls = declared_asset_class(build)
     return ["--class", cls] if cls else []
 
 

@@ -155,6 +155,14 @@ is for experiments. A belt or structure sheet has no shadow layer, so its packer
 at that strength, as vanilla's underground-belt structure does. Composites and review images draw a
 shadow layer at it so they show what the game draws.
 
+A corpse or remnant drawn below `lower-object-above-shadow`, such as a tree stump or a wall remnant
+in `remnants`, ships no `draw_as_shadow` layer: in game its own shadow layer darkens the corpse.
+Vanilla's `remnants.lua` has none, and its stumps bake the shadow in at alpha 128. Wire the packed
+`shadow` frame as the corpse's first layer, an ordinary sprite with `tint = {0, 0, 0, 0.5}`, under
+the base. The generated Lua still marks every shadow layer `draw_as_shadow`, so the mod's installer
+writes this layer itself. A corpse in `lower-object-above-shadow`, as vanilla's biter corpses are,
+keeps its shadow layer.
+
 The Factorio 2.1.23 prototype docs say how the game draws these:
 
 - Only one of `draw_as_shadow`, `draw_as_glow` and `draw_as_light` can be true, and

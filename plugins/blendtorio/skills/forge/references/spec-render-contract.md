@@ -160,10 +160,12 @@ not enforced (`enforced: false`) until Factorio's atlas diagnostics calibrate it
 
 `split.split` marks a pixel as moving when a frame differs from frame 0 by more than 12 levels
 in a channel (`STRONG`), or by more than 2 (`FLOOR`) within 4 pixels (`NEAR`) of such a change.
-Tiles are disjoint rectangles on an 8-pixel grid (`GRID`). Merging stops when the area a merge
-adds costs more than one layer of 32 x 32 pixels over 64 frames (`TILE_COST`) and the count is
-within 32 tiles (`MAX_TILES`). A normal-blend tile overlaps the static layer by a 2-pixel band
-(`BAND`).
+Tiles are disjoint rectangles on an 8-pixel grid (`GRID`), each priced at its area times its
+unique frames. `tile_rects` starts from the moving pixels' bounding box and keeps making the
+straight cut that saves the most pixel-frames, while the cut saves more than one layer of 32 x 32
+pixels over 64 frames (`TILE_COST`) and the count is under 32 tiles (`MAX_TILES`). A tile replays
+a kept frame for any frame within 4 levels of it (`DEDUPE`), compared premultiplied for a
+normal-blend pass. A normal-blend tile overlaps the static layer by a 2-pixel band (`BAND`).
 
 ## Loading in game
 

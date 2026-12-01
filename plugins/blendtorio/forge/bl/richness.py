@@ -267,12 +267,12 @@ def _open(build: str | None, source: str | None):
     root = entities.source_root(module)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if source is not None:
-        from ..sources import BlendSource
-        if not isinstance(spec.source, BlendSource):
+        from ..sources import master, with_master
+        if master(spec.source) is None:
             bpy.ops.wm.open_mainfile(filepath=source, load_ui=False)
             return spec
         # The candidate loads the way the declared master does: its scene or its collections.
-        spec = replace(spec, source=replace(spec.source, path=str(Path(source).resolve())))
+        spec = replace(spec, source=with_master(spec.source, str(Path(source).resolve())))
     sources.prepare(module, spec, root)
     bpy.context.view_layer.update()
     return spec

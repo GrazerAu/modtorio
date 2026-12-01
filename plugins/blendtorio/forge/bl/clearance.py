@@ -138,6 +138,18 @@ class AllowList:
         return [(e, i) for i, e in enumerate(self.entries) if not self.used[i]]
 
 
+def stale_entries(module, used: set) -> int:
+    """Report the `CLEARANCE_ALLOW` entries no swept scene matched (`check(..., used=)`);
+    returns how many, or 0 for a build without an allow-list."""
+    if not hasattr(module, "CLEARANCE_ALLOW"):
+        return 0
+    stale = [(e, i) for i, e in enumerate(module.CLEARANCE_ALLOW) if i not in used]
+    for e, i in stale:
+        print(f"[clearance]   STALE allow-list entry {i}: {e[0]} x {e[1]} "
+              f"-- no view's scene matches it any more; delete it")
+    return len(stale)
+
+
 # ----------------------------------------------------------------- motion
 
 
@@ -387,8 +399,13 @@ def _source_depsgraph(settings):
 
 
 def check(spec, module, *, stride: int = 1, verbose: bool = True,
-          show_allowed: bool = False) -> int:
-    """Sweep the built scene. Returns the number of disallowed pairs."""
+          show_allowed: bool = False, used: set | None = None) -> int:
+    """Sweep the built scene. Returns the number of disallowed pairs, plus the stale entries.
+
+    A caller that sweeps several scenes of one build (a variant source's views) passes `used`,
+    a set this adds the indices of the entries the scene matched to; the sweep then leaves
+    staleness to the caller (`stale_entries`), since an entry may earn its place in one
+    scene only."""
     scene = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
 
@@ -633,7 +650,11 @@ def check(spec, module, *, stride: int = 1, verbose: bool = True,
         row = (n, a, parts[a]["coll"], b, parts[b]["coll"], idx)
         (allowed if idx is not None else failures).append(row)
 
-    stale = allow.unused()
+    if used is not None:
+        used.update(i for i, n in enumerate(allow.used) if n)
+        stale = []
+    else:
+        stale = allow.unused()
     if verbose:
         print(f"[clearance] swept in {dt:.1f} s: {len(worst)} intersecting "
               f"pairs, {len(allowed)} allowed, {len(failures)} NOT allowed")

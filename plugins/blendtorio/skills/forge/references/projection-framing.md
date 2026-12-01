@@ -37,6 +37,12 @@ bounded by its height: `y_back <= 0.914 * F - z_top`. Every full-width part keep
 bound. When the owner asks for more of the footprint filled, run the plan back to it before
 adding height or new members.
 
+At the form checkpoint and after a footprint or proportion change, inspect each affected
+shipping view at game size with its base sprite on the registered tile grid. Compare bare
+strips inside the footprint, including behind the silhouette, with the occupied areas in the
+brief. Fix unintended gaps and rerender before handoff. Record deliberately open areas and
+their purpose in the brief.
+
 `model_height` only affects framing. Approximate is fine; tighten after the
 first preview if there is dead space at the top.
 

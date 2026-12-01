@@ -9,7 +9,10 @@ loads a `frame_sequence` frame once however often it is referenced (2.1.23
   static  frame 0 with the moving pixels cleared, held for the whole cycle, or
           None when nothing in it would draw;
   tiles   disjoint rectangles over the moving pixels, each carrying only its
-          unique frames, drawn over the static layer.
+          unique frames, drawn over the static layer. A frame within `DEDUPE`
+          levels of a kept one, as the engine draws them, replays the kept one.
+          `tile_rects` cuts the tiles so that parts moving at different times
+          land in different tiles.
 
 A pixel moves when any frame differs from frame 0 by more than `strong` in any
 channel, or by more than `floor` within `near` pixels of such a change. A faint
@@ -33,6 +36,9 @@ BAND = 2                            # normal-blend overlap in pixels
 GRID = 8                            # tile grid; every tile edge is a multiple
 TILE_COST = 32 * 32 * 64            # pixel-frames one extra layer is worth
 MAX_TILES = 32
+# A tile replays a kept frame for any frame within this many levels of it in every channel,
+# compared as the engine draws them: premultiplied for a normal-blend pass.
+DEDUPE = 4
 
 
 def dilate(mask: np.ndarray, steps: int) -> np.ndarray:
@@ -76,62 +82,119 @@ def _overlaps(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _grid_runs(mask: np.ndarray, grid: int) -> list[tuple[int, int, int, int]]:
-    """Grid cells holding any masked pixel, merged into row runs stacked down."""
-    h, w = mask.shape
-    bh, bw = -(-h // grid), -(-w // grid)
-    pad = np.zeros((bh * grid, bw * grid), bool)
-    pad[:h, :w] = mask
-    cells = pad.reshape(bh, grid, bw, grid).any(axis=(1, 3))
-    open_runs: dict[tuple[int, int], int] = {}
-    out = []
-    for r in range(bh + 1):
-        runs = set()
-        if r < bh:
-            c = 0
-            while c < bw:
-                if cells[r, c]:
-                    s = c
-                    while c < bw and cells[r, c]:
-                        c += 1
-                    runs.add((s, c))
-                c += 1
-        for span in [s for s in open_runs if s not in runs]:
-            out.append((span[0], open_runs.pop(span), span[1], r))
-        for span in runs:
-            open_runs.setdefault(span, r)
-    return [(x0 * grid, y0 * grid, x1 * grid, y1 * grid) for x0, y0, x1, y1 in out]
+def _comparable(frames: np.ndarray, additive: bool) -> np.ndarray:
+    """Frames as the engine draws them, for deduplication: premultiplied for a normal-blend
+    pass, so colour under zero alpha never keeps a frame."""
+    if additive:
+        return frames.astype(np.int16)
+    return np.rint(_premultiplied(frames)).astype(np.int16)
 
 
-def tile_rects(mask: np.ndarray, frames: int, *, grid: int = GRID,
+def cell_distances(frames: np.ndarray, mask: np.ndarray, grid: int = GRID) -> np.ndarray:
+    """Per `grid` cell, the frame-by-frame distance matrix of its masked pixels: the largest
+    channel difference, as `_unique` measures it. A rectangle's matrix is the elementwise
+    maximum over its cells, so a tile's unique frames are counted exactly without its crop.
+    Shape (cells down, cells across, frames, frames)."""
+    n, h, w, _ = frames.shape
+    rows, cols = -(-h // grid), -(-w // grid)
+    out = np.zeros((rows, cols, n, n), np.uint8)
+    for cy in range(rows):
+        for cx in range(cols):
+            y0, x0 = cy * grid, cx * grid
+            m = mask[y0:y0 + grid, x0:x0 + grid]
+            if not m.any():
+                continue
+            px = frames[:, y0:y0 + grid, x0:x0 + grid][:, m].reshape(n, -1)
+            for k in range(n):
+                out[cy, cx, k] = np.abs(px - px[k]).max(axis=1)
+    return out
+
+
+def _count(dist: np.ndarray, tol: int) -> int:
+    """How many frames `_unique` keeps, from the tile's distance matrix."""
+    keep: list[int] = []
+    for k in range(dist.shape[0]):
+        if not keep or not (dist[k, keep] <= tol).any():
+            keep.append(k)
+    return len(keep)
+
+
+def tile_rects(mask: np.ndarray, dist: np.ndarray, *, tol: int = DEDUPE, grid: int = GRID,
                tile_cost: int = TILE_COST, max_tiles: int = MAX_TILES):
-    """Disjoint grid-aligned rectangles covering `mask`.
+    """Disjoint grid-aligned rectangles covering `mask`, priced by area x unique frames.
 
-    Greedy: merge the pair whose union adds the least area, absorbing any
-    rectangle the union overlaps, while that area costs no more pixel-frames
-    than one layer is worth or the count is over `max_tiles`.
+    Top-down: start from the mask's bounding box and keep making the one straight cut, on the
+    grid and across any tile, that saves the most pixel-frames, while it saves more than one
+    layer is worth and the count is under `max_tiles`. Each part shrinks to its masked cells.
+    Pricing unique frames, not area alone, separates parts that move at different times, such
+    as an arm that loads and a sled that hauls, so each tile stores only its own motion.
     """
-    rects = _grid_runs(mask, grid)
-    while len(rects) > 1:
+    rows, cols = dist.shape[:2]
+    cells = np.zeros((rows, cols), bool)
+    for cy in range(rows):
+        for cx in range(cols):
+            cells[cy, cx] = mask[cy * grid:(cy + 1) * grid, cx * grid:(cx + 1) * grid].any()
+
+    def shrink(r):
+        """Rectangle in cell units trimmed to its masked cells, or None."""
+        c0, r0, c1, r1 = r
+        sub = cells[r0:r1, c0:c1]
+        if not sub.any():
+            return None
+        ys, xs = np.nonzero(sub)
+        return c0 + xs.min(), r0 + ys.min(), c0 + xs.max() + 1, r0 + ys.max() + 1
+
+    def pixels(r):
+        c0, r0, c1, r1 = r
+        return (min(c1 * grid, mask.shape[1]) - c0 * grid) * (min(r1 * grid, mask.shape[0]) - r0 * grid)
+
+    price: dict = {}
+
+    def cost(r):
+        if r not in price:
+            c0, r0, c1, r1 = r
+            price[r] = pixels(r) * _count(dist[r0:r1, c0:c1].max(axis=(0, 1)), tol)
+        return price[r]
+
+    cuts: dict = {}
+
+    def best_cut(r):
+        if r in cuts:
+            return cuts[r]
+        c0, r0, c1, r1 = r
         best = None
-        for i in range(len(rects)):
-            for j in range(i + 1, len(rects)):
-                u, absorbed = _union(rects[i], rects[j]), {i, j}
-                grew = True
-                while grew:
-                    grew = False
-                    for k, r in enumerate(rects):
-                        if k not in absorbed and _overlaps(u, r):
-                            u, grew = _union(u, r), True
-                            absorbed.add(k)
-                cost = _area(u) - sum(_area(rects[k]) for k in absorbed)
-                if best is None or cost < best[0]:
-                    best = (cost, absorbed, u)
-        cost, absorbed, u = best
-        if cost * frames > tile_cost and len(rects) <= max_tiles:
+        block = dist[r0:r1, c0:c1]
+        for axis, span in ((1, c1 - c0), (0, r1 - r0)):
+            if span < 2:
+                continue
+            lines = block.max(axis=1 - axis)               # one matrix per column or row
+            head = np.maximum.accumulate(lines, axis=0)
+            tail = np.maximum.accumulate(lines[::-1], axis=0)[::-1]
+            for at in range(1, span):
+                a = (c0, r0, c0 + at, r1) if axis == 1 else (c0, r0, c1, r0 + at)
+                b = (c0 + at, r0, c1, r1) if axis == 1 else (c0, r0 + at, c1, r1)
+                a, b = shrink(a), shrink(b)
+                if a is None or b is None:
+                    continue
+                total = (pixels(a) * _count(head[at - 1], tol) + pixels(b) * _count(tail[at], tol))
+                if best is None or total < best[0]:
+                    best = (total, a, b)
+        cuts[r] = best
+        return best
+
+    whole = shrink((0, 0, cols, rows))
+    live = [] if whole is None else [whole]
+    while len(live) < max_tiles:
+        options = [(cost(r) - cut[0], i, cut) for i, r in enumerate(live) if (cut := best_cut(r))]
+        if not options:
             break
-        rects = [r for k, r in enumerate(rects) if k not in absorbed] + [u]
-    return sorted(rects, key=lambda r: (r[1], r[0]))
+        saving, i, (_, a, b) = max(options, key=lambda o: o[0])
+        if saving <= tile_cost:
+            break
+        live[i:i + 1] = [a, b]
+    out = [(int(c0) * grid, int(r0) * grid, min(int(c1) * grid, mask.shape[1]),
+            min(int(r1) * grid, mask.shape[0])) for c0, r0, c1, r1 in live]
+    return sorted(out, key=lambda r: (r[1], r[0]))
 
 
 def _unique(crops: np.ndarray, tol: int) -> tuple[list[int], list[int]]:
@@ -179,11 +242,14 @@ def split(frames: list[np.ndarray] | np.ndarray, *, additive: bool,
     cleared = core if additive else core | (own & (static[..., 3] < 255))
     static[cleared] = 0
     tiles = []
-    for x0, y0, x1, y1 in tile_rects(own, n):
+    seen = _comparable(frames, additive)
+    for x0, y0, x1, y1 in tile_rects(own, cell_distances(seen, own)):
         x1, y1 = min(x1, W), min(y1, H)
         crops = frames[:, y0:y1, x0:x1].copy()
         crops[:, ~own[y0:y1, x0:x1]] = 0
-        keep, sequence = _unique(crops, floor)
+        drawn = seen[:, y0:y1, x0:x1].copy()
+        drawn[:, ~own[y0:y1, x0:x1]] = 0
+        keep, sequence = _unique(drawn, DEDUPE)
         tiles.append({"rect": (x0, y0, x1, y1), "frames": [crops[k] for k in keep],
                       "sequence": sequence})
     # An overlay whose every drawn pixel moves, such as steam, holds nothing, so it ships no

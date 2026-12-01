@@ -107,6 +107,8 @@ For each change in a batch:
 2. Run `forge review <build> --source <candidate.blend> --preview`. It renders base frame 0 of
    every shipping view at game size from a snapshot of the candidate, writes no packet and changes
    no review state, so you can keep editing while it runs.
+   For footprint or proportion changes, use the preview's registered base grids to check
+   [footprint occupancy](projection-framing.md#framing) before handoff.
 3. Send the owner the preview image, one line per change made, and the result's straight-outline
    share beside the vanilla peers. When the value is well beyond the peers, say what the model
    does about it.
@@ -144,6 +146,7 @@ candidate's evidence:
 
 - A clay render with the ground footprint, entity origin and front direction labeled. Show
   collision and selection bounds separately when they constrain the brief.
+  Check [footprint occupancy](projection-framing.md#framing) against the brief.
 - The main body's silhouette without fittings, and the complete assembly, at actual game size.
 - The assembly beside equivalent vanilla buildings and accepted mod peers at the same screen scale.
   Name each peer's role.

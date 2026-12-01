@@ -35,7 +35,8 @@ import bpy  # noqa: E402
 import run  # noqa: E402
 from forge import entities, paths  # noqa: E402
 from forge.bl import rig  # noqa: E402
-from forge.sources import BlendSource, ProceduralSource, paths as source_paths, sha256  # noqa: E402
+from forge.sources import (  # noqa: E402
+    ProceduralSource, master as source_master, paths as source_paths, sha256, with_master)
 from forge.views import resolve as resolve_views  # noqa: E402
 
 
@@ -103,8 +104,8 @@ def main() -> int:
     root = entities.source_root(mod).resolve()
     protected = {p.resolve() for p in source_paths(spec.source, root)}
     if a.source:
-        if not isinstance(spec.source, BlendSource):
-            raise SystemExit("[scene] --source needs a build with one BlendSource")
+        if source_master(spec.source) is None:
+            raise SystemExit("[scene] --source needs a build with one saved .blend source")
         candidate = Path(a.source).resolve()
         if candidate.suffix.lower() != ".blend" or not candidate.is_file():
             raise SystemExit(f"[scene] not a saved .blend: {candidate}")
@@ -112,8 +113,7 @@ def main() -> int:
             relative = candidate.relative_to(root).as_posix()
         except ValueError:
             raise SystemExit(f"[scene] the candidate must be inside the bundle {root}")
-        spec = replace(spec, source=replace(spec.source, path=relative,
-                                            expected_sha256=sha256(candidate)))
+        spec = replace(spec, source=with_master(spec.source, relative, sha256(candidate)))
         protected.add(candidate)
     out = Path(a.out).resolve() if a.out else paths.work_dir(spec.id) / "standard-scene.blend"
     if out in protected:

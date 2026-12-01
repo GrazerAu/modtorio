@@ -13,13 +13,14 @@ the flipped building's, `build` lays the hardware, `render_kit` writes the sprit
   engine draws its own pipe and the kit sprite there only while a pipe is joined, so a stub baked
   into the body shows where no pipe is joined, on every rotation and every recipe
   ([construction/fluid-connection](../../model/recipes/construction-fluid-connection.md)).
-  A part built only to meet a fitting is a fluid socket, hidden from the body and drawn by the consumer
-  in the facings that use its place ([Declaring](#declaring)).
+  A line built only to carry the fluid from the host to a fitting is a fluid socket, hidden from the
+  body and drawn by the consumer in the facings that use its place ([Declaring](#declaring)).
   `forge review` runs `body_check` on the body with no fitting built and fails a body solid at a
   connection; `registration` fails one in a built fitting's tube before its vessel, and one on the
   target tile.
-- A vessel behind every connection row: a drum, valve chest, pier, tank or tower foot the fitting
-  runs out of. Plan these when the footprint is laid out, not after. Each is a bolted, banded part
+- A vessel behind every connection row: a drum, valve chest, tank, cistern or channel the fitting
+  runs out of; a pier or slab built only to stop a pipe is not one. Plan these when the footprint
+  is laid out, not after. Each is a bolted, banded part
   with its own finish, set clear of its neighbours' fittings (`conn_clear`). A body drawn from one
   view needs one behind every place its connection turns to ([Declaring](#declaring)). A place a
   feature blocks moves the connection or the feature, never the fitting into the feature [owner
@@ -48,9 +49,11 @@ problem:
 | A rotatable body that is not square | Its one view cannot turn a rectangle. |
 | A fluid socket on a heat place, not a list of names or naming none, holding its place's host, or sharing an object with another place's socket | One place owns each socket, and its host stays a vessel the body draws. |
 
-A fluid place's socket, declared in `sockets` as its place key and object names, is the solids
-built only to meet that place's fitting, such as a nozzle or an outlet elbow. They are hidden from
-the body render and the consumer draws them only in the facings that use the place. `body_check`
+A fluid place's socket, declared in `sockets` as its place key and object names, is the line
+that carries the fluid from the place's host to its fitting and ends buried in the host, such as a
+nozzle or an outlet elbow; a slab, plinth or pier is not one, and a socket never holds its host.
+They are hidden from the body render and the consumer draws them only in the facings that use the
+place. `body_check`
 and `registration` end each of the place's rays at its host or its socket, whichever it meets
 first, and a ray that meets neither at the socket's deepest first hit among that test's rays: the
 connection ends at its socket, and the building behind it, such as the fire mouth over a nozzle,

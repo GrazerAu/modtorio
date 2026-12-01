@@ -88,8 +88,10 @@ build, device, threads, lights, world, color management and compositor state in 
 
 ## Review declaration
 
-The bundle's `review.json` names a bundle-relative `brief`, optional
-`design_references`, and two to five `vanilla_peers`. Each peer names `label` and either
+The bundle's `review.json` names its `asset_class`, the tone band in the project's `style.json`
+the build is measured against, such as `building`, `flora` or `vessel`; a bundle-relative `brief`;
+optional `design_references`; and two to five `vanilla_peers`. A review stops without
+`asset_class`, and `scripts/style.py packet` compiles the packet for that class. Each peer names `label` and either
 `entity`, the vanilla entity's name with an optional `direction` (`north`, `east`, `south` or
 `west`, default north), or `sprite`, one file relative to the configured Factorio `data` folder
 (`factorio_data`) with `frame: [width, height]`, `scale` and `tiles: [width, depth]`; optional
@@ -241,8 +243,8 @@ review.json without it. Set it to `[]` for a build with none. Otherwise set it t
 `{"connections": [...], "rotatable": <bool>, "hosts": {"<place key>": "<vessel object>"}}`, with
 optional `heights` and `sockets`. List the connections as the prototype gives them on the north-facing entity
 (`kind`, `position`, `direction`, and `box` for fluid), and map each fluid place key to the
-vessel its fitting leaves. `sockets` maps a fluid place key to the hidden objects the consumer
-draws only in the facings that use the place. `connections.declare` reads the declaration
+vessel its fitting leaves. `sockets` maps a fluid place key to the hidden objects, a line from its
+host to the fitting, that the consumer draws only in the facings that use the place. `connections.declare` reads the declaration
 ([connections.md](connections.md#declaring)), and each problem it lists is a review finding. A
 declaration with any place makes G4 applicable. In the view that draws the north-facing entity,
 the review render casts rays down each fluid place's tube from its flange face to its host,

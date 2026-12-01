@@ -140,7 +140,8 @@ compares the frame the game draws after the last with frame 0
   fills 180 steps from 36 frames: 12 loop frames played 11 times, plus 12 entry and 12 exit
   frames shown twice each. Forge's split stores each distinct frame of a tile once and writes the
   `frame_sequence` that replays them, so a held pose or a repeated loop costs only its distinct
-  frames ([sprite-memory.md](sprite-memory.md)).
+  frames, and a part that rests while another moves gets its own tile
+  ([sprite-memory.md](sprite-memory.md)).
 - Chain state segments whose ends match. The electromagnetic plant's eight visual states play 193
   drawn frames as a 431-frame cycle, and every boundary is 0.98 to 1.02 times the median step.
   Its idle picture is the warm-up's first frame. Forge does not write visual states. The

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import bpy
 
-from ..sources import BlendSource, ProceduralSource, Source, select
+from ..sources import BlendSource, ProceduralSource, Source, VariantSource, select
 from ..contract import source_render_metadata_problems
 from ..lights import PASS_MEMBERSHIP, pass_names
 
@@ -50,9 +50,21 @@ def load(source: Source, root: Path, *, variant: str | None = None) -> BlendSour
     return selected
 
 
-def open_whole(source: Source | None, path: Path) -> None:
+def check_variant(spec) -> str | None:
+    """The variant a scene check loads: the first view's, since a variant source loads one scene
+    at a time; None for a source without variants."""
+    if not isinstance(spec.source, VariantSource):
+        return None
+    from ..views import resolve
+    return resolve(spec.views, spec.directions)[0].source_variant
+
+
+def open_whole(source: Source | None, path: Path, *, variant: str | None = None) -> None:
     """Open the whole .blend at `path` for a scene check: in the scene an open-scene `source`
-    renders, as `load` selects it; any other source, or none, opens the file as saved."""
+    renders, as `load` selects it (a variant source's `variant`); any other source, or none,
+    opens the file as saved."""
+    if isinstance(source, VariantSource):
+        source = select(source, variant)
     if isinstance(source, BlendSource) and source.mode == "open-scene":
         load(replace(source, path=str(Path(path).resolve())), Path(path).parent)
     else:
@@ -94,7 +106,9 @@ def apply_render_metadata(spec) -> None:
 
 
 def prepare(module, spec, root: Path, *, variant: str | None = None):
-    selected = load(spec.source, root, variant=variant)
+    """Load the build's source as the render does; a variant source with no `variant` given
+    loads the scene check's (`check_variant`)."""
+    selected = load(spec.source, root, variant=variant if variant is not None else check_variant(spec))
     if isinstance(selected, ProceduralSource):
         builder = getattr(module, selected.builder, None)
         if builder is None:

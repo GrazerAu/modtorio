@@ -96,8 +96,23 @@ def cmd_band(args: argparse.Namespace) -> int:
 
 
 def cmd_packet(args: argparse.Namespace) -> int:
+    # The class comes from review.json, where the build declares it; the old packet is not read,
+    # because recompiling is how a stale class there is corrected.
+    packet_file = style.packet_path(args.build)
+    review = packet_file.with_name("review.json") if packet_file else None
+    declared = (json.loads(review.read_text(encoding="utf-8")).get("asset_class")
+                if review and review.exists() else None)
+    if args.asset_class and declared and args.asset_class != declared:
+        print(f"[style] --class {args.asset_class} disagrees with review.json asset_class "
+              f"{declared}; the review.json value is the build's band", file=sys.stderr)
+        return 2
+    asset_class = args.asset_class or declared
+    if not asset_class:
+        print("[style] name the tone band: set review.json asset_class, or pass --class",
+              file=sys.stderr)
+        return 2
     packet = style.compile_packet(args.build, tier=args.tier,
-                                 asset_class=args.asset_class,
+                                 asset_class=asset_class,
                                  reads=args.read or [])
     print(json.dumps(packet, indent=2))
     if args.write:
@@ -160,7 +175,8 @@ def main() -> int:
     pp = sub.add_parser("packet", help="compile a style packet for a build")
     pp.add_argument("build")
     pp.add_argument("--tier", default=None)
-    pp.add_argument("--class", dest="asset_class", default="building")
+    pp.add_argument("--class", dest="asset_class", default=None,
+                    help="the tone band; defaults to review.json asset_class")
     pp.add_argument("--read", action="append",
                     help="a ranked read, in order; repeat the flag")
     pp.add_argument("--write", action="store_true",

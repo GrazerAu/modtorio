@@ -265,6 +265,7 @@ def _new_bundle(args: argparse.Namespace) -> int:
     (bundle / "brief.md").write_text(BRIEF.format(id=args.build, width=width, depth=depth,
                                                   height=args.height), encoding="utf-8")
     review = {
+        "asset_class": "building",
         "brief": "brief.md",
         "design_references": [],
         "runtime_composite": "none",
@@ -785,36 +786,37 @@ def cmd_review(args: argparse.Namespace) -> int:
     if args.packet and not (args.accept_owner or args.critique):
         raise SystemExit("forge review: --packet names the packet --accept-owner accepts or "
                          "--critique binds to")
-    if args.accept_owner:
-        result = accept_owner(args.build, Path(args.packet) if args.packet else None)
-        print(json.dumps(result, indent=2))
-        return 0
-    if args.critique:
-        result = critique_review(args.build, Path(args.critique),
-                                 Path(args.packet) if args.packet else None)
-        print(json.dumps(result, indent=2))
-        return 0
-    if args.accept_expert:
-        result = accept_expert(args.build)
-        print(json.dumps(result, indent=2))
-        return 1 if result["not_cleared"] else 0
-    if args.capture:
-        result = capture_review(args.build, Path(args.capture))
-    else:
-        try:
+    try:
+        if args.accept_owner:
+            result = accept_owner(args.build, Path(args.packet) if args.packet else None)
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.critique:
+            result = critique_review(args.build, Path(args.critique),
+                                     Path(args.packet) if args.packet else None)
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.accept_expert:
+            result = accept_expert(args.build)
+            print(json.dumps(result, indent=2))
+            return 1 if result["not_cleared"] else 0
+        if args.capture:
+            result = capture_review(args.build, Path(args.capture))
+        else:
             result = review(args.build, Path(args.source), form=True) if args.form else review(
                 args.build, Path(args.source))
-        except ReviewFindings as exc:
-            _richness_table(exc.packet)
-            _supplied_table(exc.supplied_geometry)
-            failed = {"status": "INPUT_FAILURE" if exc.input_failures else "MECHANICAL_FAIL",
-                      "packet": str(exc.packet) if exc.packet else None,
-                      "findings": exc.findings, "input_failures": exc.input_failures,
-                      "advisories": exc.advisories, "timings": exc.timings}
-            if exc.supplied_geometry is not None:
-                failed["supplied_geometry"] = exc.supplied_geometry
-            print(json.dumps(failed, indent=2))
-            return 1
+    except ReviewFindings as exc:
+        _richness_table(exc.packet)
+        _supplied_table(exc.supplied_geometry)
+        failed = {"status": "INPUT_FAILURE" if exc.input_failures else "MECHANICAL_FAIL",
+                  "packet": str(exc.packet) if exc.packet else None,
+                  "findings": exc.findings, "input_failures": exc.input_failures,
+                  "advisories": exc.advisories, "timings": exc.timings}
+        if exc.supplied_geometry is not None:
+            failed["supplied_geometry"] = exc.supplied_geometry
+        print(json.dumps(failed, indent=2))
+        return 1
+    if not args.capture:
         _richness_table(Path(result["packet"]))
         _supplied_table(result.get("supplied_geometry"))
     print(json.dumps(result, indent=2))
