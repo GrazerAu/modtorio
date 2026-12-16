@@ -39,6 +39,14 @@ Opaque pixels only. A sprite is mostly transparent, and averaging the alpha=0
 region drags every statistic toward black -- which is how a building can look
 correct here and read as washed out beside a vanilla neighbour.
 
+**Measure the frame at rest.** Forge passes the gate the building as the game draws it at rest:
+the base with the mechanism over it (`forge.sheet.resting_frame`, written to
+`<root>/resting/<index>.png`), or the base frame for a build with no mechanism pass. A base
+frame alone left out whatever the mechanism adds above or over the body, a tree's whole crown
+among them. A band's `parts` each name a pass, and each part's rows read that pass's frame
+beside the measured one (`FRAME_FOLDERS`): the flora band reads the trunk on the base frame and
+the leaves on the mechanism frame. Every part row is advisory.
+
 The band rows are not opinions; they were sampled off vanilla base sprites
 with `measure` below (`scripts/vanilla_band.py` for a `building` band). See
 STYLE 6a for the derivation and for what each miss actually means.
@@ -72,8 +80,17 @@ band long before it moves p95. **Locate the blown pixels first:** threshold at
 p95 and bin the survivors over a coarse grid of the content bbox, which names
 the surface in one run. See LEARNINGS, 2026-07-30.
 
-The edge line is reported, never banded: vanilla's spread is wider than the
-change it was meant to catch (skills/forge/references/verification-tone.md).
+A band may also carry `brightness`, `contrast`, `richness` and `edge` rows (`EXTRA_ROWS`), each
+advisory and printed only where the band has it; the flora band does. Without an `edge` row the
+edge line is reported, not banded: the vanilla buildings' spread is wider than the change it was
+meant to catch (skills/forge/references/render-compositing.md).
+
+`off_palette` is the share of the lit pixels over `OFF_PALETTE_SATURATION` whose hue lies more
+than `OFF_PALETTE_DEG` from the hue of every colour in the project's `style.json` palette, with
+the largest connected region of them (`off_palette`). It is reported, never judged, and never
+becomes a gate, for the reason above: a library variant the palette does not list, such as a
+green reed mat, reads off palette and is still the owner's colour. A profile with no palette prints
+no such row.
 """
 
 from __future__ import annotations
@@ -92,7 +109,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from forge import paths  # noqa: E402
-from forge import gates, style  # noqa: E402
+from forge import gates, richness, style  # noqa: E402
+from forge.finish import srgb  # noqa: E402
+from forge.sheet import RESTING  # noqa: E402
 
 # Rec. 709 luma, matching how the eye weights the channels.
 LUMA = np.array([0.2126, 0.7152, 0.0722])
@@ -106,11 +125,31 @@ BAND_ROWS = ("median", "p5", "p95", "saturation", "hot_saturated")
 # Band rows reported as diagnostics: labelled advisory and kept out of the verdict. The band's
 # height_over_footprint row is advisory too; a declared height criterion is not.
 ADVISORY_ROWS = ("median", "p5", "p95", "saturation")
+EXTRA_ROWS = ("brightness", "contrast", "richness", "edge")
+"""Advisory rows a band may carry beside `BAND_ROWS`, printed only where it does (`rows`)."""
+PART_ROWS = (*ADVISORY_ROWS, *EXTRA_ROWS)
+"""The rows a band part may carry, each advisory."""
+FRAME_FOLDERS = ("base", RESTING)
+"""The folders under a frame root that hold a frame the gate measures: the base pass, and the
+building at rest (`forge.sheet.resting_frame`)."""
 ADVISORY_NOTE = (f"rows marked ({gates.ADVISORY}) are diagnostics: a miss goes in the review "
                  "package, and is not by itself a reason to retune materials or lighting")
 # The edge metric counts only pixels this opaque, so a silhouette's soft fringe does not read as
 # detail (docs/evidence/contact-chamber-composite-2026-10-09/scripts/mstats.py).
 EDGE_ALPHA = 200
+OFF_PALETTE_SATURATION = 0.25
+"""HSV saturation a lit pixel, or a palette colour, must pass to carry a hue for `off_palette`.
+Under it an 8-bit hue is noise: a pixel of value 48 at 0.25 has a chroma of 12 levels, so one
+level turns its hue 5 degrees, a quarter of `OFF_PALETTE_DEG`. On an accepted temple at 10
+degrees the share fell from 0.094 at saturation 0.15 to 0.031 at 0.20: two thirds of the
+pixels it had called off palette were near grey. A palette colour under it, such as a faintly blue lead, would excuse every blue."""
+OFF_PALETTE_DEG = 20.0
+"""Hue distance from every palette hue beyond which a pixel is off palette. On three accepted
+packets of one project, a mud granary and a crucible furnace held 99% of their judged pixels
+within 10.5 and 13.1 degrees of a palette hue and read 0.000 and 0.0025 off at 20 degrees (0.044
+for the furnace at 10), while a temple's green and blue paint read 0.016. At 25 and 30 degrees
+the temple read 0.012, and past 20.3 the 40.6-degree gap between its palette's faience and blue
+closes, so no hue between them could read off."""
 
 
 def measure(path: Path) -> dict[str, float]:
@@ -136,6 +175,9 @@ def measure(path: Path) -> dict[str, float]:
         "median": float(np.median(lum)),
         "p5": float(np.percentile(lum, 5)),
         "p95": float(np.percentile(lum, 95)),
+        # HSV value, the brightest channel, in levels: luma reads a saturated red or orange
+        # leaf far darker than it looks.
+        "brightness": float(np.median(mx)),
         "saturation": float(sat[lit].mean()),
         # Over the same lit pixels as saturation, so the share is not diluted by shadow.
         "hot_saturated": float(hot[lit].mean()),
@@ -171,6 +213,166 @@ def edge(path: Path, px_per_tile: float) -> dict[str, float]:
             "px_per_tile": float(px_per_tile), "game_px_per_tile": shipped}
 
 
+CONTRAST_RUN_PX = 6
+"""A run along an image row shorter than this, at `richness.PX_PER_TILE`, is a twig or a leaf's
+edge, too narrow to show a lit and a shaded side."""
+
+
+def lit_shade(rgba: np.ndarray, min_run: int = CONTRAST_RUN_PX) -> float | None:
+    """The lit side's median luma over the shaded side's: in every run of pixels over alpha 127
+    along an image row at least `min_run` px long, the west third against the east third. Forge's
+    sun and the light in vanilla's sprites both come from the west. A form the light models, such
+    as a lit and shaded trunk, reads well over 1; texture or flat colour with no lit side reads
+    near 1 however wide its p5 to p95 spread. None when no run is that long."""
+    a = np.asarray(rgba, dtype=np.float64)
+    inside = a[..., 3] > 127
+    luma = a[..., :3] @ LUMA
+    lit, shade = [], []
+    for y in np.flatnonzero(inside.any(axis=1)):
+        steps = np.diff(np.concatenate(([0], inside[y].astype(np.int8), [0])))
+        for start, stop in zip(np.flatnonzero(steps == 1), np.flatnonzero(steps == -1)):
+            if stop - start < min_run:
+                continue
+            third = (stop - start) // 3
+            lit.append(luma[y, start:start + third])
+            shade.append(luma[y, stop - third:stop])
+    if not lit:
+        return None
+    return float(np.median(np.concatenate(lit)) / max(float(np.median(np.concatenate(shade))), 1.0))
+
+
+def rows(path: Path, px_per_tile: float) -> dict:
+    """Every row a band can carry, of the frame at `path` rendered at `px_per_tile`: `measure`'s;
+    `contrast` (`lit_shade`) and `richness`, the mean luma gradient inside the outline
+    (`forge.richness.detail_gradient`), both read at `richness.PX_PER_TILE`; and `edge`, the
+    Laplacian at game size (`edge`), with `edge_frame` at the frame's own density."""
+    with Image.open(path) as source:
+        normal = richness.normalised(source, px_per_tile)
+    gradient = richness.detail_gradient(normal)
+    e = edge(path, px_per_tile)
+    return {**measure(path), "contrast": lit_shade(normal),
+            "richness": None if gradient is None else gradient["grad_mean"],
+            "edge": e["edge_game"], "edge_frame": e["edge"],
+            "px_per_tile": e["px_per_tile"], "game_px_per_tile": e["game_px_per_tile"]}
+
+
+def hue(rgb: np.ndarray) -> np.ndarray:
+    """HSV hue in degrees, 0 to 360, along the last axis of `rgb`; 0 where it has no chroma."""
+    mx, mn = rgb.max(axis=-1), rgb.min(axis=-1)
+    chroma = np.maximum(mx - mn, 1e-9)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    sector = np.where(mx == r, ((g - b) / chroma) % 6,
+                      np.where(mx == g, (b - r) / chroma + 2, (r - g) / chroma + 4))
+    return np.where(mx > mn, sector * 60.0, 0.0)
+
+
+def palette_hues(consumer: str) -> np.ndarray | None:
+    """The hue of each colour in consumer `consumer`'s palette, encoded as the 8-bit sRGB a frame
+    holds, that is saturated over `OFF_PALETTE_SATURATION`: a greyer colour has no hue to match.
+    None for a profile with no palette."""
+    colours = [entry["linear_rgb"] for entry in
+               style.entries(style.consumer(consumer).get("palette", {})).values()]
+    if not colours:
+        return None
+    rgb = srgb(np.asarray(colours, dtype=np.float64))
+    mx = rgb.max(axis=1)
+    saturation = (mx - rgb.min(axis=1)) / np.maximum(mx, 1e-9)
+    return hue(rgb[saturation > OFF_PALETTE_SATURATION])
+
+
+def largest_region(mask: np.ndarray) -> np.ndarray | None:
+    """The largest 8-connected region of `mask`, as a mask, or None when `mask` is empty. Runs
+    along each row are joined to the runs they touch in the row above (union-find)."""
+    runs: list[tuple[int, int, int]] = []
+    parent: list[int] = []
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    above: list[int] = []
+    for y in range(mask.shape[0]):
+        steps = np.diff(np.concatenate(([0], mask[y].astype(np.int8), [0])))
+        here = []
+        for start, stop in zip(np.flatnonzero(steps == 1), np.flatnonzero(steps == -1)):
+            index = len(runs)
+            runs.append((y, int(start), int(stop)))
+            parent.append(index)
+            for other in above:
+                _, first, end = runs[other]
+                if first <= stop and start <= end:
+                    parent[root(other)] = root(index)
+            here.append(index)
+        above = here
+    if not runs:
+        return None
+    sizes: dict[int, int] = {}
+    for index, (_, start, stop) in enumerate(runs):
+        key = root(index)
+        sizes[key] = sizes.get(key, 0) + stop - start
+    biggest = max(sizes, key=lambda key: (sizes[key], -key))
+    region = np.zeros(mask.shape, dtype=bool)
+    for index, (y, start, stop) in enumerate(runs):
+        if root(index) == biggest:
+            region[y, start:stop] = True
+    return region
+
+
+def off_palette(path: Path, hues: np.ndarray) -> dict:
+    """The lit pixels (luma over 12, as `measure`) over `OFF_PALETTE_SATURATION`, the share of
+    them whose hue lies over `OFF_PALETTE_DEG` from every one of `hues`, and the largest
+    8-connected region of those: its pixel count, its x and y extents in frame pixels and its
+    mean hue. `region` is None when no pixel is off palette."""
+    with Image.open(path) as source:
+        a = np.asarray(source.convert("RGBA"), dtype=np.float64)
+    rgb = a[..., :3]
+    mx = rgb.max(axis=2)
+    saturation = np.where(mx > 0, (mx - rgb.min(axis=2)) / np.maximum(mx, 1e-9), 0.0)
+    judged = (a[..., 3] > 8) & (rgb @ LUMA > 12) & (saturation > OFF_PALETTE_SATURATION)
+    angle = hue(rgb)
+    off = np.zeros(judged.shape, dtype=bool)
+    if hues.size:
+        gap = np.abs((angle[judged][:, None] - hues[None, :] + 180.0) % 360.0 - 180.0)
+        off[judged] = gap.min(axis=1) > OFF_PALETTE_DEG
+    else:
+        off = judged
+    count = int(judged.sum())
+    result = {"pixels": count, "share": float(off.sum() / count) if count else None,
+              "region": None}
+    region = largest_region(off)
+    if region is not None:
+        ys, xs = np.nonzero(region)
+        turn = np.radians(angle[region])
+        mean = math.degrees(math.atan2(np.sin(turn).mean(), np.cos(turn).mean())) % 360.0
+        result["region"] = {"pixels": int(region.sum()), "x": (int(xs.min()), int(xs.max())),
+                            "y": (int(ys.min()), int(ys.max())), "hue": mean}
+    return result
+
+
+def _off_palette_rows(path: Path, consumer: str) -> None:
+    """Print `off_palette` for consumer `consumer`'s palette, labelled advisory; nothing for a
+    profile with no palette. It never changes the verdict."""
+    hues = palette_hues(consumer)
+    if hues is None:
+        return
+    m = off_palette(path, hues)
+    rule = (f"of {m['pixels']:,} lit px over saturation {OFF_PALETTE_SATURATION:g}, "
+            f"hue over {OFF_PALETTE_DEG:g} deg from the palette")
+    if m["share"] is None:
+        print(f"  {'off_palette':13s} {'--':>9s}  no lit px over saturation "
+              f"{OFF_PALETTE_SATURATION:g}; reported ({gates.ADVISORY})")
+        return
+    print(f"  {'off_palette':13s} {m['share']:9.{HOT_PLACES}f}  {rule}; "
+          f"reported ({gates.ADVISORY})")
+    region = m["region"]
+    if region:
+        print(f"  {'':13s} {'':9s}  largest region {region['pixels']:,} px at "
+              f"x {region['x'][0]}-{region['x'][1]}, y {region['y'][0]}-{region['y'][1]}, "
+              f"hue {region['hue']:.0f} deg")
+
+
 def _fmt_bound(value: float | None, low: bool, places: int = 2) -> str:
     if value is None:
         return "    -inf" if low else "    +inf"
@@ -187,6 +389,41 @@ def _verdict(good: bool, advisory: bool) -> str:
     failed check."""
     word = "ok" if good else "MISS"
     return f"{word} ({gates.ADVISORY})" if advisory else word
+
+
+ROW_FORMAT = {"saturation": "9.3f", "contrast": "9.2f"}
+"""How an advisory row's value prints; the others print at one decimal."""
+
+
+def _advisory_row(label: str, key: str, value: float | None, bounds, width: int = 13) -> str:
+    """One advisory row: its value, its band and its verdict, or `--` where the frame gave the
+    row nothing to read (`rows`)."""
+    target = f"{_fmt_bound(bounds[0], True)} -{_fmt_bound(bounds[1], False)}"
+    if value is None or math.isnan(value):
+        return f"  {label:{width}s} {'--':>9s}  {target}  not read"
+    return (f"  {label:{width}s} {format(value, ROW_FORMAT.get(key, '9.1f'))}  {target}  "
+            f"{_verdict(_in_band(value, bounds), True)}")
+
+
+def _part_rows(path: Path, parts: dict, px_per_tile: float) -> None:
+    """Print each band part's rows, read on the frame of the part's `pass` beside `path`
+    (`FRAME_FOLDERS`), or why the part was not measured. Every part row is advisory."""
+    for name, part in style.entries(parts).items():
+        frame = (path.parent.parent / part["pass"] / path.name
+                 if path.parent.name in FRAME_FOLDERS else None)
+        if frame is None or not frame.is_file():
+            print(f"  {name}: not measured, no {part['pass']} frame beside this frame")
+            continue
+        with Image.open(frame) as image:
+            seen = bool((np.asarray(image.convert("RGBA"))[..., 3] > 8).any())
+        if not seen:
+            print(f"  {name}: not measured, {part['pass']}/{frame.name} has no opaque pixels")
+            continue
+        m = rows(frame, px_per_tile)
+        print(f"  {name}: {part['pass']}/{frame.name}")
+        for key in PART_ROWS:
+            if part.get(key):
+                print(_advisory_row(f"{name} {key}", key, m[key], part[key], width=17))
 
 
 def rendered_px_per_tile(path: Path) -> float | None:
@@ -241,13 +478,13 @@ def overhang_span(opaque: np.ndarray, north: float, width_px: float, ppt: float,
 
 
 def footprint_placement(path: Path) -> dict | None:
-    """Where a base frame's footprint lies, from the wiring.lua the render wrote beside it.
+    """Where a measured frame's footprint lies, from the wiring.lua the render wrote beside it.
 
     The header names the spec's footprint, turned for a direction's frame
-    (`<direction>/base/0000.png`); the body layer drawn from a frame of this size gives the
-    scale and shift. The footprint's centre sits `shift` from the frame's centre and its north
-    edge half the footprint's depth above that, on the game's square tile grid. None when no
-    wiring places this frame.
+    (`<direction>/base/0000.png`, or `<direction>/resting/0000.png`); the body layer drawn from
+    a frame of this size gives the scale and shift. The footprint's centre sits `shift` from the
+    frame's centre and its north edge half the footprint's depth above that, on the game's square
+    tile grid. None when no wiring places this frame.
     """
     import re
     from forge.contract import DIRECTION_YAW, TILE_PX, yaw_for
@@ -255,7 +492,7 @@ def footprint_placement(path: Path) -> dict | None:
 
     with Image.open(path) as frame:
         width, height = frame.size
-    direction = path.parent.parent.name if path.parent.name == "base" else None
+    direction = path.parent.parent.name if path.parent.name in FRAME_FOLDERS else None
     direction = direction if direction in DIRECTION_YAW else None
     for folder in (path.parent, path.parent.parent, path.parent.parent.parent):
         wiring = folder / "wiring.lua"
@@ -275,7 +512,8 @@ def footprint_placement(path: Path) -> dict | None:
         scale = re.search(r"scale\s*=\s*([0-9.]+)", block)
         shift = re.search(r"by_pixel\(\s*([-0-9.]+),\s*([-0-9.]+)\)", block)
         if ("draw_as_shadow" in block or not name.startswith("animation")
-                or (direction and f"-{direction}." not in name)
+                # a split pass draws its full frame as `<stem>-static.png` (forge.sheet)
+                or (direction and not re.search(rf"-{direction}(?:-static)?\.png$", name))
                 or not (size and scale and shift)
                 or (int(size.group(1)), int(size.group(2))) != (width, height)):
             continue
@@ -291,7 +529,7 @@ def _height_owner(path: Path, build: str | None) -> tuple[str, Path] | None:
     # through every ancestor can borrow another asset's criterion from a
     # workspace or temporary directory enclosing an unrelated render.
     if build is None:
-        folder = path.parent.parent if path.parent.name == "base" else path.parent
+        folder = path.parent.parent if path.parent.name in FRAME_FOLDERS else path.parent
         build = folder.name.replace("-", "_")
         if not build.isidentifier():
             return None
@@ -383,8 +621,13 @@ def report(path: Path, tiles: int | None = None, *, consumer: str,
     A `None` bound is an open end, not a missing number -- a belt
     band's p95 is a CEILING, and printing it as a two-sided range would invent a
     floor nobody measured.
+
+    The band's `EXTRA_ROWS`, its `parts` (`_part_rows`) and the profile's `off_palette` print
+    advisory beside them.
     """
-    m = measure(path)
+    px_per_tile = (ppt or rendered_px_per_tile(path)
+                   or style.fundamentals()["render_px_per_tile"])
+    m = rows(path, px_per_tile)
     bands = style.band(consumer, asset_class)
     profile = style.consumer(consumer)
     criterion = height_criterion(path, build=build, consumer=consumer,
@@ -427,11 +670,15 @@ def report(path: Path, tiles: int | None = None, *, consumer: str,
         ok &= good or advisory
         print(f"  {key:13s} {fmt}  {_fmt_bound(bounds[0], True, places)} -"
               f"{_fmt_bound(bounds[1], False, places)}  {_verdict(good, advisory)}")
-    px_per_tile = (ppt or rendered_px_per_tile(path)
-                   or style.fundamentals()["render_px_per_tile"])
-    e = edge(path, px_per_tile)
-    print(f"  {'edge':13s} {e['edge']:9.1f}  at {e['px_per_tile']:g} px/tile; {e['edge_game']:.1f} "
-          f"at {e['game_px_per_tile']:g} px/tile, game size; reported, no band")
+    for key in EXTRA_ROWS:
+        if bands.get(key):
+            print(_advisory_row(key, key, m[key], bands[key]))
+    if not bands.get("edge"):
+        print(f"  {'edge':13s} {m['edge_frame']:9.1f}  at {m['px_per_tile']:g} px/tile; "
+              f"{m['edge']:.1f} at {m['game_px_per_tile']:g} px/tile, game size; reported, no band")
+    _off_palette_rows(path, consumer)
+    if bands.get("parts"):
+        _part_rows(path, bands["parts"], px_per_tile)
     ratio_band = criterion[1]["height_over_footprint"] if criterion else bands.get("height_over_footprint")
     ceilings = {} if criterion else {key: bands[key] for key in ("overhang_tile_rows", "overhang_span")
                                        if bands.get(key)}
@@ -560,7 +807,8 @@ def main() -> None:
         print("\n  vanilla, for reference (what the band was sampled from)")
         for row in reference:
             hot = row.get("hot_saturated")
-            print(f"    {row['entity']:22s} {row['median']:5.1f} "
+            label = f"{row['entity']} {row['part']}" if "part" in row else row["entity"]
+            print(f"    {label:22s} {row['median']:5.1f} "
                   f"{row['p5']:5.1f} {row['p95']:6.1f} {row['saturation']:7.3f} "
                   f"{'--' if hot is None else f'{hot:.4f}':>7s}")
     sys.exit(0 if ok else 1)

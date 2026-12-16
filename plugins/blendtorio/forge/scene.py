@@ -2,7 +2,7 @@
 
 Pure Python. No bpy, no PIL, like `forge.contract` and `forge.sun`: system Python validates a
 project's defaults and compares a recorded scene, and Blender reads the same values to build the
-scene. `skills/forge/references/spec-scene.md` states the three tiers; the values are here.
+scene. `skills/forge/references/render-contract.md` states the three tiers; the values are here.
 
 Tiers
 -----
@@ -50,7 +50,9 @@ CLIP_END = 400.0
 
 # Standard, not AgX. AgX is right for a beauty render; Factorio art is graded flat and contrasty
 # so it survives being drawn at 32 px per tile. The look's name differs between Blender versions,
-# so the first one Blender accepts is set.
+# so the first one Blender accepts is set. This is the scene's resting view; a building `base`
+# pass under the `khronos_ao` preset and an item still switch to `KHRONOS_*` for that render
+# alone, and the linear passes render through `LINEAR_VIEW`.
 VIEW_TRANSFORM = "Standard"
 LOOKS: tuple[str, ...] = ("Medium High Contrast", "Standard - Medium High Contrast")
 EXPOSURE = 0.30
@@ -115,6 +117,111 @@ GRADE_PARAMETERS: tuple[tuple[str, float], ...] = (
     ("Saturation", 1.1),
     ("Exposure", 0.0),
 )
+
+# ------------------------------------------------------------- D9: B linear standard
+
+# The view every linear pass renders through: `shadow`, `glow`, `tint`, and an item's `_mask`
+# and `_contact`. Their pixels are alpha, emission or flat colour that the game composites
+# itself, so no tone curve or exposure may move them.
+LINEAR_VIEW: tuple[str, str, float] = ("Standard", "None", 0.0)
+
+# Khronos PBR Neutral keeps hue and rolls highlights off instead of clipping them: the D9: B
+# spot-checks (2026-12-15) dropped building highlight clipping from 5.9-8.1% to under 0.1%
+# and held every non-food item icon under 0% clipped. One view for items and building bodies.
+KHRONOS_VIEW_TRANSFORM = "Khronos PBR Neutral"
+KHRONOS_LOOK = "None"
+KHRONOS_EXPOSURE = 0.22
+
+# The shared linear compositor (`forge.bl.grade.linear`): To Straight, the Forge 4-point AO
+# curve multiplied in at `ao`, a coverage-aware interior unsharp mask
+# (blur(luma * alpha) / blur(alpha), gated at alpha > `interior`) at `sharpen` with a Gaussian
+# of `blur_px`, its luma ratio held inside `clamp`, then Replace Alpha and To Premultiplied.
+AO_CURVE: tuple[tuple[float, float], ...] = ((0.0, 0.0), (0.373, 0.135), (0.836, 0.62),
+                                             (1.0, 1.0))
+LINEAR_INTERIOR_ALPHA = 0.985
+LINEAR_MEAN_FLOOR = 0.018
+
+# The item class. Every item renders through these; a project's `bands.item.grade` tunes them
+# (`forge.style.item_grade`, `item_look`).
+ITEM_VIEW_TRANSFORM = KHRONOS_VIEW_TRANSFORM
+ITEM_LOOK = KHRONOS_LOOK
+ITEM_EXPOSURE = KHRONOS_EXPOSURE
+ITEM_COMPOSITOR: dict[str, Any] = {"ao_strength": 0.45, "sharpen": 0.90, "blur_px": 4.5,
+                                   "occlusion": 0.12, "clamp": (0.80, 1.22)}
+"""`occlusion` is the AO distance as a share of the subject's longest side."""
+
+# The item studio (`forge.bl.rig.item_studio`): a world split by `Light Path -> Is Glossy Ray`,
+# so diffuse rays see a dim gradient that keeps dielectrics' contrast while conductors reflect
+# a bright light-tent dome, and four physical lights sized by the subject's longest side `side`
+# and powered by `side` squared, each placed `offset` sides from the subject's centre and
+# swung with the pose's yaw. The key is a soft sun on the Factorio sun vector.
+ITEM_STUDIO: dict[str, Any] = {
+    "world_diffuse": 0.22,
+    "world_glossy": 1.15,
+    "world_ground": (0.34, 0.26, 0.18),
+    "world_horizon": (0.72, 0.68, 0.60),
+    "world_sky": (0.62, 0.68, 0.80),
+    "key_energy": 4.6,
+    "key_angle_deg": 15.0,
+    "key_color": (1.0, 0.95, 0.88),
+    "softbox_energy": 58.0,
+    "softbox_size": 1.05,
+    "softbox_offset": (-0.35, -0.40, 1.40),
+    "softbox_color": (1.0, 0.98, 0.94),
+    "rim_energy": 82.0,
+    "rim_size": 0.90,
+    "rim_offset": (-1.10, 1.05, 0.85),
+    "rim_color": (1.0, 0.88, 0.72),
+    "fill_energy": 22.0,
+    "fill_size": 2.20,
+    "fill_offset": (1.30, -1.05, 0.80),
+    "fill_color": (0.90, 0.94, 1.0),
+}
+"""Energies of the three disks are watts per square metre of `side`; sizes and offsets are in
+sides. The softbox (overhead front-left) and rim (warm, back-left) cast; the fill (cool-neutral,
+front-right) does not."""
+ITEM_STUDIO_TUNABLE = ("world_diffuse", "world_glossy", "key_energy", "key_angle_deg",
+                       "softbox_energy", "rim_energy", "fill_energy")
+"""The studio values a project's `bands.item.grade.studio` may override."""
+
+# A building `base` pass under the `khronos_ao` preset (`forge.style.building_grade`): Forge's
+# own sun, fill and world unchanged, so the shadow stays vanilla's, through Khronos and the
+# shared linear compositor at a world AO distance in metres.
+BUILDING_KHRONOS: dict[str, Any] = {"ao_strength": 0.25, "sharpen": 0.65, "blur_px": 2.5,
+                                    "exposure": KHRONOS_EXPOSURE, "clamp": (0.84, 1.16)}
+BUILDING_KHRONOS_DISTANCE = 0.35
+BUILDING_KHRONOS_TUNABLE = ("ao_strength", "sharpen", "blur_px", "exposure")
+
+
+def _rows(value):
+    return [list(v) if isinstance(v, (list, tuple)) else v for v in value]
+
+
+def item_look(overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The resolved item look, JSON-ready: the view, the linear compositor and the studio, the
+    engine's values with a project's validated `bands.item.grade` (`forge.style.item_grade`)
+    over them. Every item renders through it; a receipt records it."""
+    o = dict(overrides or {})
+    compositor = {k: (list(v) if isinstance(v, tuple) else v) for k, v in ITEM_COMPOSITOR.items()}
+    for key in ("ao_strength", "sharpen", "blur_px", "occlusion"):
+        if key in o:
+            compositor[key] = float(o[key])
+    studio = {k: (list(v) if isinstance(v, tuple) else v) for k, v in ITEM_STUDIO.items()}
+    studio.update({k: float(v) for k, v in (o.get("studio") or {}).items()})
+    look = {"view": {"view_transform": ITEM_VIEW_TRANSFORM, "look": ITEM_LOOK,
+                     "exposure": float(o.get("exposure", ITEM_EXPOSURE)), "gamma": GAMMA},
+            "compositor": compositor, "studio": studio}
+    if o.get("ignored"):
+        look["ignored"] = sorted(o["ignored"])
+    return look
+
+
+def building_khronos(parameters: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The `khronos_ao` preset's compositor and view with a project's `parameters` over them."""
+    values = {k: (list(v) if isinstance(v, tuple) else v) for k, v in BUILDING_KHRONOS.items()}
+    values.update({k: float(v) for k, v in (parameters or {}).items()})
+    return values
+
 
 # The default keys a project may set. The sun's direction and disc are defaults too, but
 # `forge.sun` owns them: the contract sizes every shadow frame and the packer checks every sun

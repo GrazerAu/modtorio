@@ -193,6 +193,187 @@ def band(consumer_name: str, asset_class: str = "building",
     return bands[asset_class]
 
 
+CONTACT_SHADOW_KEYS = ("strength", "cut")
+
+
+def item_contact_shadow(consumer_name: str, data: dict | None = None) -> dict | None:
+    """Consumer `consumer_name`'s `bands.item.contact_shadow`, `{"strength", "cut"}`, which
+    switches on the item class's contact shadow (`forge.item`). None when the consumer, its
+    item band or the entry is absent, so another project's icons draw none. Raises ValueError
+    for an entry that is not `strength` from 0 to 1 and `cut` an alpha from 0 to 255."""
+    try:
+        profile = consumer(consumer_name, data)
+    except KeyError:
+        return None
+    value = profile.get("bands", {}).get("item", {}).get("contact_shadow")
+    if value is None:
+        return None
+    where = f"{consumer_name} style.json bands.item.contact_shadow"
+    if not isinstance(value, dict) or set(entries(value)) != set(CONTACT_SHADOW_KEYS):
+        raise ValueError(f"{where} must be {{\"strength\": <0 to 1>, \"cut\": <alpha below 255>}}"
+                         f", not {value!r}")
+    for key, ok, wanted in (("strength", lambda v: 0.0 <= v <= 1.0, "from 0 to 1"),
+                            ("cut", lambda v: 0.0 <= v < 255.0, "from 0 to below 255")):
+        number = value[key]
+        if isinstance(number, bool) or not isinstance(number, (int, float)) or not ok(number):
+            raise ValueError(f"{where} {key} must be a number {wanted}, not {number!r}")
+    return {"strength": float(value["strength"]), "cut": float(value["cut"])}
+
+
+ITEM_GRADE_KEYS = ("exposure", "ao_strength", "occlusion", "sharpen", "blur_px", "studio")
+ITEM_GRADE_LEGACY = ("parameters", "lights", "saturation", "levels")
+"""Keys of the pre-D9: B item grade (`FORGE_Grade` inputs and the post-8-bit Overlay lights,
+saturation and levels). The studio and Khronos view replaced them; a style.json that still holds
+them loads, and the look records them as `ignored` until the project drops them."""
+
+
+def item_grade(consumer_name: str, data: dict | None = None) -> dict | None:
+    """Consumer `consumer_name`'s `bands.item.grade`: its tuning of the item class's D9: B look
+    (`forge.scene.item_look`), which every item renders through whether or not it is set:
+
+    - `exposure`, optional, the Khronos PBR Neutral exposure in EV (`ITEM_EXPOSURE`, 0.22),
+      from -2 to 2;
+    - `ao_strength`, optional, the AO curve's weight from 0 to 1 (0.45);
+    - `occlusion`, optional, the AO pass's distance as a share of the subject's longest side,
+      positive (0.12);
+    - `sharpen`, optional, the interior unsharp mask's weight from 0 to 1 (0.90);
+    - `blur_px`, optional, its Gaussian in still pixels, positive (4.5);
+    - `studio`, optional, overrides of the studio's `ITEM_STUDIO_TUNABLE` values, each a
+      number from 0.
+
+    The legacy keys (`ITEM_GRADE_LEGACY`) are accepted and listed in `ignored`. None when the
+    consumer, its item band or the entry is absent. Raises ValueError for a malformed entry."""
+    from .scene import ITEM_STUDIO_TUNABLE
+
+    try:
+        profile = consumer(consumer_name, data)
+    except KeyError:
+        return None
+    value = profile.get("bands", {}).get("item", {}).get("grade")
+    if value is None:
+        return None
+    where = f"{consumer_name} style.json bands.item.grade"
+
+    def number(v, name, ok=lambda v: True, wanted="finite"):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not ok(v):
+            raise ValueError(f"{where} {name} must be a {wanted} number, not {v!r}")
+        return float(v)
+
+    if not isinstance(value, dict) \
+            or not set(entries(value)) <= set(ITEM_GRADE_KEYS) | set(ITEM_GRADE_LEGACY):
+        raise ValueError(f"{where} may hold {', '.join(ITEM_GRADE_KEYS)}, not {value!r}")
+    checks = {"exposure": (lambda v: -2.0 <= v <= 2.0, "-2 to 2"),
+              "ao_strength": (lambda v: 0.0 <= v <= 1.0, "0 to 1"),
+              "occlusion": (lambda v: v > 0.0, "positive"),
+              "sharpen": (lambda v: 0.0 <= v <= 1.0, "0 to 1"),
+              "blur_px": (lambda v: v > 0.0, "positive")}
+    out: dict = {key: number(value[key], key, *checks[key]) for key in checks if key in value}
+    studio = value.get("studio")
+    if studio is not None:
+        if not isinstance(studio, dict) or set(entries(studio)) - set(ITEM_STUDIO_TUNABLE):
+            raise ValueError(f"{where} studio may set {', '.join(ITEM_STUDIO_TUNABLE)}, "
+                             f"not {studio!r}")
+        out["studio"] = {k: number(v, f"studio {k}", lambda v: v >= 0.0, "non-negative")
+                         for k, v in entries(studio).items()}
+    ignored = sorted(key for key in ITEM_GRADE_LEGACY if key in value)
+    if ignored:
+        out["ignored"] = ignored
+    return out
+
+
+BUILDING_GRADE_KEYS = ("enabled", "preset", "distance", "parameters")
+BUILDING_GRADE_PRESETS = ("body_ao", "khronos_ao")
+KHRONOS_AO = "khronos_ao"
+BLENDER_DEFAULT_OCCLUSION = 10.0
+"""Blender's unchosen world occlusion distance in metres, which a grade never reads."""
+
+
+def building_grade(consumer_name: str, data: dict | None = None) -> dict | None:
+    """Consumer `consumer_name`'s `bands.building.grade`, which switches on a building class grade
+    for the base pass of every build that does not pin its own compositor
+    (`EntitySpec.source_compositor_passes` None):
+
+    - `preset`: `body_ao`, the body grade (`forge.bl.look.BODY_AO_PRESET`), or `khronos_ao`, the
+      D9: B standard: the base pass through Khronos PBR Neutral and the shared linear compositor
+      (`forge.bl.grade.linear`, `forge.scene.BUILDING_KHRONOS`), the sun, fill and world as
+      they are, and the shadow, glow and tint passes through `forge.scene.LINEAR_VIEW`;
+    - `distance`, the AO pass's world occlusion distance in metres, positive and never
+      Blender's default 10 m. A building's distance is fixed in metres, unlike an item's share of
+      its subject, so contact darkening has one scale across footprints. Optional for
+      `khronos_ao`, whose default is `BUILDING_KHRONOS_DISTANCE` (0.35);
+    - `parameters`, optional: for `body_ao` `FORGE_Grade` inputs over the preset
+      (`GRADE_PARAMETERS`), for `khronos_ao` any of `BUILDING_KHRONOS_TUNABLE`;
+    - `enabled`, optional, true by default; false keeps the entry and leaves renders ungraded.
+
+    None when the consumer, its building band, the entry or `enabled` is absent or off, so another
+    project's buildings stay ungraded. Raises ValueError for a malformed entry."""
+    from .scene import BUILDING_KHRONOS_DISTANCE, BUILDING_KHRONOS_TUNABLE, GRADE_PARAMETERS
+
+    try:
+        profile = consumer(consumer_name, data)
+    except KeyError:
+        return None
+    value = profile.get("bands", {}).get("building", {}).get("grade")
+    if value is None:
+        return None
+    where = f"{consumer_name} style.json bands.building.grade"
+    khronos = isinstance(value, dict) and value.get("preset") == KHRONOS_AO
+    needed = {"preset"} if khronos else {"preset", "distance"}
+    if not isinstance(value, dict) or not set(entries(value)) <= set(BUILDING_GRADE_KEYS) \
+            or not needed <= set(value):
+        raise ValueError(f"{where} must hold `preset` and `distance` and optionally `parameters` "
+                         f"and `enabled`, not {value!r}")
+    enabled = value.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"{where} enabled must be true or false, not {enabled!r}")
+    if value["preset"] not in BUILDING_GRADE_PRESETS:
+        raise ValueError(f"{where} preset must be one of {', '.join(BUILDING_GRADE_PRESETS)}, "
+                         f"not {value['preset']!r}")
+
+    def number(v, name):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError(f"{where} {name} must be a finite number, not {v!r}")
+        return float(v)
+
+    distance = value.get("distance", BUILDING_KHRONOS_DISTANCE)
+    if isinstance(distance, bool) or not isinstance(distance, (int, float)) \
+            or not math.isfinite(distance) or distance <= 0 \
+            or distance == BLENDER_DEFAULT_OCCLUSION:
+        raise ValueError(f"{where} distance must be a positive number of metres other than "
+                         f"Blender's default {BLENDER_DEFAULT_OCCLUSION:g}, not {distance!r}")
+    names = BUILDING_KHRONOS_TUNABLE if khronos else tuple(dict(GRADE_PARAMETERS))
+    parameters = value.get("parameters", {})
+    if not isinstance(parameters, dict) or set(entries(parameters)) - set(names):
+        what = "khronos_ao compositor inputs" if khronos else "FORGE_Grade inputs"
+        raise ValueError(f"{where} parameters must name {what} ({', '.join(names)}), "
+                         f"not {parameters!r}")
+    if not enabled:
+        return None
+    return {"preset": value["preset"], "distance": float(distance),
+            "parameters": {k: number(v, k) for k, v in entries(parameters).items()}}
+
+
+def building_grade_for_spec(spec, build: str | None = None) -> dict | None:
+    """The project building grade applying to `spec`, or None when `spec` pins its own compositor
+    (`source_compositor_passes`), belongs to no project, or its project sets no building grade.
+
+    Single source of truth shared by `forge.bl.render`, `forge.workflow.render_fingerprint` and
+    `forge.review_gate.target_identity` so rendering and hashes cannot disagree."""
+    if getattr(spec, "source_compositor_passes", None) is not None:
+        return None
+    build_id = build or getattr(spec, "id", None)
+    if not build_id:
+        return None
+    from . import entities
+
+    try:
+        found = entities.find(build_id)
+    except entities.UnknownBuild:
+        return None
+    project = getattr(found, "project", None)
+    return None if project is None else building_grade(project)
+
+
 # A band is the envelope of its vanilla rows rounded outward to these steps, so it is never
 # re-fitted to the asset being worked on (scripts/vanilla_band.py measures the rows).
 STEP = {"median": 5.0, "p5": 5.0, "p95": 5.0, "saturation": 0.05}
@@ -296,8 +477,9 @@ def style_values(consumer_name: str, data: dict | None = None) -> dict:
     * every palette entry's `linear_rgb`;
     * every tier's `order`, `adds` and `forbidden`, and its `wall` recipe
       without the recipe's `note` and `source`;
-    * every band's bounds, its `hot_saturated` ceiling where it has one, and
-      its height ratio;
+    * every band's bounds, its `hot_saturated` ceiling where it has one, its
+      height ratio, and each of its `parts` with its pass and bounds
+      (`_band_values`);
     * `character`, `banned_as_primary`, and the primary-ingredient share, all of
       which are copied into a compiled packet.
 
@@ -340,14 +522,24 @@ def style_values(consumer_name: str, data: dict | None = None) -> dict:
                       "forbidden": v.get("forbidden", []),
                       **({"wall": _wall_values(v["wall"])} if "wall" in v else {})}
                   for k, v in entries(profile.get("tiers", {})).items()},
-        "bands": {
-            cls: {key: band[key] for key in
-                  ("median", "p5", "p95", "saturation", "hot_saturated",
-                   "height_over_footprint", "overhang_tile_rows", "overhang_span")
-                  if key in band}
-            for cls, band in entries(profile.get("bands", {})).items()
-        },
+        "bands": {cls: _band_values(band)
+                  for cls, band in entries(profile.get("bands", {})).items()},
     }
+
+
+BAND_VALUES = ("median", "p5", "p95", "saturation", "hot_saturated", "brightness", "contrast",
+               "richness", "edge", "height_over_footprint", "overhang_tile_rows", "overhang_span")
+"""A band's rows that `scripts/tone.py` prints a verdict for, and so a packet depends on."""
+
+
+def _band_values(band: dict) -> dict:
+    """A band's `BAND_VALUES`, and each of its `parts` with its pass and rows, without prose. A
+    profile with no band carrying the newer rows or parts keeps its hash."""
+    values = {key: band[key] for key in BAND_VALUES if key in band}
+    if "parts" in band:
+        values["parts"] = {name: {key: part[key] for key in ("pass", *BAND_VALUES) if key in part}
+                           for name, part in entries(band["parts"]).items()}
+    return values
 
 
 WALL_PROSE = ("note", "source")

@@ -56,7 +56,7 @@ art's own.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import ceil, cos, pi, radians, sin
 
 from .cameras import Camera
@@ -120,7 +120,8 @@ def seam_edges(direction: str) -> tuple[str, ...]:
     full alpha, and past the far cut there is a band of water with no bed behind
     it -- semi-transparent and over-bright. So the build EXTENDS the swept
     geometry past every seam edge (phase-continuous, so the extension carries
-    exactly the pixels the neighbour draws there), and the packer CLIPS the
+    the pixels a straight neighbour draws there; a curve draws others, so a
+    north or south cut follows the surface, `seam_lift`), and the packer CLIPS the
     rendered frame back to the tile band with one half-plane per seam edge
     (`forge.sheet.clip_belt_to_band`, the single implementation). Non-seam
     sides keep their full content -- an end block's outer face and every row's
@@ -156,6 +157,47 @@ def bank_overhang(spec: "BeltSpec", edge: str) -> float:
     return max(0.0, reach - 0.5)
 
 
+def seam_lift(spec: "BeltSpec", u: float) -> float:
+    """How far up the screen a north or south seam is cut at offset `u` across
+    the flow, in tiles. Negative where the surface there lies below ground.
+
+    **A seam is cut where the surface the camera sees meets the tile edge.** A
+    surface at height z meets its north or south tile edge `z * sin(tilt)` up
+    the screen from where the ground does (`bank_overhang`). Cut on the
+    ground's line, a band of a sunk canal's water went to the wrong tile: the
+    southern tile drew its own seam extension where the northern tile's water
+    lies. The extension runs straight on, so behind a curve it drew straight
+    water against curved water, a step at every north-south join with a curve
+    to its north (canal belt, user report 2026-12-01). Cut at each surface's
+    own tile edge, a tile draws only what lies on it, so the join matches
+    whatever its neighbour is. East and west seams are vertical on screen and
+    take no lift.
+
+    The section is swept straight across every seam, so a column of pixels at
+    offset `u` sees one line of it (`CrossSection.surface`). A column sees +u
+    or -u depending on which way the row flows, so the section must be
+    mirrored. Zero with no section.
+    """
+    if spec.section is None:
+        return 0.0
+    if not spec.section.mirrored:
+        raise ValueError(
+            f"{spec.id}: the seam cut follows the section's surface, and a column "
+            "sees either side of an unmirrored section depending on the flow")
+    return spec.section.surface(u) * sin(radians(spec.projection.tilt_deg))
+
+
+def seam_shortfall(spec: "BeltSpec", edge: str) -> float:
+    """How far the run's own art stops short of its `edge` seam on screen, in
+    tiles, at the column where it stops shortest (`seam_lift`): a raised surface
+    at a south edge, a sunk one at a north edge. Zero for east and west."""
+    if edge not in ("north", "south"):
+        return 0.0
+    px = geometry(spec).frame_px
+    lifts = [seam_lift(spec, (x + 0.5 - px / 2.0) / spec.ppt) for x in range(px)]
+    return max(0.0, max(lifts) if edge == "south" else -min(lifts))
+
+
 def seam_overlap(spec: "BeltSpec", direction: str) -> int:
     """Pixels this row keeps past its seam edge when the packer clips it.
 
@@ -172,22 +214,88 @@ def seam_overlap(spec: "BeltSpec", direction: str) -> int:
     pixels it repeats, provided the row lights its channel as the run does --
     which is why it bakes no shadow and keeps its own (`takes_shadow`).
 
-    The margin is the overhang plus the section's own `tol`, rounded up to
-    whole pixels; `forge.sheet.pack_belt` checks it against what the straights
-    actually render. A build whose end art itself lies on the run's last tile
-    (white water breaking over the end of the channel) declares how far in
-    `BeltSpec.ending_reach`, and the margin is at least that. Every other row
-    clips exactly at its seams:
-    a straight or a curve hands off to a neighbour drawing the same section, and
-    a `starting_*` patch sits before a run no other belt's bank overhangs.
+    The run's last tile is cut where its surface meets the seam (`seam_lift`),
+    so where that surface is raised or sunk it stops short of the seam's screen
+    line. The patch keeps room for that band too (`seam_shortfall`), and the
+    packer fills it with the run's straight beneath the patch art
+    (`forge.sheet.run_end_band`), because end art need not reach that far.
+
+    The margin is the larger of the two plus the section's own `tol`, rounded
+    up to whole pixels; `forge.sheet.pack_belt` checks it against what the
+    straights actually render. A build whose end art itself lies on the run's
+    last tile (white water breaking over the end of the channel) declares how
+    far in `BeltSpec.ending_reach`, and the margin is at least that. The patch
+    itself is cut on the screen line plus this margin, because it is drawn above
+    the run and the margin is measured in screen pixels. Every other row clips
+    exactly at its seams: a straight or a curve hands off to a neighbour drawing
+    the same section, and a `starting_*` patch sits before a run no other belt's
+    bank overhangs.
     """
     if not direction.startswith("ending_"):
         return 0
     reach = ceil(spec.ending_reach * spec.ppt - 1e-9) if spec.ending_reach > 0.0 else 0
-    over = bank_overhang(spec, seam_edges(direction)[0])
+    edge = seam_edges(direction)[0]
+    over = max(bank_overhang(spec, edge), seam_shortfall(spec, _OPPOSITE[edge]))
     if over <= 0.0:
         return reach
     return max(reach, ceil((over + spec.section.tol) * spec.ppt))
+
+
+def start_band(spec: "BeltSpec", direction: str) -> tuple[float, float | None] | None:
+    """`(outer, seam)` for a `starting_*` row the build places itself, or None.
+
+    **The engine anchors a start patch on the tile behind the run but draws it
+    in tile order, not above every belt.** Tiles draw north to south, then west
+    to east, each tile's belt before the patch anchored there (coloured-bar
+    probe, 2026-12-04, `docs/history/learnings/belts.md`). So the first tile of
+    a north- or west-flowing run is drawn before its `starting_south` or
+    `starting_east` patch, which draws over it; the first tile of a south- or
+    east-flowing run is drawn after its `starting_north` or `starting_west`
+    patch and covers whatever the patch reaches onto it, except where that
+    straight is transparent. A patch in vanilla's band lies over whatever
+    stands on the tile behind the run, such as a passing belt's bank and water.
+
+    `outer` and `seam` are in tiles along the belt's flow from the edge the row
+    shares with the run, positive onto the run's first tile. The packer erases
+    the row's art upstream of `outer` and cuts its seam at `seam`, or on the
+    edge's own line (`seam_lift`) when `seam` is None.
+    """
+    for row, outer, seam in spec.start_bands:
+        if row == direction:
+            return outer, seam
+    return None
+
+
+# The start rows an underground or a splitter draws from a companion sheet
+# when the build moves its belt starts (`structure_spec`), in that sheet's row
+# order, which is the order of their default indices.
+STRUCTURE_STARTS: tuple[str, ...] = (
+    "starting_south", "starting_west", "starting_north", "starting_east")
+
+
+def structure_spec(spec: "BeltSpec") -> "BeltSpec | None":
+    """The spec an underground's and a splitter's start rows are built and
+    packed from, or None when the belt's own start rows serve them.
+
+    **Both entities draw their structure over the run's first tile**, so a
+    start the build moves onto that tile (`start_band`) lies under the
+    structure: in game an underground's mouth showed the inlet wall's top with
+    water at its corners, and a splitter's inlet showed open water with no wall
+    (2026-12-04). Their start rows keep vanilla's band on the tile behind, so
+    they are `spec` without `start_bands`, packed into a companion sheet
+    (`forge.sheet.pack_belt`) that their animation set appends after the belt's
+    twenty rows (`structure_start_index`).
+    """
+    if not spec.start_bands:
+        return None
+    return replace(spec, start_bands=())
+
+
+def structure_start_index(direction: str) -> int:
+    """The 1-based `starting_*_index` of `direction` in an underground's or a
+    splitter's animation set: the belt's twenty rows, then the companion
+    sheet's."""
+    return DIRECTION_COUNT + 1 + STRUCTURE_STARTS.index(direction)
 
 
 def takes_shadow(direction: str) -> bool:
@@ -221,11 +329,34 @@ class CrossSection:
     `stations` are (offset across flow, height) pairs in tiles, ordered from one
     bank to the other, measured from the tile centreline with z = 0 the ground
     plane. `tol` is how far a build's geometry may sit from a station before the
-    gate fails, in tiles.
+    gate fails, in tiles. `water_z` is the waterline a channel holds between its
+    walls, None for a section that holds no water.
     """
 
     stations: tuple[tuple[str, float, float], ...]
     tol: float = 0.004
+    water_z: float | None = None
+
+    def surface(self, u: float) -> float:
+        """Height of what the camera sees at offset `u`, in tiles: the section's
+        highest point over `u`, or the waterline where that lies under water.
+        Zero past the section, where only ground lies."""
+        top = None
+        for (_, u0, z0), (_, u1, z1) in zip(self.stations, self.stations[1:]):
+            if min(u0, u1) <= u <= max(u0, u1):
+                z = max(z0, z1) if u0 == u1 else z0 + (z1 - z0) * (u - u0) / (u1 - u0)
+                top = z if top is None else max(top, z)
+        if top is None:
+            return 0.0
+        if self.water_z is not None and top < self.water_z:
+            return self.water_z
+        return top
+
+    @property
+    def mirrored(self) -> bool:
+        """Whether the section is the same either way across the flow."""
+        side = sorted((round(u, 9), round(z, 9)) for _, u, z in self.stations)
+        return side == sorted((round(-u, 9), round(z, 9)) for _, u, z in self.stations)
 
     def height_at(self, name: str) -> float:
         for label, _, z in self.stations:
@@ -264,6 +395,16 @@ class BeltSpec:
     # Tiles an `ending_*` row's own art reaches back past its seam onto the
     # run's last tile, which the packer keeps (`seam_overlap`).
     ending_reach: float = 0.0
+    # The highest join step the `belt-joins` gate accepts between run tiles that
+    # meet (`scripts/belt_joins.py`): the colour step across a seam row over the
+    # steps beside it. A matched join reads near 1; textured art reads higher, so
+    # set it from the build's own measured joins. None leaves the step unenforced.
+    join_step_max: float | None = None
+    # Where each `starting_*` row the build places itself lies (`start_band`):
+    # `(row, outer, seam)`, in tiles along the belt's flow from the edge the row
+    # shares with the run, positive onto the run's first tile. A row not listed
+    # keeps vanilla's band on the tile behind the run.
+    start_bands: tuple[tuple[str, float, float | None], ...] = ()
     # The build's camera profile, which `forge.entities.load` stores here from the build id
     # (`forge.cameras`); None for a spec made outside a build module, which renders as vanilla-45.
     camera: Camera | None = field(default=None, kw_only=True)
@@ -446,7 +587,8 @@ def wiring(spec: BeltSpec, note: str = "") -> str:
 
     Lives here rather than in `forge.lua` because a belt shares none of that
     module's shape: no layers, no shift, no working visualisations -- one sprite
-    table and twenty rows.
+    table and twenty rows, and, when the build moves its starts, the set an
+    underground and a splitter take (`structure_spec`).
     """
     g = geometry(spec)
     header = [
@@ -475,4 +617,30 @@ def wiring(spec: BeltSpec, note: str = "") -> str:
         "  },",
         "}",
     ]
+    if structure_spec(spec) is not None:
+        # An underground's and a splitter's set: the belt's rows, then the
+        # companion sheet's start rows (`structure_spec`).
+        folder = entity_graphics(spec, spec.id)
+        stripes = ((f"{spec.id}.png", g.rows),
+                   (f"{spec.id}-structure-starts.png", len(STRUCTURE_STARTS)))
+        body += [
+            "",
+            f"local {var[:-len('_animation_set')]}_structure_animation_set =",
+            "{",
+            "  animation_set =",
+            "  {",
+            '    priority    = "extra-high",',
+            f"    size        = {g.frame_px},",
+            f"    scale       = {g.scale},",
+            f"    frame_count = {g.columns},",
+            f"    direction_count = {g.rows + len(STRUCTURE_STARTS)},",
+            "    stripes =",
+            "    {",
+            *(f'      {{filename = "{folder}/{name}", width_in_frames = {g.columns}, '
+              f"height_in_frames = {rows}}}," for name, rows in stripes),
+            "    },",
+            "  },",
+            *(f"  {d}_index = {structure_start_index(d)}," for d in STRUCTURE_STARTS),
+            "}",
+        ]
     return "\n".join(header) + "\n\n" + "\n".join(body)

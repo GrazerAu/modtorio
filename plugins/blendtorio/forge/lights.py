@@ -38,6 +38,11 @@ PASS_MEMBERSHIP = "forge_passes"
 HOLDOUT_FOR = "forge_holdout_for"
 CASTER_FOR = "forge_caster_for"
 
+# The raw pass of a build with `EntitySpec.carried_shadow`: the body, as `base` draws it, on every
+# mechanism frame with the mechanism's members unseen but casting. It ships in the mechanism layer
+# (`forge.carried_shadow`), so it is never in `EntitySpec.passes`.
+RECEIVED = "received"
+
 
 # A build's recipe-tinted passes: the default `tint`, and each further one named `tint-<label>`
 # (`forge.contract.TintPass`). The name is also the members' `forge_passes` tag.

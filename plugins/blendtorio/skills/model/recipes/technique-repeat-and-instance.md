@@ -86,7 +86,7 @@ VERIFY
 loop.** A fold-1 feature on a rotating part multiplies the sheet's frame count
 by the fold you were exploiting — on the noria, one replaced board took 24
 frames to 192. Put the repair story on the parts that do not turn.
-`../forge/references/gearing-drive.md` owns the arithmetic.
+`../forge/references/model-mechanisms.md` owns the arithmetic.
 
 PROMOTE
 : Already `canonical` for the aggregate-mesh path. The ARRAY modifier stays

@@ -105,9 +105,20 @@ def apply_render_metadata(spec) -> None:
         ob[PASS_MEMBERSHIP] = ",".join(passes)
 
 
+def clean_scene() -> None:
+    """Empty the scene. Headless Blender starts with a cube, light and camera."""
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob, do_unlink=True)
+    for block in (bpy.data.meshes, bpy.data.cameras, bpy.data.lights):
+        for item in list(block):
+            if item.users == 0:
+                block.remove(item)
+
+
 def prepare(module, spec, root: Path, *, variant: str | None = None):
-    """Load the build's source as the render does; a variant source with no `variant` given
-    loads the scene check's (`check_variant`)."""
+    """Load the build's source into an emptied scene, as the render does; a variant source with
+    no `variant` given loads the scene check's (`check_variant`)."""
+    clean_scene()
     selected = load(spec.source, root, variant=variant if variant is not None else check_variant(spec))
     if isinstance(selected, ProceduralSource):
         builder = getattr(module, selected.builder, None)
@@ -129,6 +140,33 @@ def linked_libraries() -> list:
     """Actual linked IDs, excluding append-only library weak references."""
     actual = {block.library for block in bpy.data.user_map() if block.library is not None}
     return [library for library in bpy.data.libraries if library in actual]
+
+
+FILE_SOURCES = {"FILE", "SEQUENCE", "TILED"}
+
+
+def image_dependencies() -> dict:
+    """What the open file reads from outside itself, read only: `images`, each unpacked
+    file-backed image's absolute path; `relative`, whether the file stores that path relative
+    (`//`); `packed`, the names of packed images; `libraries`, each linked library's absolute
+    path (`linked_libraries`). Nothing in the file changes, so this is safe on a pinned master."""
+    images: list[str] = []
+    relative: dict[str, bool] = {}
+    packed: list[str] = []
+    for image in bpy.data.images:
+        if image.packed_file is not None:
+            packed.append(image.name)
+            continue
+        if image.source not in FILE_SOURCES or not image.filepath:
+            continue
+        path = str(Path(bpy.path.abspath(image.filepath)).resolve())
+        if path not in relative:
+            images.append(path)
+        relative[path] = relative.get(path, True) and image.filepath.startswith("//")
+    libraries = [str(Path(bpy.path.abspath(library.filepath)).resolve())
+                 for library in linked_libraries()]
+    return {"images": images, "relative": relative, "packed": sorted(packed),
+            "libraries": libraries}
 
 
 def dependency_problems() -> list[str]:

@@ -54,4 +54,4 @@ VERIFY
 
 PROMOTE
 : A second asset, such as a clockwork reactor, triggers component extraction
-  review under [reuse-workflow.md](../../forge/references/reuse-workflow.md).
+  review under [model-workflow.md](../../forge/references/model-workflow.md).

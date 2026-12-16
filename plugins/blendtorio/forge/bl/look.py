@@ -14,7 +14,11 @@ scales with L, so the power scales with L squared to light the model as the cham
 
 The build pins what this changes, `source_lighting="preserve"` and
 `source_compositor_passes=("base",)`, and sets the grade's exposure against the tone check
-(skills/forge/references/body-grade.md).
+(skills/forge/references/render-compositing.md).
+
+`body_ao` is the opt-in alternative that keeps the standard rig's lights and colour: the grade's
+AO contact darkening, its mild sharpen and an exposure that holds the median, with every stage
+that shifts hue or value by fake light or normal mask off (`BODY_AO_PRESET`).
 """
 
 from __future__ import annotations
@@ -86,3 +90,48 @@ def chamber(scene, spec, subjects=None, *, exposure: float = 0.0, distance: floa
                        distance=distance, **geometry)
     scene.cycles.filter_width = FILTER_WIDTH
     return tree
+
+
+# The hue-preserving body grade: the AO stage's contact darkening and the finish's 0.05 sharpen,
+# every normal-, position- and depth-mask stage off, saturation neutral. The owner locked it as
+# `standard_ao_tuned` on 2026-12-11 (D14-final: A) from the Round 2 trial of three accepted
+# buildings (4x4 to 7x7, Standard view, 0.35 m occlusion;
+# store:_workspace/evidence/forge-d14b-compositor-trial-r2/metrics.json). Round 1's 0.7 and
+# 0.4 stops (store:_workspace/evidence/forge-d14b-compositor-trial/) read too dark in the
+# crevices. At 0.55 and 0.15 stops the ungraded p5 of 14 to 31 fell to 4 to 19, the median held
+# at 0.91 to 1.00 of the ungraded render's, and saturation moved by 0.01 at most.
+BODY_AO_PRESET: dict[str, float] = {
+    "AO Strength": 0.55,
+    "Side Overlay": 0.0,
+    "Side Darken": 0.0,
+    "Grey Darken": 0.0,
+    "Height Dodge": 0.0,
+    "Edge": 0.0,
+    "Light A": 0.0,
+    "Light B": 0.0,
+    "Sharpen": 0.05,
+    "Saturation": 1.0,
+    "Exposure": 0.15,
+}
+# The grade stages that move hue or value by a mask rather than by the AO pass; the preset
+# holds each at 0.
+HUE_SHIFTING = ("Side Overlay", "Side Darken", "Grey Darken", "Height Dodge", "Edge",
+                "Light A", "Light B")
+BODY_AO_DISTANCE = 0.35
+
+
+def body_ao(scene, subjects=None, *, distance: float = BODY_AO_DISTANCE,
+            values: dict | None = None):
+    """Grade `scene`'s body with `BODY_AO_PRESET` under the lights it has. Returns the grade's tree.
+
+    Unlike `chamber` it adds, moves and re-powers no light, so the standard rig's sun, fill and
+    world light the body as they do ungraded. `subjects` are the graded meshes, every non-rig mesh
+    when None. `distance` is the world occlusion distance in metres, always set, never Blender's
+    10 m. `values` override preset inputs.
+    """
+    if distance is None:
+        raise ValueError("body_ao needs an occlusion distance in metres")
+    if subjects is None:
+        subjects = [ob for ob in rig.subject_objects() if ob.type == "MESH"]
+    return grade.build(scene, subjects, values={**BODY_AO_PRESET, **(values or {})},
+                       distance=distance)

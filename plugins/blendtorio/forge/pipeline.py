@@ -72,13 +72,16 @@ def _blender_stage(build: str, stage: str, *args: str) -> list[str]:
 
 
 def verify_inputs(build: str, spec, out: Path | None = None) -> tuple[int, str | None]:
-    """The tone gate's footprint and base frame for a build: its width in tiles and frame 0 of
-    the first view's base pass, or None when that frame has not been rendered."""
+    """The tone gate's footprint and frame for a build: its width in tiles and frame 0 of the
+    first view at rest (`sheet.resting_frame`, the base with the mechanism over it when the spec
+    has a mechanism pass), or None when the base frame has not been rendered."""
+    from .sheet import resting_frame
+
     out = out or paths.out_dir()
     roots = workflow.output_names(spec.views, spec.directions) or (None,)
     first = roots[0]
     base = out / spec.id / first if first else out / spec.id
-    frame = base / "base" / "0000.png"
+    frame = resting_frame(base, 0, "mechanism" in spec.passes)
     return int(spec.tiles[0]), (str(frame) if frame.is_file() else None)
 
 

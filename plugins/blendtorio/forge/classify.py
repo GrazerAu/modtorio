@@ -85,7 +85,7 @@ CLASSES: tuple[FailureClass, ...] = (
         tool="blender -b -P run.py -- --build <build> --stage occlusion",
         pass_means="the part owns pixels in the shipped sprite, so it is not an "
                    "occlusion problem at all -- look at value or size next.",
-        next_context="references/projection-interiors.md § Seeing inside a building",
+        next_context="references/render-projection.md § Seeing inside a building",
         next_job=MODEL,
         fields=("TARGET", "OCCLUDER", "PHYSICAL_COLLISION"),
         note="**Read it per object, not per collection.** The crusher's hopper "
@@ -150,7 +150,7 @@ CLASSES: tuple[FailureClass, ...] = (
         pass_means="the whole-scene loop-closure residual is at render-noise "
                "level. Read the number, not the exit code -- the script exits 0 "
                "whatever it finds, and 0.67 px reads as noise and is not.",
-        next_context="references/gearing-drive.md -- the whole-number fold and aliasing rules; the gearing leaves have no sub-headings, so grep for `fold` or `turns`",
+        next_context="references/model-mechanisms.md -- the whole-number fold and aliasing rules; the gearing leaves have no sub-headings, so grep for `fold` or `turns`",
         next_job=MODEL,
         fields=("RESIDUAL_PX", "COLLECTION"),
         note="KD-tree nearest-vertex, never a per-index diff -- a part on a "
@@ -168,7 +168,7 @@ CLASSES: tuple[FailureClass, ...] = (
                    "band to spare. Read the printed dead band, not the exit "
                    "code -- like integrity.py, this one exits 0 whatever it "
                    "finds; it is a solver, not a verdict.",
-        next_context="references/projection-framing.md § Measure the framing",
+        next_context="references/render-projection.md § Measure the framing",
         next_job=RENDER,
         fields=("AXIS", "OVERRUN_TILES", "SOLVED_MODEL_HEIGHT"),
         note="**The prompt names the class, so this does not need forge-verify "
@@ -182,7 +182,7 @@ CLASSES: tuple[FailureClass, ...] = (
                   "flowing the wrong way"),
         tool="python scripts/measure_flow.py <build>",
         pass_means="every row's measured displacement is confidently downstream.",
-        next_context="references/belts-surface.md § The two constraints buildings never have",
+        next_context="references/class-belts-structures.md § The two constraints buildings never have",
         next_job=RENDER,
         fields=("ROW", "DIRECTION", "PX_PER_FRAME"),
         note="**Run this BEFORE briefing anyone.** An agent briefed on an "
@@ -208,13 +208,17 @@ CLASSES: tuple[FailureClass, ...] = (
                   "colour is off", "color is off",
                   "too saturated", "looks like paint", "too glossy",
                   "glossy orange paint"),
-        tool="python scripts/tone.py out/<id>/base/0000.png <tiles>",
+        tool="python scripts/tone.py out/<id>/resting/0000.png <tiles>, the frame "
+             "at rest `forge verify <id> --set render` writes for a build with a "
+             "mechanism pass; out/<id>/base/0000.png for a build without one",
         pass_means="every row the consumer's band carries for that asset "
-                   "class sits inside it: median, p5, p95 and saturation, and "
+                   "class sits inside it: median, p5, p95 and saturation, "
                    "hot_saturated where the band caps it (a "
-                   "building band). A row the band does not carry is reported, "
+                   "building band), and brightness, contrast, richness, edge "
+                   "and each part's rows on its own pass where the band has "
+                   "them. A row the band does not carry is reported, "
                    "not judged.",
-        next_context="references/verification-tone.md § Diagnosing a tonal miss",
+        next_context="references/render-compositing.md § Diagnosing a tonal miss",
         next_job=MODEL,
         fields=("STATISTIC", "MEASURED", "BAND"),
         note="Locate the pixels before touching an albedo, and judge beside "
@@ -261,7 +265,7 @@ CLASSES: tuple[FailureClass, ...] = (
                    "the whole model set; a failure in any OTHER row is a "
                    "different problem and must not be read as this one.",
         next_context="recipes/technique-origins-transforms-parenting.md, and "
-                     "references/mcp-session.md if it only works live",
+                     "references/model-mcp.md if it only works live",
         next_job=MODEL,
         fields=("DIGEST_A", "DIGEST_B"),
         note="Two different digests mean construction is not deterministic; no "

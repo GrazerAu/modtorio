@@ -19,8 +19,7 @@ APPLIES WHEN
   must not change between frames and renders.
 
 DO NOT APPLY
-: A part that moves over the loop. The engine's `forge.bl.finish.bake_world_reads` bakes what
-  a moving part reads at rest. technique/machine-grime owns it.
+: A part that moves over the loop. See technique/machine-grime, Moving parts.
 : Cavity grime that a library material already places. finish/grime-and-dust owns it.
 
 ## PREFERRED METHOD

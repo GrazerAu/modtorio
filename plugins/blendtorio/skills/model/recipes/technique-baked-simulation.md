@@ -63,7 +63,7 @@ DO NOT APPLY
 7. The liquid has no colour of its own when the recipe colours it. The base draws a dark, glossy,
    partly clear liquid with white foam where pointiness and a fine noise agree. The tint pass draws
    its emission, dimmed in folds by ambient occlusion and held low under foam, so the recipe colour
-   follows the churn ([glow-and-emissive.md](../../forge/references/glow-and-emissive.md)). The
+   follows the churn ([model-glow.md](../../forge/references/model-glow.md)). The
    glow pass draws every emission it sees, so a liquid that lies over glow-pass emission takes a
    mask in the glow pass alone: an object per frame sharing its mesh and its visibility keys, black
    and passing about 0.15 of what lies behind.

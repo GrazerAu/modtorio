@@ -837,9 +837,9 @@ SHADER_PATH = "shader-path"
 """Reported as `shader-path:<input>`, naming the shader input the bake does not replace."""
 
 REASONS = {
-    NOT_BAKED: "no rest bake replaces a world read its finish takes",
+    NOT_BAKED: "its finish reads the world with no rest bake; pin it with wear.localize or bake it at rest",
     STALE: "a bake input changed since the bake",
-    DIRECT_READ: "a material outside a finish group reads the world where no rest bake replaces it",
+    DIRECT_READ: "a material outside a finish group reads the world with no rest bake; pin it to the part or bake it at rest",
     DEFORMS: "its evaluated vertices move on the part",
     TOPOLOGY: "its evaluated topology changes",
     ANIMATED_UV: "its baked UVs change",

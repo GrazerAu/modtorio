@@ -2,15 +2,18 @@
 
 A build that declares `ITEM` and no `SPEC` reviews through this module; `forge.review_flow`
 dispatches here and keeps the entity path for everything else. An item packet needs no vanilla
-peers and no footprint boards: the board shows the strips on the inventory slot and on a belt
-beside base icons, and the orbit sheet shows the model from nine yaws.
+peers and no footprint boards: the board shows the 64x64 icons, and their reads downscaled to 32
+and 16 px, on the inventory slot and on a belt beside base icons, and the orbit sheet shows the
+model from nine yaws.
 
 The packet binds as an entity packet does. Its target (`target_identity`) hashes the item
 `review.json`, the brief and design references, the adapter and the declaration with the source
 pin masked, and the item pipeline's files; its key adds the candidate's bytes and the packet's
 images. The owner's acceptance installs the packet and binds the build's review state to it, and
 promotion copies the accepted candidate over the master and rewrites the adapter's pin, both
-through `forge.review_flow`'s own transactions.
+through `forge.promote`'s own transactions. Acceptance requires the packet's preview, which an item
+captures in mode `blender` (`forge.promote.capture_preview`, `D6: A`), and promotion moves it
+beside the master.
 
 `review.json` for an item:
 
@@ -40,18 +43,19 @@ CLASS = "item"
 CONFIG_KEYS = frozenset({"class", "brief", "design_references", "native_reviewer",
                          "local_materials"})
 PIPELINE = ("run.py", "forge/item.py", "forge/item_review.py", "forge/bl/item_render.py",
-            "forge/bl/rig.py", "forge/bl/render.py", "forge/bl/sources.py", "forge/bl/richness.py",
+            "forge/bl/grade.py", "forge/bl/rig.py", "forge/bl/render.py", "forge/bl/sources.py", "forge/bl/richness.py",
             "forge/cameras.py", "forge/sun.py", "forge/lights.py", "forge/scene.py",
             "forge/sources.py", "forge/richness.py", "forge/review_gate.py",
-            "forge/review_flow.py", "scripts/pack_item.py",
-            "skills/forge/references/asset-release-gate.md")
+            "forge/review_flow.py", "forge/review_packet.py", "forge/review_critique.py",
+            "forge/promote.py", "scripts/pack_item.py",
+            "skills/forge/references/review-gate.md")
 """The engine files an item packet's pixels and checks depend on; a change to one makes the
 target stale."""
 CRITIC_GATES = ("G2", "G3", "G4", "G5")
 """The rubric gates the critic reads an item packet's board and orbit sheet against
-(`asset-release-gate.md`)."""
+(`review-gate.md`)."""
 LIBRARY = "library.json"
-PACKET_FILES = (itemmod.BOARD, itemmod.ORBIT, itemmod.RECEIPT, itemmod.LUA)
+PACKET_FILES = (itemmod.MASK, itemmod.BOARD, itemmod.ORBIT, itemmod.RECEIPT, itemmod.LUA)
 
 
 def is_item(build: str) -> bool:
@@ -69,7 +73,7 @@ def _text(value) -> bool:
 
 def config(build: str) -> dict:
     """The build's item `review.json`, checked. Raises ValueError naming what is wrong."""
-    from .review_flow import _reviewer_selection
+    from .review_packet import _reviewer_selection
 
     path = config_path(build)
     if not path.is_file():
@@ -109,6 +113,13 @@ def target_identity(build: str, spec: itemmod.ItemSpec) -> str:
     payload["class"] = CLASS
     if spec.scale_as:
         payload["scale_as"] = _scale_reference(spec)
+    contact = itemmod.contact_shadow(build)
+    if contact is not None:
+        # Absent, the payload is as it was, so no project without the band sees a new target.
+        payload["contact_shadow"] = contact
+    look = itemmod.grade(build)
+    if look is not None:
+        payload["grade"] = look
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -134,12 +145,12 @@ def _brief_identity(data: dict, base: Path) -> str:
 
 def _images(spec: itemmod.ItemSpec) -> list[str]:
     """The packet images the critic reads, in order."""
-    return [itemmod.BOARD, itemmod.ORBIT, *itemmod.strip_names(spec)]
+    return [itemmod.BOARD, itemmod.ORBIT, *itemmod.icon_names(spec)]
 
 
 def expected_request(packet: Path, data: dict, manifest: dict) -> dict:
     """The reviewer request rebuilt from the packet's canonical data."""
-    from .review_flow import _reviewer_selection
+    from .review_packet import _reviewer_selection
 
     selected = _reviewer_selection(data)
     if manifest.get("native_reviewer") != selected:
@@ -156,7 +167,7 @@ def expected_request(packet: Path, data: dict, manifest: dict) -> dict:
             "brief_decisions": manifest["brief_decisions"],
             "images": [str(packet / name) for name in manifest["images"]],
             "gates": list(CRITIC_GATES),
-            "gate_reference": str(ROOT / "skills/forge/references/asset-release-gate.md")}
+            "gate_reference": str(ROOT / "skills/forge/references/review-gate.md")}
 
 
 def _content_hashes(packet: Path) -> dict[str, str]:
@@ -197,11 +208,12 @@ def _render(build: str, snapshot: Path, source_hash: str, raw: Path, packet: Pat
 
 def _render_stills(build: str, snapshot: Path, source_hash: str, raw: Path, packet: Path) -> str:
     """`run.py --stage item` on the candidate snapshot into `raw`; returns Blender's log."""
-    from .review_flow import BLENDER
+    from .review_packet import _blender
 
-    if not BLENDER.is_file():
-        raise RuntimeError(f"Blender not found: {BLENDER}")
-    argv = [str(BLENDER), "-b", "--python-exit-code", "1", "-P", str(ROOT / "run.py"), "--",
+    executable = _blender()
+    if not executable.is_file():
+        raise RuntimeError(f"Blender not found: {executable}")
+    argv = [str(executable), "-b", "--python-exit-code", "1", "-P", str(ROOT / "run.py"), "--",
             "--build", build, "--stage", "item", "--samples", "128", "--out", str(raw),
             "--review-source", str(snapshot), "--review-sha256", source_hash]
     result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, check=False)
@@ -213,7 +225,7 @@ def _render_stills(build: str, snapshot: Path, source_hash: str, raw: Path, pack
 
 
 def _pack(build: str, raw: Path, packet: Path, log: str) -> None:
-    """`scripts/pack_item.py --out raw`. A pack whose strip or fit check fails exits
+    """`scripts/pack_item.py --out raw`. A pack whose icon or fit check fails exits
     `PACK_FINDINGS` after writing the receipt those findings are read from; any other exit, such
     as `PACK_ABORT` for a missing `scale_as` reference, is an error carrying the pack's message."""
     pack = subprocess.run([sys.executable, str(ROOT / "scripts" / "pack_item.py"), build,
@@ -230,7 +242,7 @@ def _pack(build: str, raw: Path, packet: Path, log: str) -> None:
 def review(build: str, source: Path) -> dict:
     """Render and check a saved item candidate into a review packet keyed by its bytes and the
     review target, as `forge.review_flow.review` does for an entity."""
-    from .review_flow import ReviewFindings, _Stages, _brief_decisions, _candidate, _snapshot
+    from .review_packet import ReviewFindings, _Stages, _brief_decisions, _candidate, _snapshot
 
     with _Stages() as clock:
         module = entities.load(build)
@@ -278,7 +290,7 @@ def review(build: str, source: Path) -> dict:
             receipt = json.loads((folder / itemmod.RECEIPT).read_text(encoding="utf-8"))
             record = json.loads((folder / itemmod.RAW_DIR / itemmod.RENDER_RECORD)
                                 .read_text(encoding="utf-8"))
-            for name in (*itemmod.strip_names(spec), *PACKET_FILES):
+            for name in (*itemmod.icon_names(spec), *PACKET_FILES):
                 if (folder / name).is_file():
                     shutil.copyfile(folder / name, packet / name)
             checks = receipt["checks"]
@@ -312,7 +324,7 @@ def review(build: str, source: Path) -> dict:
             key = hashlib.sha256(json.dumps({"source": source_hash, "target": target,
                                              "images": contents, "technical": "PASS"},
                                             sort_keys=True).encode()).hexdigest()
-            from .review_flow import _reviewer_selection
+            from .review_packet import _reviewer_selection
             manifest = {
                 "schema": 1, "stage": "full", "class": CLASS, "build": build,
                 "asset_id": spec.id, "source_sha256": source_hash,
@@ -347,7 +359,7 @@ def review(build: str, source: Path) -> dict:
 def _prepared(build: str, spec: itemmod.ItemSpec, packet: Path | None) -> tuple[Path, dict, dict, dict]:
     """The packet, its manifest, its request and the config, after every binding check an
     acceptance or a critique needs."""
-    from .review_flow import _latest_packet
+    from .review_packet import _latest_packet
 
     data = config(build)
     review_root = (paths.out_dir(spec.id) / "review").resolve()
@@ -378,8 +390,9 @@ def _prepared(build: str, spec: itemmod.ItemSpec, packet: Path | None) -> tuple[
 
 def accept_owner(build: str, packet: Path | None = None, when: str | None = None) -> dict:
     """Record the owner's acceptance of a prepared item packet, the latest by default, as
-    `forge.review_flow.accept_owner` does for an entity."""
-    from .review_flow import _install_acceptance
+    `forge.promote.accept_owner` does for an entity, its preview captured first when it has
+    none (`forge.promote.ensure_preview`)."""
+    from .promote import _install_acceptance, ensure_preview
 
     spec = _spec(build)
     packet, manifest, _, _ = _prepared(build, spec, packet)
@@ -389,21 +402,23 @@ def accept_owner(build: str, packet: Path | None = None, when: str | None = None
     state = read_state(build) or {"schema": 1, "failures": 0}
     if state.get("accepted", {}).get("review_key") == manifest["key"]:
         raise ValueError("review packet already accepted")
+    preview = ensure_preview(build, packet, manifest, spec.id)
     when = when or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     record = {"by": "owner", "at": when, "packet": str(packet), "review_key": manifest["key"]}
     state.update(target=manifest["target"], brief_sha256=manifest["brief_sha256"])
     _install_acceptance(build, packet, state, manifest, "owner-acceptance.json", record,
-                        {"by": "owner", "at": when})
+                        {"by": "owner", "at": when}, preview=preview)
     return {"accepted_by": "owner", "at": when, "review_key": manifest["key"],
             "source_sha256": manifest["source_sha256"],
-            "accepted": paths.display(paths.accepted_dir(build))}
+            "accepted": paths.display(paths.accepted_dir(build)),
+            "preview": {"mode": preview["mode"], "files": sorted(preview["files"])}}
 
 
 def critique_review(build: str, critique_path: Path, packet: Path | None = None,
                     when: str | None = None) -> dict:
     """Bind an independent critique to a prepared item packet, as
     `forge.review_flow.critique_review` does for an entity. The critique is advice."""
-    from .review_flow import _critique_name, _validate_critique, critiques
+    from .review_critique import _critique_name, _validate_critique, critiques
 
     spec = _spec(build)
     raw = json.loads(Path(critique_path).read_text(encoding="utf-8"))
@@ -425,7 +440,7 @@ def critique_review(build: str, critique_path: Path, packet: Path | None = None,
 
 def promote(build: str) -> dict:
     """Copy the accepted item candidate over the master and pin it, as an entity promotes."""
-    from .review_flow import _accepted_review, _promote_pin
+    from .promote import _accepted_review, _promote_pin
 
     spec = _spec(build)
     state = read_state(build)
@@ -438,6 +453,7 @@ def promote(build: str) -> dict:
 def status(build: str) -> dict:
     """Where an item build lives, whether its master matches its pin, its accepted review, and
     whether its item receipt is current against its declaration and source."""
+    from .promote import preview_status
     from .sources import blend_sources
 
     found = entities.find(build)
@@ -474,12 +490,14 @@ def status(build: str) -> dict:
     return {"build": found.id, "module": found.module, "spec_id": spec.id, "class": CLASS,
             "project": found.project, "location": paths.display(found.path),
             "bundle": paths.display(found.bundle) if found.bundle else None,
-            "sources": sources, "review": review_row,
+            "sources": sources, "review": review_row, "preview": preview_status(build),
             "item": receipt_status(build, spec, paths.out_dir())}
 
 
 def receipt_status(build: str, spec: itemmod.ItemSpec, out: Path) -> dict:
-    """Whether `<out>/<id>/item/` matches the declaration, the source and its own outputs."""
+    """Whether `<out>/<id>/item/` matches the declaration, the source, the project's
+    `bands.item.contact_shadow` and `bands.item.grade` and its own outputs, the material mask
+    among them."""
     folder = itemmod.output_dir(out, spec)
     try:
         receipt = itemmod.read_receipt(out, spec.id)
@@ -489,11 +507,29 @@ def receipt_status(build: str, spec: itemmod.ItemSpec, out: Path) -> dict:
     problems = []
     if receipt.get("spec_sha256") != itemmod.spec_digest(spec):
         problems.append("ITEM changed since the render")
+    drawn = receipt.get("contact_shadow")
+    try:
+        wanted = itemmod.contact_shadow(build)
+    except ValueError as exc:
+        problems.append(str(exc))
+    else:
+        if (wanted is None) != (drawn is None) or (wanted is not None and any(
+                drawn.get(key) != value for key, value in wanted.items())):
+            problems.append("bands.item.contact_shadow changed since the render")
+    try:
+        if itemmod.grade(build) != receipt.get("grade"):
+            problems.append("bands.item.grade changed since the render")
+    except ValueError as exc:
+        problems.append(str(exc))
+    outputs = receipt.get("outputs", {})
+    missing = [name for name in (*itemmod.icon_names(spec), itemmod.MASK) if name not in outputs]
+    if missing:
+        problems.append(f"the receipt records no {', '.join(missing)}; render again")
     for row in receipt.get("source", {}).get("blends", []):
         master = (entities.source_root(build) / row["path"]).resolve()
         if not master.is_file() or sha256(master) != row.get("sha256"):
             problems.append(f"{row['path']} changed since the render")
-    for name, expected in receipt.get("outputs", {}).items():
+    for name, expected in outputs.items():
         if not (folder / name).is_file() or digest(folder / name) != expected:
             problems.append(f"{name} differs from the receipt")
     return {"receipt": paths.display(folder / itemmod.RECEIPT), "current": not problems,

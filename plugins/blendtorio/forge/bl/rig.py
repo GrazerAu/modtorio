@@ -11,12 +11,14 @@ frame from the same two numbers in system Python, where there is no bpy.
 
 How the light looks -- strength, colour, the fill, the ambient gradient -- and
 the camera and colour management constants are the scene standard's
-(`forge.scene`, `skills/forge/references/spec-scene.md`). This file builds the
-scene from them.
+(`forge.scene`, `skills/forge/references/render-contract.md`). This file builds the
+scene from them. The item class lights through its own physical studio
+(`item_studio`, `forge.scene.ITEM_STUDIO`) rather than the building sun and fill.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from math import cos, isclose, radians, sin
 import os
 
@@ -302,6 +304,150 @@ def item_fill(centre, side: float, yaw_deg: float = 0.0,
     ob.rotation_mode = "QUATERNION"
     ob.rotation_quaternion = (-offset).to_track_quat("-Z", "Y")
     return ob
+
+
+SOFTBOX = PREFIX + "Softbox"
+RIM = PREFIX + "Rim"
+STUDIO_LIGHTS = (SUN, SOFTBOX, RIM, FILL)
+"""The item studio's lamps (`item_studio`), key first."""
+
+
+def _cast(data, casts: bool) -> None:
+    for owner in (data, getattr(data, "cycles", None)):
+        for attr in ("use_shadow", "cast_shadow"):
+            if owner is not None and hasattr(owner, attr):
+                setattr(owner, attr, casts)
+
+
+def _studio_world(values: dict) -> None:
+    """The item studio's world: the rig's view-ray gradient, at `world_diffuse` for every ray
+    but a glossy one and `world_glossy` for a glossy ray (`Light Path -> Is Glossy Ray`), so a
+    conductor reflects a bright light-tent dome while a dielectric keeps its contrast."""
+    scene = bpy.context.scene
+    w = scene.world or bpy.data.worlds.new("FORGE_World")
+    scene.world = w
+    w.use_nodes = True
+    nt = w.node_tree
+    for n in list(nt.nodes):
+        if n.type != "OUTPUT_WORLD":
+            nt.nodes.remove(n)
+    output = next((n for n in nt.nodes if n.type == "OUTPUT_WORLD"), None) \
+        or nt.nodes.new("ShaderNodeOutputWorld")
+    coords = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(coords.outputs["Generated"], sep.inputs["Vector"])
+    height = nt.nodes.new("ShaderNodeMapRange")
+    height.inputs["From Min"].default_value = standard.AMBIENT_RANGE[0]
+    height.inputs["From Max"].default_value = standard.AMBIENT_RANGE[1]
+    nt.links.new(sep.outputs["Z"], height.inputs["Value"])
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    els = ramp.color_ramp.elements
+    els[0].position, els[0].color = 0.0, (*values["world_ground"], 1.0)
+    els[1].position, els[1].color = 1.0, (*values["world_sky"], 1.0)
+    els.new(standard.AMBIENT_HORIZON_AT).color = (*values["world_horizon"], 1.0)
+    nt.links.new(height.outputs["Result"], ramp.inputs["Fac"])
+    path = nt.nodes.new("ShaderNodeLightPath")
+    diffuse = nt.nodes.new("ShaderNodeBackground")
+    diffuse.name = "Background"   # the strength `render._world_strengths` zeroes
+    diffuse.inputs["Strength"].default_value = values["world_diffuse"]
+    glossy = nt.nodes.new("ShaderNodeBackground")
+    glossy.name = "Glossy Background"
+    glossy.inputs["Strength"].default_value = values["world_glossy"]
+    for bg in (diffuse, glossy):
+        nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(path.outputs["Is Glossy Ray"], mix.inputs["Fac"])
+    nt.links.new(diffuse.outputs["Background"], mix.inputs[1])
+    nt.links.new(glossy.outputs["Background"], mix.inputs[2])
+    nt.links.new(mix.outputs["Shader"], output.inputs["Surface"])
+
+
+def _disk(name: str, centre, side: float, yaw_deg: float, offset, size: float, energy: float,
+          color, casts: bool) -> bpy.types.Object:
+    data = bpy.data.lights.get(name) or bpy.data.lights.new(name, type="AREA")
+    data.name = name
+    data.type = "AREA"
+    data.shape = "DISK"
+    data.size = size * side
+    data.energy = energy * side * side
+    data.color = tuple(color)
+    _cast(data, casts)
+    ob = _obj(name, data)
+    ob.data = data
+    reach = _yaw(mathutils.Vector(offset) * side, yaw_deg)
+    ob.location = mathutils.Vector(centre) + reach
+    ob.rotation_mode = "QUATERNION"
+    ob.rotation_quaternion = (-reach).to_track_quat("-Z", "Y")
+    return ob
+
+
+def item_studio(centre, side: float, yaw_deg: float = 0.0, values: dict | None = None,
+                light: sunmod.Sun | None = None) -> dict:
+    """The item class's physical studio (`forge.scene.ITEM_STUDIO`, D9: B) about a subject
+    centred on `centre` whose longest side is `side` metres, swung `yaw_deg` with the camera:
+    the `Is Glossy Ray` world, a soft key sun on the Factorio sun vector of `light` (the item
+    profile's), an overhead front-left softbox and a warm back-left rim that cast, and a wide
+    cool-neutral front-right fill that does not. Disk sizes scale with `side` and powers with
+    `side` squared, so a subject's centre gets the same light at any model size. `values` are
+    `forge.scene.item_look(...)["studio"]`, the engine's when None. Returns the lamps' record."""
+    v = values or standard.item_look()["studio"]
+    _studio_world(v)
+    data = bpy.data.lights.get(SUN) or bpy.data.lights.new(SUN, type="SUN")
+    data.name = SUN
+    data.type = "SUN"
+    data.energy = v["key_energy"]
+    data.angle = radians(v["key_angle_deg"])
+    data.color = tuple(v["key_color"])
+    key = _obj(SUN, data)
+    key.data = data
+    key.rotation_mode = "QUATERNION"
+    key.rotation_quaternion = mathutils.Vector(sunmod.travel(
+        sunmod.body_elevation(light), sunmod.SUN_AZIMUTH + yaw_deg)).to_track_quat("-Z", "Y")
+    key.location = mathutils.Vector(centre) + mathutils.Vector((0.0, 0.0, 5.0 * side))
+    disks = {name: _disk(name, centre, side, yaw_deg, v[f"{part}_offset"], v[f"{part}_size"],
+                         v[f"{part}_energy"], v[f"{part}_color"], casts)
+             for name, part, casts in ((SOFTBOX, "softbox", True), (RIM, "rim", True),
+                                       (FILL, "fill", False))}
+    record = {SUN: {"type": "SUN", "energy": data.energy, "angle_deg": v["key_angle_deg"],
+                    "color": list(data.color)}}
+    for name, ob in disks.items():
+        record[name] = {"type": "AREA", "shape": "DISK", "energy": ob.data.energy,
+                        "size": ob.data.size, "color": list(ob.data.color),
+                        "location": list(ob.location)}
+    return {"side_m": side, "lights": record}
+
+
+def set_view(scene, view_transform: str, look: str, exposure: float, gamma: float = 1.0) -> None:
+    """Set `scene`'s colour management. A look Blender does not offer under the view raises."""
+    vs = scene.view_settings
+    vs.view_transform = view_transform
+    vs.look = look
+    vs.exposure = exposure
+    vs.gamma = gamma
+
+
+@contextmanager
+def viewed(scene, view_transform: str, look: str, exposure: float, gamma: float = 1.0):
+    """`set_view` while the block runs; the scene's view as it was afterwards."""
+    vs = scene.view_settings
+    kept = (vs.view_transform, vs.look, vs.exposure, vs.gamma)
+    try:
+        set_view(scene, view_transform, look, exposure, gamma)
+        yield
+    finally:
+        vs.view_transform = kept[0]
+        vs.look = kept[1]
+        vs.exposure, vs.gamma = kept[2], kept[3]
+
+
+def linear_view(scene):
+    """`viewed` at `forge.scene.LINEAR_VIEW`: Standard, no look, 0 EV."""
+    return viewed(scene, *standard.LINEAR_VIEW)
+
+
+def khronos_view(scene, exposure: float = standard.KHRONOS_EXPOSURE):
+    """`viewed` at Khronos PBR Neutral, no look, `exposure` EV."""
+    return viewed(scene, standard.KHRONOS_VIEW_TRANSFORM, standard.KHRONOS_LOOK, exposure)
 
 
 def ground(spec: EntitySpec) -> bpy.types.Object:
@@ -616,12 +762,15 @@ def _gpu() -> None:
     Selecting a GPU backend also joins the per-user GPU queue
     (`forge.bl.gpu_queue`), so concurrent headless renders take the GPU one
     job at a time. `FORGE_CYCLES_DEVICE=EITHER` lets the queue move this process
-    to the CPU when the GPU is taken, and the queue logs that it did.
+    to the CPU when the GPU is taken, and the queue logs that it did. A process that renders
+    only on the CPU, by `FORGE_CYCLES_DEVICE=CPU` or for want of a GPU backend, joins the
+    queue's single CPU slot instead.
     """
     device = _device_override()
     if device == "CPU":
         bpy.context.scene.cycles.device = "CPU"
         print("[forge] Cycles on CPU (FORGE_CYCLES_DEVICE)")
+        gpu_queue.install(cpu=True)
         return
     try:
         bpy.context.preferences.addons["cycles"]
@@ -640,6 +789,7 @@ def _gpu() -> None:
         raise ValueError("FORGE_CYCLES_DEVICE=GPU requires an available Cycles GPU backend")
     bpy.context.scene.cycles.device = "CPU"
     print("[forge] WARNING no GPU backend available, rendering on CPU")
+    gpu_queue.install(cpu=True)
 
 
 def apply(spec: EntitySpec, samples: int = 128, yaw_deg: float = 0.0,

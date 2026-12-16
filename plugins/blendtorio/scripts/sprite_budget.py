@@ -54,7 +54,7 @@ def main() -> int:
             spec, sheets, calibration
         )
         # The packed sheets decide; the full-canvas forecast's warnings stay in the record.
-        verdict = shipped(spec, read, calibration, result)
+        verdict = shipped(spec, read, calibration, result, root)
         result["shipped"] = verdict
         result["forecast_warnings"] = result["warnings"]
         result["warnings"] = verdict["warnings"]
@@ -80,8 +80,12 @@ def main() -> int:
             packed = result["packed"]
             for row in packed["passes"]:
                 print(f"[budget] shipped {row['key']}: {row['layers']} layer(s), "
+                      f"{row['frames']} frame(s), "
+                      f"{row['estimated_bytes'] / (1024*1024):.2f} MiB HQ, "
                       f"{row['decoded_bytes'] / (1024*1024):.2f} MiB RGBA8 "
-                      f"(unsplit {row['unsplit_pixels'] * 4 / (1024*1024):.2f})")
+                      f"(unsplit {row['unsplit_pixels'] * 4 / (1024*1024):.2f}), "
+                      f"priced from {row['basis']}"
+                      + (f" ({', '.join(row['unread'])} unread)" if row["unread"] else ""))
             print(f"[budget] shipped total: {packed['decoded_mib']:.2f} MiB RGBA8, "
                   f"{packed['estimated_mib']:.2f} MiB HQ estimate; unsplit "
                   f"{packed['unsplit_decoded_mib']:.2f} MiB RGBA8")

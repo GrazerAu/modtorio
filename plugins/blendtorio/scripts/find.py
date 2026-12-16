@@ -4,6 +4,7 @@
     python scripts/find.py "a hoop round a barrel" --json
     python scripts/find.py --promotion-review
     python scripts/find.py --materials
+    python scripts/find.py "mud plaster wall" --project my-mod     # or --build my-build
 
 `BRIEF.md` s2.1 asks for one intent-discovery interface rather than "searching a
 recipe corpus and running asset search and reconciling them by hand". This is it.
@@ -17,10 +18,15 @@ The answer is in the brief's own field order:
     REUSABLE IMPL:     none
     LOCAL EXEMPLAR:    <the build file the recipe cites>
 
-After the recipe come the starting points, each ranked by applicability (`forge.discover`):
-engine and content-root parts, library materials and builds. When the query names a library
-material, a part the material library states only for other materials, or a recipe whose
-DO NOT APPLY names that material, is listed under EXCLUDED with the limit, not ranked.
+The `.blend` libraries come first: MODELS lists the content root's library models
+(`<content>/_library/` and, with a project, `<content>/<project>/_library/`), read from each
+asset's `receipt.json` (`forge.catalog.library_models`), and MATERIALS the project's material
+library classes (its generated `_library/materials/receipt.json`, else `materials.classes` in
+its `style.json`) ahead of the engine's materials. Then the recipe, and the other starting
+points ranked by applicability (`forge.discover`): engine and content-root parts and builds.
+When the query names a library material, a part the material library states only for other
+materials, or a recipe whose DO NOT APPLY names that material, is listed under EXCLUDED with
+the limit, not ranked. `--build` takes the project whose bundle holds that build.
 
 `REUSABLE IMPL: none` is a real answer, not a failure. So is finding no recipe:
 it means the repo has not written a method down, and freeform construction is
@@ -41,7 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from forge import discover, paths  # noqa: E402
+from forge import discover, entities, paths  # noqa: E402
 
 
 def _print_answer(answer: discover.Answer, limit: int, *, details: bool = False) -> None:
@@ -89,14 +95,33 @@ def _print_answer(answer: discover.Answer, limit: int, *, details: bool = False)
             print(f"       stated for: {', '.join(asset.materials)} ({', '.join(asset.forms)})")
 
 
-def _print_starts(answer: discover.Answer, limit: int) -> None:
+def _print_library(answer: discover.Answer, models, limit: int) -> None:
+    """The `.blend` library models, then the material classes and materials, before the rest."""
     shown = min(limit, 3)
-    if answer.materials:
-        print("\nMATERIALS:")
+    if models:
+        print("MODELS:")
+        for score, model in models[:shown]:
+            print(f"  {score:>3}  {model.id}  [{model.project or '_library'}: "
+                  f"{model.catalog or model.category}]")
+            print(f"       {model.summary or '(no summary)'}")
+            print(f"       {model.append}")
+    if answer.materials or answer.project_materials:
+        print("MATERIALS:")
+        for score, entry, variant in answer.project_materials[:shown]:
+            variants = ", ".join(f"{v} (default)" if v == entry.default else v
+                                 for v, _ in entry.variants) or "none"
+            print(f"  {score:>3}  {entry.name}  [{entry.project} library]  variants: {variants}")
+            print(f"       {entry.call(variant) or 'no library call in the shared code'}")
         for score, material in answer.materials[:shown]:
             parts = ", ".join(material.part_refs) or "no part named"
             print(f"  {score:>3}  {material.id}  [{material.family}, {material.status}]  "
                   f"forms: {', '.join(material.forms) or 'none'}; parts: {parts}")
+    if models or answer.materials or answer.project_materials:
+        print()
+
+
+def _print_starts(answer: discover.Answer, limit: int) -> None:
+    shown = min(limit, 3)
     if answer.builds:
         print("\nBUILDS:")
         for score, build in answer.builds[:shown]:
@@ -154,7 +179,21 @@ def main() -> int:
                    help="list what has reached a genuine second use")
     p.add_argument("--materials", action="store_true",
                    help="list the material library: family, status, swatch band, forms, parts")
+    known = p.add_mutually_exclusive_group()
+    known.add_argument("--project", help="also list this project's .blend library models under "
+                       "MODELS and its material library classes under MATERIALS, ahead of the "
+                       "engine's")
+    known.add_argument("--build", help="as --project, for the project whose bundle holds "
+                       "this build")
     args = p.parse_args()
+    project = args.project
+    if args.build:
+        try:
+            project = entities.find(args.build).project
+        except entities.UnknownBuild as exc:
+            p.error(str(exc))
+        # A build whose project has no style profile has no material library to list.
+        project = project if project in paths.style_consumers() else None
 
     if args.materials:
         rows = discover.catalog.library()
@@ -179,15 +218,20 @@ def main() -> int:
     if args.limit < 1:
         p.error("--limit must be positive")
     try:
-        answer = discover.find(args.query, limit=args.limit, recipe_name=args.recipe)
+        answer = discover.find(args.query, limit=args.limit, recipe_name=args.recipe,
+                               project=project)
     except ValueError as exc:
         p.error(str(exc))
-    references = {"source": "skills/forge/references/blend-workflow.md",
-                  "reuse": "skills/forge/references/reuse-workflow.md",
-                  "live_session": "skills/forge/references/mcp-session.md"}
+    except KeyError as exc:
+        p.error(exc.args[0])
+    models = discover.catalog.search_library(args.query, project=project, limit=args.limit)
+    references = {"source": "skills/forge/references/model-workflow.md",
+                  "reuse": "skills/forge/references/model-workflow.md",
+                  "live_session": "skills/forge/references/model-mcp.md"}
     if args.json:
         print(json.dumps({
             "query": answer.query,
+            "library_models": [{"score": s, **m.to_dict()} for s, m in models],
             "recipe": (None if not answer.has_recipe else {
                 "name": answer.recipe.name,
                 "status": answer.recipe.status,
@@ -208,6 +252,8 @@ def main() -> int:
                                   if args.details else {})}
                               for s, a in answer.assets[:args.limit]],
             "materials_named": list(answer.named),
+            "project_materials": [{"score": s, **m.to_dict(), "call": m.call(v)}
+                                  for s, m, v in answer.project_materials],
             "materials": [{"score": s, **m.to_dict()} for s, m in answer.materials],
             "builds": [{"score": s, **b.to_dict()} for s, b in answer.builds],
             "excluded": [e.__dict__ for e in answer.excluded],
@@ -215,6 +261,7 @@ def main() -> int:
         }, indent=2))
         return 0
 
+    _print_library(answer, models, args.limit)
     _print_answer(answer, args.limit, details=args.details)
     _print_starts(answer, args.limit)
     print("\nREFERENCES (read when needed):")

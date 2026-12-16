@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
-from . import entities, paths
+from . import entities, paths, style
 from .text import words
 
 
@@ -355,6 +355,117 @@ def library(root: Path = LIBRARY) -> list[Material]:
     return out
 
 
+LIBRARY_CALL = ("materials", "material")
+"""(module, function) of a project's material library under `<content>/<project>/_shared/`:
+`<project>_shared.materials.material(<class>, <variant>, ...)` builds one class's variant."""
+
+
+@dataclass(frozen=True)
+class ProjectMaterial:
+    """One class of a project's material library, `materials.classes` in its `style.json`."""
+
+    project: str
+    name: str
+    default: str | None
+    variants: tuple[tuple[str, str], ...]
+    """(variant, the palette colour it names, or "") for each variant, in the file's order."""
+    text: str
+    """The `use` and `note` prose of the palette colours its variants name, searched as words."""
+    function: str | None
+    """`<module>.<function>` of the library call, None when the project's shared code has none."""
+    source: str
+
+    def call(self, variant: str | None = None) -> str | None:
+        """The call a build writes for `variant`, the class's default when None."""
+        if self.function is None:
+            return None
+        chosen = variant or self.default
+        args = f'"{self.name}"' + (f', "{chosen}"' if chosen else "")
+        return f"{self.function}({args}, ...)"
+
+    def to_dict(self) -> dict:
+        return {"project": self.project, "class": self.name, "default": self.default,
+                "variants": [v for v, _ in self.variants],
+                "palette": {v: p for v, p in self.variants if p},
+                "call": self.call(), "source": self.source}
+
+
+def _library_function(project: str) -> str | None:
+    """`<project>_shared.materials.material` when the content root's shared code defines it."""
+    content = paths.content_root()
+    if content is None:
+        return None
+    module, function = LIBRARY_CALL
+    path = content / project / "_shared" / f"{module}.py"
+    if not path.is_file():
+        return None
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    if not any(isinstance(node, ast.FunctionDef) and node.name == function for node in tree.body):
+        return None
+    return f"{project.replace('-', '_')}_shared.{module}.{function}"
+
+
+def project_library(project: str) -> list[ProjectMaterial]:
+    """Every class of `project`'s material library: from its generated material library's
+    `receipt.json` (`<content>/<project>/_library/materials/`, `forge library build-materials`)
+    when there is one, else from its `style.json` `materials.classes`. Empty for neither.
+    Raises KeyError for a project with neither a receipt nor a style profile."""
+    found = library_materials(project)
+    if found is not None:
+        return found
+    return style_library(project)
+
+
+def library_materials(project: str) -> list[ProjectMaterial] | None:
+    """`project`'s material classes from its material library receipt; None when it has no
+    readable receipt (a project not yet generated falls back to `style_library`)."""
+    from . import library_assets
+
+    try:
+        assets, _ = library_assets.scan(project=project)
+    except library_assets.LibraryError:
+        return None
+    receipt = next((a for a in assets if a.kind == "material" and a.project == project), None)
+    if receipt is None or not isinstance(receipt.receipt.get("classes"), dict):
+        return None
+    data = receipt.receipt
+    function = data.get("function") if isinstance(data.get("function"), str) else None
+    function = function or _library_function(project)
+    source = paths.display(receipt.receipt_path)
+    out = []
+    for name, entry in data["classes"].items():
+        if not isinstance(entry, dict):
+            continue
+        rows = entry.get("variants") if isinstance(entry.get("variants"), dict) else {}
+        variants = tuple((variant, str((row or {}).get("palette", "")))
+                         for variant, row in rows.items())
+        out.append(ProjectMaterial(project, name, entry.get("default"), variants,
+                                   str(entry.get("text", "")), function, source))
+    return out
+
+
+def style_library(project: str) -> list[ProjectMaterial]:
+    """Every class of `project`'s material library, read from its `style.json`; empty for a
+    profile with no `materials.classes`. Raises KeyError for a project with no style profile."""
+    profile = style.consumer(project)
+    classes = style.entries((profile.get("materials") or {}).get("classes", {}))
+    if not classes:
+        return []
+    palette = style.entries(profile.get("palette", {}))
+    function = _library_function(project)
+    source = paths.display(style.consumer_file(project)) + " materials.classes"
+    out = []
+    for name, entry in classes.items():
+        variants = tuple((variant, str(value.get("palette", "")))
+                         for variant, value in style.entries(entry.get("variants", {})).items())
+        prose = " ".join(str(palette.get(colour, {}).get(key, ""))
+                         for colour in dict.fromkeys(p for _, p in variants if p)
+                         for key in ("use", "note"))
+        out.append(ProjectMaterial(project, name, entry.get("default"), variants, prose,
+                                   function, source))
+    return out
+
+
 def material_groups(materials: Iterable[Material]) -> dict[str, tuple[str, ...]]:
     """Material ids by the word a query uses for them: each id's first word ("iron" for
     `iron-pale` and `iron-rusted`), and each id written out ("iron pale")."""
@@ -515,6 +626,80 @@ def search(query: str, inventory: Iterable[Asset] | None = None,
     return ranked[:limit]
 
 
+# ------------------------------------------------------------------------- .blend model library
+
+@dataclass(frozen=True)
+class LibraryModel:
+    """One `.blend` model of a content root library (`forge.library_assets`), from its receipt."""
+
+    id: str
+    project: str | None
+    """The project whose `_library/` holds it; None for the shared `<content>/_library/`."""
+    category: str
+    catalog: str
+    summary: str
+    tags: tuple[str, ...]
+    donor: str
+    ref: str
+    """The asset's folder relative to the content root; `forge library append` takes its id."""
+    receipt: str
+    preview: str | None
+
+    @property
+    def append(self) -> str:
+        scope = self.project or "_library"
+        return f"forge library append {scope}:{self.category}/{self.id}"
+
+    def to_dict(self) -> dict:
+        return {**asdict(self), "tags": list(self.tags), "append": self.append}
+
+
+def library_models(project: str | None = None) -> list[LibraryModel]:
+    """Every model in the shared library and, with `project`, that project's library, read
+    straight from each asset's `receipt.json`; empty when no content root is configured."""
+    from . import library_assets
+
+    try:
+        found, _ = library_assets.scan(project=project)
+    except library_assets.LibraryError:
+        return []
+    out = []
+    for asset in found:
+        if asset.kind != "model" or (asset.project is not None and asset.project != project):
+            continue
+        data = asset.receipt
+        tags = data.get("tags") if isinstance(data.get("tags"), list) else []
+        out.append(LibraryModel(
+            id=asset.id, project=asset.project, category=asset.category,
+            catalog=str(data.get("catalog", "")), summary=str(data.get("summary", "")),
+            tags=tuple(str(t) for t in tags), donor=str(data.get("donor", "")),
+            ref=asset.ref, receipt=paths.display(asset.receipt_path),
+            preview=paths.display(asset.preview) if asset.preview else None))
+    return sorted(out, key=lambda m: (m.project is None, m.category, m.id))
+
+
+def search_library(query: str, models: Iterable[LibraryModel] | None = None,
+                   *, project: str | None = None, limit: int = 12
+                   ) -> list[tuple[int, LibraryModel]]:
+    """Library models ranked by the asset search's weights: the id, then its catalog path, tags
+    and category, then its summary and donor."""
+    wanted = _tokens(query)
+    if not wanted:
+        return []
+    ranked = []
+    for model in library_models(project) if models is None else models:
+        name = _tokens(model.id.replace("-", " "))
+        tags = _tokens(" ".join((model.catalog.replace("/", " "), model.category, *model.tags)))
+        docs = _tokens(f"{model.summary} {model.donor}")
+        score = 12 * len(wanted & name) + 7 * len(wanted & tags) + 3 * len(wanted & docs)
+        if wanted <= (name | tags):
+            score += 14
+        if score:
+            ranked.append((score, model))
+    ranked.sort(key=lambda pair: (-pair[0], pair[1].id))
+    return ranked[:limit]
+
+
 def export_json(path: Path, inventory: Iterable[Asset] | None = None) -> None:
     path.write_text(json.dumps([a.to_dict() for a in inventory or assets()],
                                indent=2) + "\n", encoding="utf-8")
@@ -536,3 +721,67 @@ def export_markdown(path: Path, inventory: Iterable[Asset] | None = None) -> Non
             f"| `{asset.signature}` | {asset.category} | {purpose} | "
             f"`{asset.source}:{asset.line}` | {examples} |")
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+# ------------------------------------------------------------------------------------- CLI
+
+CLI_USAGE = """Find existing Forge generators, parts, materials and library models before making
+another.
+
+    python scripts/find_asset.py "raked timber support"
+    python scripts/find_asset.py --json "procedural brick texture"
+    python scripts/find_asset.py "ladder" --project my-mod    # also that project's _library/
+    python scripts/find_asset.py --export-json out/forge-assets.json
+"""
+
+
+def cli(argv: list[str] | None = None) -> int:
+    """`scripts/find_asset.py`: `.blend` library models first, then the code catalog."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description=CLI_USAGE,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("query", nargs="?", help="plain-language asset need")
+    parser.add_argument("--limit", type=int, default=12)
+    parser.add_argument("--json", action="store_true", help="machine-readable results")
+    parser.add_argument("--project", help="also search this project's .blend model library")
+    parser.add_argument("--export-json", type=Path, metavar="PATH")
+    parser.add_argument("--export-md", type=Path, metavar="PATH")
+    args = parser.parse_args(argv)
+
+    inventory = assets()
+    if args.export_json:
+        args.export_json.parent.mkdir(parents=True, exist_ok=True)
+        export_json(args.export_json, inventory)
+        print(f"[assets] wrote {len(inventory)} records to {args.export_json}")
+    if args.export_md:
+        args.export_md.parent.mkdir(parents=True, exist_ok=True)
+        export_markdown(args.export_md, inventory)
+        print(f"[assets] wrote {len(inventory)} records to {args.export_md}")
+    if args.query:
+        models = search_library(args.query, project=args.project, limit=args.limit)
+        matches = search(args.query, inventory, limit=args.limit)
+        if args.json:
+            print(json.dumps([{"score": score, "kind": "library-model", **model.to_dict()}
+                              for score, model in models]
+                             + [{"score": score, **asset.to_dict()} for score, asset in matches],
+                             indent=2))
+        else:
+            if models:
+                print(f"[assets] {len(models)} library model(s) for {args.query!r}")
+                for score, model in models:
+                    print(f"\n{score:>3}  {model.id}  [{model.project or '_library'}: "
+                          f"{model.catalog or model.category}]")
+                    print(f"     {model.summary or '(no summary)'}")
+                    print(f"     {model.receipt}; {model.append}")
+                print()
+            print(f"[assets] {len(matches)} matches for {args.query!r}")
+            for score, asset in matches:
+                examples = ", ".join(asset.usage[:3]) or "no current consumer"
+                print(f"\n{score:>3}  {asset.module}.{asset.signature}")
+                print(f"     {asset.summary or '(no docstring)'}")
+                print(f"     {asset.source}:{asset.line}; used: {examples}")
+        return 0 if matches or models else 1
+    if not (args.export_json or args.export_md):
+        parser.error("provide a query or an export option")
+    return 0

@@ -50,6 +50,10 @@ path = "run.py"
 reach = "capability"
 
 [[location]]
+path = "blender_scripts/"
+reach = "capability"
+
+[[location]]
 path = "README.md"
 reach = "capability"
 
@@ -96,6 +100,12 @@ owner = "AGENTS.md"
 why = "Repository policy."
 
 [[location]]
+path = "pyproject.toml"
+reach = "whole"
+owner = "C6"
+why = "Pytest configuration and markers the maintainer profile runs."
+
+[[location]]
 path = ".gitattributes"
 reach = "whole"
 owner = "AGENTS.md"
@@ -114,8 +124,8 @@ user_task = "Export a build: derive projection, frame, scale, shift, views, pass
 inputs = "A build declaration (EntitySpec, BeltSpec, StructureSpec or RotatedSpec with views, frames, passes and a source), the configured roots."
 outputs = "Rendered passes, packed sheets, wiring.lua or rotated.lua, budget and split reports, the stage table."
 owner = "forge/contract.py with views, sheet, lua, rotated, belt, structure, budget and split; run.py; scripts/pack*.py and scripts/sprite_budget.py. Shared infrastructure: forge/paths.py, entities.py, sources.py, stages.py, setup.py and the package roots."
-defect = "Typed scale, shift or frame numbers that drift from the declaration; sheets past the sprite memory budget; structure out rows read at the wrong column (tests/test_structure.py); the stage table disagreeing with run.py (tests/test_stages.py); a calibration render off its contract frame, density, registration or tilt (tests/test_calibrate.py); a runtime-tinted layer blended as straight alpha, which halves its colour (tests/test_composite.py)."
-acceptance = "python -m pytest -q tests/test_contract.py tests/test_views.py tests/test_lua_layers.py tests/test_belt.py tests/test_belt_sheet.py tests/test_rotated.py tests/test_rotated_envelope.py tests/test_budget.py tests/test_split.py tests/test_sprite_budget.py tests/test_render_classes.py tests/test_structure.py tests/test_stages.py tests/test_sources.py tests/test_entities.py tests/test_paths_config.py tests/test_content_root.py tests/test_setup.py tests/test_composite.py tests/test_loop_shot.py tests/test_run_variant_views.py tests/test_runtime_game.py tests/test_structure_situ_cells.py tests/test_calibrate.py tests/test_mod_load.py"
+defect = "Typed scale, shift or frame numbers that drift from the declaration; sheets past the sprite memory budget; structure out rows read at the wrong column (tests/test_structure.py); the stage table disagreeing with run.py (tests/test_stages.py); a calibration render off its contract frame, density, registration or tilt (tests/test_calibrate.py); a runtime-tinted layer blended as straight alpha, which halves its colour (tests/test_composite.py); a thin moving shadow dropped from the frames that carry it, and a frozen one (tests/test_carried_shadow.py)."
+acceptance = "python -m pytest -q tests/test_contract.py tests/test_views.py tests/test_lua_layers.py tests/test_belt.py tests/test_belt_sheet.py tests/test_rotated.py tests/test_rotated_envelope.py tests/test_budget.py tests/test_split.py tests/test_carried_shadow.py tests/test_sprite_budget.py tests/test_render_classes.py tests/test_structure.py tests/test_stages.py tests/test_sources.py tests/test_entities.py tests/test_paths_config.py tests/test_content_root.py tests/test_setup.py tests/test_composite.py tests/test_loop_shot.py tests/test_run_variant_views.py tests/test_runtime_game.py tests/test_structure_situ_cells.py tests/test_calibrate.py tests/test_mod_load.py"
 removal = "Nothing exports: no sheet, frame, shift or Lua can be produced, and every build and every other capability's output stops."
 consumers = "Every build in the engine and the content root (the run.py stages); the calibration builds in library/calibration/builds; scripts/calibrate.py."
 alternatives = "BRIEF C1 decision: code unchanged, one spec page added; the budget and split were folded in rather than left unowned. Rewriting the contract is a non-goal (BRIEF section 2)."
@@ -138,6 +148,7 @@ entries = [
     "forge/structure.py",
     "forge/budget.py",
     "forge/split.py",
+    "forge/carried_shadow.py",
     "forge/bl/sources.py",
     "forge/bl/belt_render.py",
     "forge/bl/rotated_render.py",
@@ -157,20 +168,15 @@ entries = [
     "scripts/ingame/loop_shot.py",
     "scripts/ingame/mod_load.py",
     "scripts/ingame/runtime_game.py",
+    "scripts/pack_resource.py",
     "library/calibration/builds/*.py",
 ]
 resources = [
     "forge/calibration/sprite-budget-v1.json",
     "skills/forge-render/SKILL.md",
-    "skills/forge/references/belts-*.md",
-    "skills/forge/references/build-contract.md",
-    "skills/forge/references/factorio-output.md",
-    "skills/forge/references/projection-contract.md",
-    "skills/forge/references/projection-framing.md",
-    "skills/forge/references/spec-render-contract.md",
-    "skills/forge/references/sprite-memory.md",
-    "skills/forge/references/structures-frame.md",
-    "skills/forge/references/structures-geometry.md",
+    "skills/forge/references/render-contract.md",
+    "skills/forge/references/render-output.md",
+    "skills/forge/references/class-belts-structures.md",
 ]
 
 [capability.C2]
@@ -192,8 +198,11 @@ entries = [
     "forge/bl/rig.py",
     "forge/bl/render.py",
     "forge/bl/grade.py",
+    "forge/bl/camera_read.py",
     "forge/bl/gpu_queue.py",
+    "blender_scripts/startup/forge_gpu_queue.py",
     "scripts/queue_widget.ps1",
+    "scripts/queue_widget/*.cs",
     "forge/lights.py",
     "forge/sun.py",
     "scripts/blender_gui.ps1",
@@ -204,11 +213,8 @@ entries = [
     "scripts/scene_check.py",
 ]
 resources = [
-    "skills/forge/references/body-grade.md",
-    "skills/forge/references/compositing.md",
-    "skills/forge/references/projection-interiors.md",
-    "skills/forge/references/projection-sun.md",
-    "skills/forge/references/spec-scene.md",
+    "skills/forge/references/render-compositing.md",
+    "skills/forge/references/render-projection.md",
 ]
 
 [capability.C3]
@@ -237,13 +243,8 @@ resources = [
     "forge/materials/*.toml",
     "forge/materials/schema/",
     "library/materials/",
-    "skills/forge/references/asset-library-materials.md",
-    "skills/forge/references/glow-and-emissive.md",
-    "skills/forge/references/image-textures.md",
-    "skills/forge/references/modelling-materials-tone.md",
-    "skills/forge/references/materials-graph.md",
-    "skills/forge/references/modelling-materials.md",
-    "skills/forge/references/wear-by-cause.md",
+    "skills/forge/references/model-materials.md",
+    "skills/forge/references/model-glow.md",
     "skills/forge-model/recipes/technique-machine-grime.md",
     "skills/forge-model/recipes/finish-*.md",
 ]
@@ -273,11 +274,8 @@ entries = [
 ]
 resources = [
     "forge/construction.toml",
-    "skills/forge/references/asset-library-parts-masonry.md",
-    "skills/forge/references/asset-library-parts-structural.md",
-    "skills/forge/references/modelling-house-rules.md",
-    "skills/forge/references/roofs-and-periodic-surfaces.md",
-    "skills/forge/references/walls.md",
+    "skills/forge/references/model-buildings.md",
+    "skills/forge/references/class-ore-patches.md",
     "skills/forge-model/recipes/RECIPE-FORMAT.md",
     "skills/forge-model/recipes/construction-lead-joints.md",
     "skills/forge-model/recipes/construction-makehuman-figure.md",
@@ -296,9 +294,9 @@ user_task = "Declare fluid ports and heat sockets once and validate hand-authore
 inputs = "A connection declaration; the vanilla heat-pipe gains; rendered and in-game frames."
 outputs = "Fitting and socket geometry, registration reports, the fluid and glow kit with its Lua, heat-pipe match and in-game shot reports."
 owner = "forge/connections.py, forge/ports.py, forge/heat_pipe.py, forge/bl/heat_pipe.py, forge/heat_pipe_ingame.py, forge/connection_ingame.py, scripts/heat_pipe_match.py, scripts/ingame/heat_pipe_shot.py, scripts/ingame/connection_shot.py."
-defect = "Corrections the owner has repeated (connections.md, Corrections the owner has had to repeat); a heat pipe that does not match vanilla; a fitting off its anchor or vanilla's sizes; a stub baked into the body; two connections of one fluid box facing one direction from different places; a fluid picture that stops short of the vanilla flange; a flipped building whose fittings stay on the unflipped side."
+defect = "Corrections the owner has repeated (model-connections.md, Corrections the owner has had to repeat); a heat pipe that does not match vanilla; a fitting off its anchor or vanilla's sizes; a stub baked into the body; two connections of one fluid box facing one direction from different places; a fluid picture that stops short of the vanilla flange; a flipped building whose fittings stay on the unflipped side."
 acceptance = "python -m pytest -q tests/test_connections.py tests/test_connections_blender.py tests/test_heat_pipe.py tests/test_heat_pipe_ingame.py tests/test_heat_pipe_shot.py tests/test_connection_ingame.py tests/test_connection_shot.py"
-removal = "Each build would hand-place pipe and port geometry with no anchor or vanilla check, and the repeated corrections in connections.md would return."
+removal = "Each build would hand-place pipe and port geometry with no anchor or vanilla check, and the repeated corrections in model-connections.md would return."
 consumers = "Content heat-pipe builds through content-root helpers; two approved builds keep their pinned bundle copies (BRIEF C5)."
 alternatives = "BRIEF C5: generate body geometry from the declaration (rejected), author by hand and validate against declared anchors (recommended)."
 derived = ["removal", "consumers"]
@@ -311,8 +309,9 @@ entries = [
 ]
 resources = [
     "forge/heat_pipe_gains.json",
-    "skills/forge/references/connections.md",
+    "skills/forge/references/model-connections.md",
     "skills/forge-model/recipes/construction-heat-pipe-connection.md",
+    "skills/forge-model/recipes/construction-fluid-connection.md",
 ]
 
 [capability.C6]
@@ -322,7 +321,7 @@ inputs = "A build id, its outputs and source; the repository tree and this regis
 outputs = "Gate verdicts and logs; corpus health and layout reports."
 owner = "forge/gates.py and scripts/gate.py; the gate scripts; forge/health.py; forge/layout.py with this register."
 defect = "Missing inputs reported as SKIPPED (gates.py), dangling test citations doc-health missed (admission audit), a file no capability owns, an unchecked finish on a moving part, a material library's exposures reported as duplicate node trees to merge (tests/test_scene_audit.py)."
-acceptance = "python -m pytest -q tests/test_gate_cli.py tests/test_gate_profiles.py tests/test_gate_scheduling.py tests/test_finish_certify.py tests/test_finish_acceptance.py tests/test_build_audit.py tests/test_clean_source.py tests/test_measure_flow.py tests/test_gate_classes.py tests/test_gate_tone_consumer.py tests/test_health_content_routes.py tests/test_health_style_numbers.py tests/test_layout.py tests/test_finish.py tests/test_holdout_ties.py tests/test_shadow_source.py tests/test_loop_seam.py tests/test_clearance_source_window.py tests/test_classify_tone.py tests/test_tone_density.py tests/test_tone_edge.py tests/test_tone_height_criterion.py tests/test_tone_hot_saturated.py tests/test_vanilla_band.py tests/test_style_profiles.py tests/test_style_scaffold.py tests/test_blender_executable_selection.py tests/test_content_imports.py tests/test_content_legacy_paths.py tests/test_health_test_citations.py tests/test_health_gate_lists.py tests/test_publish_plugin.py tests/test_published_tree.py tests/test_occlusion.py tests/test_scene_audit.py; python scripts/layout.py; python scripts/health.py"
+acceptance = "python -m pytest -q tests/test_gate_cli.py tests/test_gate_profiles.py tests/test_gate_scheduling.py tests/test_finish_certify.py tests/test_finish_acceptance.py tests/test_build_audit.py tests/test_clean_source.py tests/test_measure_flow.py tests/test_belt_joins.py tests/test_gate_classes.py tests/test_gate_tone_consumer.py tests/test_health_content_routes.py tests/test_health_style_numbers.py tests/test_layout.py tests/test_finish.py tests/test_holdout_ties.py tests/test_shadow_source.py tests/test_loop_seam.py tests/test_clearance_source_window.py tests/test_classify_tone.py tests/test_tone_density.py tests/test_tone_edge.py tests/test_tone_height_criterion.py tests/test_tone_hot_saturated.py tests/test_tone_rows.py tests/test_vanilla_band.py tests/test_style_profiles.py tests/test_style_scaffold.py tests/test_blender_executable_selection.py tests/test_content_imports.py tests/test_content_legacy_paths.py tests/test_health_test_citations.py tests/test_health_gate_lists.py tests/test_publish_plugin.py tests/test_published_tree.py tests/test_occlusion.py tests/test_scene_audit.py; python scripts/layout.py; python scripts/health.py"
 removal = "Nothing would check a build before review or a repository change before commit; every other capability's acceptance runs through it."
 consumers = "Every build (forge verify, forge run); maintainers on every repository change."
 alternatives = "BRIEF C6 finish checks: local-coordinate finishes, certified rest bake (chosen for production), sampled comparison (expert only)."
@@ -340,6 +339,7 @@ entries = [
     "scripts/health.py",
     "scripts/layout.py",
     "scripts/audit_build.py",
+    "scripts/belt_joins.py",
     "scripts/classify.py",
     "scripts/finish_check.py",
     "scripts/holdout_ties.py",
@@ -359,9 +359,6 @@ resources = [
     "skills/forge-update/SKILL.md",
     "skills/forge-critic/SKILL.md",
     "skills/forge/CORPUS.md",
-    "skills/forge/references/building-doctrine.md",
-    "skills/forge/references/checks.md",
-    "skills/forge/references/verification-tone.md",
 ]
 
 [capability.C7]
@@ -373,7 +370,7 @@ owner = "forge/review.py, review_flow.py, review_gate.py, workflow.py, inspectio
 defect = "A promoted master that is not the accepted bytes; a stale receipt, edited output or stale consumer copy reading as a current handoff (tests/test_handoff_freshness.py); a revision silently dropping an accepted object (tests/test_inventory_diff.py); a candidate that moves, rescales, edits or drops an object of the owner's supplied file while calling it kept (tests/test_supplied_geometry.py); promotion blocked for a Claude user with no native reviewer (forge review --accept-owner); mechanical findings, tone included, surfacing one per review or only after acceptance, and an agent's brief decision read as owner authority (tests/test_review_findings.py); a packet of plain boxes reading the same as a built one, with no richness numbers, critique record, technique-plan note or project exemplars, or an advisory one of those blocking a packet or acceptance; a plain part (an untouched primitive, only untextured materials, an unbevelled box), an unmeasured scene or a brief without a technique plan table carrying a Finish column passing review, and a packet without a close-up of each plan part and plain part (tests/test_richness.py, tests/test_richness_scene.py, tests/test_review_quality.py); a vanilla peer drawn or measured from one sprite file, a fragment of the entity, without saying so (tests/test_vanilla_peers.py); a hand-set material beside a style's material library going unreported, or failing a style that does not require the library (tests/test_richness.py, tests/test_richness_scene.py, tests/test_review_quality.py); a player-coloured option board at a size other than the declared scale, with a row drawing another row's mask or cell, or with a frame it cannot draw passing silently (tests/test_tint_options.py); a form packet whose proof still keeps the body still's hidden parts hidden or draws them in clay, or a board label running into the next panel (tests/test_form_evidence.py)."
 acceptance = "python -m pytest -q tests/test_review.py tests/test_workflow.py tests/test_workflow_consumer_metadata.py tests/test_inspection.py tests/test_icon_handoff.py tests/test_forge_cli.py tests/test_render_inputs.py tests/test_api_compat.py tests/test_api_skills.py tests/test_handoff_freshness.py tests/test_inventory_diff.py tests/test_supplied_geometry.py tests/test_review_findings.py tests/test_vanilla_sprites.py tests/test_vanilla_peers.py tests/test_richness.py tests/test_richness_scene.py tests/test_review_quality.py tests/test_tint_options.py tests/test_form_evidence.py"
 removal = "No candidate could be reviewed, accepted or promoted, and the consumer owner would have no receipt to copy from."
-consumers = "Every source build with a review configuration; consumer owners through mod-handoff.md."
+consumers = "Every source build with a review configuration; consumer owners through render-output.md."
 alternatives = "BRIEF section 5: one forge command with verbs per workflow (recommended), separate scripts (rejected), a Blender add-on panel as the main interface (rejected as primary). Forge has no command that writes into a consumer mod."
 derived = ["removal", "consumers"]
 entries = [
@@ -388,7 +385,9 @@ entries = [
     "forge/richness.py",
     "forge/bl/richness.py",
     "forge/bl/supplied.py",
+    "forge/convert.py",
     "scripts/forge.py",
+    "scripts/migrate_v3.py",
     "scripts/standard_scene.py",
     "scripts/review.py",
     "scripts/archive.py",
@@ -398,15 +397,16 @@ entries = [
     "scripts/richness.py",
     "scripts/tint_options.py",
     "scripts/ingame/vanilla_capture.py",
+    "scripts/ingame/batch_shot.py",
+    "scripts/ingame/candidate_payload.py",
 ]
 resources = [
     "README.md",
     "forge/api-surface.json",
     "skills/forge-model/SKILL.md",
-    "skills/forge/references/asset-release-gate.md",
-    "skills/forge/references/blend-workflow.md",
-    "skills/forge/references/briefs.md",
-    "skills/forge/references/mod-handoff.md",
+    "skills/forge/references/review-gate.md",
+    "skills/forge/references/model-workflow.md",
+    "skills/forge/references/model-briefs.md",
 ]
 
 [capability.C8]
@@ -425,10 +425,9 @@ derived = ["removal", "consumers", "alternatives"]
 entries = [
     "forge/bl/bm.py",
     "forge/bl/mod.py",
+    "forge/bl/geonodes.py",
 ]
 resources = [
-    "skills/forge/references/asset-library-primitives.md",
-    "skills/forge/references/modelling-build-module.md",
     "skills/forge-model/recipes/construction-tapered-sweep.md",
     "skills/forge-model/recipes/technique-bevel.md",
     "skills/forge-model/recipes/technique-boolean-cut.md",
@@ -447,7 +446,7 @@ resources = [
     "skills/forge-model/recipes/technique-trim-sheets-and-decals.md",
     "skills/forge-model/recipes/technique-uv-unwrap-texel-density.md",
     "skills/forge-model/recipes/technique-weighted-normal-bevel.md",
-    "skills/forge/references/machine-anatomy.md",
+    "skills/forge-model/recipes/technique-sculptural-prop-import.md",
 ]
 builders = ["forge/bl/bm.py", "forge/bl/mod.py"]
 
@@ -472,13 +471,15 @@ entries = [
     "forge/bl/anim.py",
     "forge/bl/pose.py",
     "forge/bl/spring_chain.py",
+    "scripts/ingame/inserter_shot.py",
 ]
 resources = [
-    "skills/forge/references/gearing-*.md",
+    "skills/forge/references/model-mechanisms.md",
     "skills/forge-model/recipes/construction-gear-pair.md",
     "skills/forge-model/recipes/technique-steam-loop.md",
     "skills/forge-model/recipes/technique-armature-posing.md",
     "skills/forge-model/recipes/technique-spring-chain.md",
+    "skills/forge-model/recipes/technique-even-rotation-loop.md",
 ]
 
 [capability.C9.recorded_failures]
@@ -496,7 +497,7 @@ owner = "forge/catalog.py (engine parts, content-root shared code, the material 
 defect = "Directional-texturing failures repeated by re-authoring (bm.py uv_member); a part promoted only after a second consumer re-authored it; a part or recipe stated for another material ranked first for a task, and parts modules missing from the search (tests/test_discovery_applicability.py)."
 acceptance = "python -m pytest -q tests/test_discovery_applicability.py"
 removal = "Authors start from nothing; the forge-model skill's find-first step has no command."
-consumers = "The forge-model skill requires find.py before authoring; reuse-workflow.md and asset-library-growth.md route through it."
+consumers = "The forge-model skill requires find.py before authoring; model-workflow.md and technique-library-append.md route through it."
 alternatives = "BRIEF C10: keep narrowly, one command over engine parts and the content root."
 derived = ["removal", "consumers", "alternatives"]
 entries = [
@@ -505,8 +506,7 @@ entries = [
     "scripts/find_asset.py",
 ]
 resources = [
-    "skills/forge/references/reuse-workflow.md",
-    "skills/forge/references/asset-library-growth.md",
+    "skills/forge-model/recipes/technique-library-append.md",
 ]
 
 [capability.C11]
@@ -514,7 +514,7 @@ name = "Live session"
 user_task = "Author and inspect in a running Blender through MCP, then reload the build."
 inputs = "A running Blender with the MCP add-on; a build or source to reload."
 outputs = "A reloaded scene; screenshots; a confirmed source identity."
-owner = "forge/live.py (provider, extension and endpoint), forge/session.py (each agent session's port and its agents' extra ports), forge/bl/gui_idle.py and forge/gui_reap.py (closing idle, released and hung GUI Blenders), scripts/blender_mcp_session.py (the provider started on that port), scripts/mcp.py, scripts/reload_live.py, skills/forge/references/mcp-session.md; forge setup reports live-authoring readiness."
+owner = "forge/live.py (provider, extension and endpoint), forge/session.py (each agent session's port and its agents' extra ports), forge/bl/gui_idle.py and forge/gui_reap.py (closing idle, released and hung GUI Blenders), scripts/blender_mcp_session.py (the provider started on that port), scripts/mcp.py, scripts/reload_live.py, skills/forge/references/model-mcp.md; forge setup reports live-authoring readiness."
 defect = "Stale geometry and cached build and shared modules after a reload (reload_live.py, tests/test_reload_live.py); a reload replacing the scene of a file that is not the build's declared source, or emptying an authored master by rebuilding it (reload_live.py check_source); a responding Blender with a different source open (mcp.py); setup claiming live authoring ready with a missing provider, launcher or extension, no responding GUI or the wrong open source (forge/live.py, forge/setup.py); one agent session's MCP tools or live commands reaching another session's Blender, or an agent's extra port taken for its session's own (forge/session.py, scripts/blender_mcp_session.py, tests/test_session.py); an idle, released or hung GUI Blender holding memory, or one closed while in use or with unsaved work (forge/bl/gui_idle.py, forge/gui_reap.py, tests/test_gui_idle.py)."
 acceptance = "python -m pytest -q tests/test_reload_live.py tests/test_live_startup.py tests/test_live_setup.py tests/test_session.py tests/test_gui_idle.py"
 removal = "Live edits would act on stale modules or the wrong open file; scripts/review.py's live capture loses its client."
@@ -531,16 +531,16 @@ entries = [
     "scripts/reload_live.py",
 ]
 resources = [
-    "skills/forge/references/mcp-session.md",
+    "skills/forge/references/model-mcp.md",
 ]
 
 [capability.C12]
 name = "Item icons"
 user_task = "Model an item and get its icon and belt pictures."
 inputs = "A bundle declaring ITEM = ItemSpec(...): the model, a yaw and an optional collection per pose."
-outputs = "120x64 mip strips of the icon and each picture, item.lua, the review board and orbit sheet, the item receipt, and an item review packet."
-owner = "forge/item.py (declaration, framing, strips, Lua), forge/bl/item_render.py (stills, orbit, geometry check, digest), run.py --stage item and item-geometry, scripts/pack_item.py (strips, board, orbit, receipt, the item-strip and item-fit checks), forge/item_review.py (item packet, acceptance and promotion); the built-in item camera profile lives in forge/cameras.py."
-defect = "Icons from separate rigs that differ in tilt, framing and light: eight content rigs from 30 to 45 degrees and the Carrying Jar's own lights (docs/design/inflight/item-render-class/BRIEF.md); a strip off 120x64, an empty mip or a subject touching the frame edge (item-strip); an icon whose long axis is not 62 px on the 64 px mip (item-fit); an item build that sets its own tilt, light or framing (render-class, tests/test_item_render_class.py)."
+outputs = "64x64 icons (no baked mipmaps) of the icon and each picture, item.lua, the review board and orbit sheet, the item receipt, and an item review packet."
+owner = "forge/item.py (declaration, framing, icons, Lua), forge/bl/item_render.py (stills, orbit, geometry check, digest), run.py --stage item and item-geometry, scripts/pack_item.py (icons, board, orbit, receipt, the item-strip and item-fit checks), forge/item_review.py (item packet, acceptance and promotion); the built-in item camera profile lives in forge/cameras.py."
+defect = "Icons from separate rigs that differ in tilt, framing and light: eight content rigs from 30 to 45 degrees and the Carrying Jar's own lights (docs/design/inflight/item-render-class/BRIEF.md); an icon off 64x64, an empty icon or a subject touching the frame edge (item-strip); an icon whose long axis is not 62 px on the 64x64 icon (item-fit); an item build that sets its own tilt, light or framing (render-class, tests/test_item_render_class.py)."
 acceptance = "python -m pytest -q tests/test_item.py tests/test_item_render_class.py tests/test_item_review.py; python scripts/forge.py render calib-item --stage item"
 removal = "Plugin users lose modelled item art and go back to per-project icon rigs."
 consumers = "Content builds that declare ITEM; library/calibration/builds/calib-item.py."
@@ -559,7 +559,7 @@ resources = []
 
 [[decision]]
 topic = "Audit cut rows for capabilities BRIEF r4 later admitted"
-decision = "They stay, under the capability the audit's needs list names: catalog, discover, find, find_asset, reuse-workflow.md and asset-library-growth.md (C10); mcp.py, reload_live.py and mcp-session.md (C11); the tapered-sweep and five technique recipes, asset-library-primitives.md and modelling-build-module.md (C8); gear.py, the gearing references, construction-gear-pair.md and technique-steam-loop.md (C9, decided per item in 11.4)."
+decision = "They stay, under the capability the audit's needs list names: catalog, discover, find and find_asset (C10); mcp.py, reload_live.py and model-mcp.md (C11); the tapered-sweep and five technique recipes (C8); gear.py, model-mechanisms.md, construction-gear-pair.md and technique-steam-loop.md (C9, decided per item in 11.4)."
 why = "Plan 3.3's rule: a cut row whose capability BRIEF r4 later admitted stays. The audit marked these none-dagger (real need, no feature) and lists each under one of its four uncovered needs, which became C8 to C11."
 
 [[decision]]
@@ -598,7 +598,7 @@ decision = "textures and materials C3, style C6."
 why = "Task 2.2 moved them with their lookups: forge/paths.py textures_dir for C3, forge/style.py for the style data."
 
 [[decision]]
-topic = "skills/forge/references/briefs.md"
+topic = "skills/forge/references/model-briefs.md"
 decision = "C7."
 why = "A brief is the review authority: forge-model starts from it and review checks the candidate against it."
 
@@ -606,3 +606,8 @@ why = "A brief is the review authority: forge-model starts from it and review ch
 topic = "scripts/publish_plugin.py, distribution.toml"
 decision = "Whole-file locations owned by C6's maintainer profile, not capability entries."
 why = "They serve the plugin publish of phase P, a repository change, not a user job; distribution.toml keeps publish_plugin.py out of the plugin."
+
+[[decision]]
+topic = "The 15 prefixed references (forge-v3 V3-DOCS-1)"
+decision = "One capability each: render-contract, render-output and class-belts-structures C1; render-compositing and render-projection C2; model-materials and model-glow C3; model-buildings and class-ore-patches C4; model-connections C5; review-gate, model-workflow and model-briefs C7; model-mechanisms C9; model-mcp C11."
+why = "A file appears in at most one capability's declarations. render-output folds the handoff, sprite-memory and check pages into the render contract's output; model-mechanisms folds the gearing and inserter pages into motion; asset-library-primitives.md, asset-library-parts-masonry.md, asset-library-parts-structural.md and modelling-build-module.md retired to docs/history/."

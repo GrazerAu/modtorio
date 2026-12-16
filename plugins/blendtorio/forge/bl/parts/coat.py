@@ -1,6 +1,6 @@
 """Coat: a film caked onto a moving part, such as ore dust on a millstone or slurry on a roller.
 
-A coat is a **detachable object** in `asset-library-growth.md`'s sense: what lies on a turning
+A coat is a **detachable object** in `model-workflow.md`'s sense: what lies on a turning
 stone reads no datum of the building, only the part it rides on. Its first consumer is
 a stone crusher's pass 08, whose millstones carry the ore's dust.
 
@@ -21,7 +21,7 @@ part than the holdout-ties gate's `DISTANCE`, or the tint pass's tie check fails
 (0.5 mm cleared it on the crusher; the clearance to whatever the part rolls over is the caller's,
 and 1.5 mm grazed the crusher's bed). And the cut must lie where the wiring already draws nothing
 (`clear_below`), so the mesh border the cut leaves is invisible and the coat does not end on a
-straight line (`wear-by-cause.md`).
+straight line (`model-materials.md`).
 
 The bounds are pure Python, so `tests/test_coat.py` checks them in system Python; `shell_on` and
 `cover_alpha` import Blender inside their bodies.

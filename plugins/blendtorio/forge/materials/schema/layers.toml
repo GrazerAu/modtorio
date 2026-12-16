@@ -7,7 +7,7 @@
 # `forge.bl.materials.wear.wear_sources`). `families` are those the standard assigns it to; a family
 # schema may list only layers assigned to it. `status = "proposed"` marks a cause the code does not
 # state; the layer is used as written (owner, 2026-10-17). How a build applies each layer:
-# skills/forge/references/wear-by-cause.md.
+# skills/forge/references/model-materials.md.
 
 [layer.edge_wear]
 cause = "Hands and tools rub metal bare; weather silvers timber arrises"

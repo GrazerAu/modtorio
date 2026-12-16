@@ -68,7 +68,7 @@ import re
 
 from . import sun as sunmod
 from .cameras import Camera
-from .lights import TINT, TINT_PREFIX, is_tint
+from .lights import RECEIVED, TINT, TINT_PREFIX, is_tint
 from .sources import BlendSource, ProceduralSource, Source, select as select_source
 from .views import (
     ViewSet,
@@ -278,6 +278,22 @@ class TintPass:
 
 
 @dataclass(frozen=True)
+class CarriedShadow:
+    """How the shadow the mechanism casts on the held body is cleaned (`forge.carried_shadow`).
+
+    A patch of darkening at or above `grow` is the cast shadow when at least `voxels` of its
+    pixels, counted over the whole loop, reach `seed`. A pixel keeps its value while it changes by
+    `hold` or less. Lower `seed` and `grow` keep fainter shadow and cost atlas. The defaults keep
+    shadows one or two pixels wide, such as a rope's.
+    """
+
+    seed: float = 0.16
+    grow: float = 0.08
+    voxels: int = 100
+    hold: float = 0.06
+
+
+@dataclass(frozen=True)
 class EntitySpec:
     """Everything the pipeline needs to turn a build into shippable sprites."""
 
@@ -426,6 +442,11 @@ class EntitySpec:
     # and then again as light. Off by default; `additive()` is unaffected.
     mechanism_glow: bool = field(default=False, kw_only=True)
 
+    # Opt-in: a mechanism split out of one held body frame carries the shadow its members cast on
+    # that body, as black under its own frames. Needs a one-frame `base` and an animated
+    # `mechanism` whose members are outside `base`; the render adds the raw pass `received`.
+    carried_shadow: CarriedShadow | None = field(default=None, kw_only=True)
+
     # Recipe-tinted parts. The pass renders its members alone, every other solid
     # a holdout, and ships greyscale, because the engine multiplies it by the
     # recipe's `crafting_machine_tint` channel named here. Only a
@@ -497,6 +518,8 @@ class EntitySpec:
         return tuple(name for name in order if name in self.passes)
 
     def frames_for(self, pass_name: str) -> int:
+        if pass_name == RECEIVED:
+            return self.frames_for("mechanism")
         for name, count in self.pass_frames:
             if name == pass_name:
                 return count
@@ -872,6 +895,13 @@ def check_sheet(spec: EntitySpec) -> list[str]:
     still = [p for p in spec.split_passes if p in spec.passes and spec.frames_for(p) < 2]
     if still:
         problems.append(f"split_passes needs animated passes: {still}")
+    if spec.carried_shadow is not None and not (
+            {"base", "mechanism"} <= set(spec.passes) and spec.frames_for("base") == 1
+            and spec.frames_for("mechanism") > 1):
+        problems.append("carried_shadow needs a one-frame base and an animated mechanism")
+    if (k := spec.carried_shadow) is not None and not (
+            0 <= k.hold < k.grow <= k.seed <= 1 and k.voxels >= 1):
+        problems.append("carried_shadow needs 0 <= hold < grow <= seed <= 1 and voxels from 1")
     problems.extend(tint_problems(spec))
     if type(spec.glow_bounces) is not int or spec.glow_bounces < 0:
         problems.append("glow_bounces must be a whole number from 0")

@@ -3,7 +3,7 @@
     python scripts/belt_run.py my_belt east
     python scripts/belt_run.py my_belt east --tiles 5 --frame 0
 
-`references/belts-workflow.md` says to judge a repeat on the multi-tile run and never on
+`references/class-belts-structures.md` says to judge a repeat on the multi-tile run and never on
 one tile, because a 0.5-tile flow period is only legible as a repeat once you can
 see several of them. This is the tool that makes that possible before the sheet
 is in game.

@@ -250,6 +250,55 @@ def plan_cuts(centres, *, target: float = 1.35, clear: float = 0.07,
     return cuts
 
 
+FLANGE_CHAMFER = 0.03
+"""The arris on a flange rim, about one pixel at 32 px per tile."""
+
+TURNS = {"up": (0.0, 0.0, 1.0), "down": (0.0, 0.0, -1.0),
+         "left": (0.0, 1.0, 0.0), "right": (0.0, -1.0, 0.0)}
+"""Where `flanged_elbow` bends to, in its local frame, where the flow enters along +X."""
+
+
+def flange_size(r_outer: float) -> dict:
+    """Flange and bolt sizes for a pipe of outer radius `r_outer`, chunky enough for 32 px.
+
+    The rim stands at least 0.075 proud so its chamfer and bolt heads survive; the ring holds
+    8 bolts under r 0.12, else 12, as the cast-iron rules do (`metal.bolt_ring`).
+    """
+    flange_r = max(1.45 * r_outer, r_outer + 0.075)
+    t = max(0.07, 0.35 * r_outer)
+    rim = flange_r - r_outer
+    return {
+        "flange_r": flange_r,
+        "flange_t": t,
+        "chamfer": min(FLANGE_CHAMFER, 0.4 * t, 0.4 * rim),
+        "bolts": 8 if r_outer < 0.12 else 12,
+        "bolt_r": max(0.022, 0.3 * rim),
+        "bolt_ring": r_outer + 0.5 * rim,
+    }
+
+
+def elbow_centreline(bend_r: float, angle_deg: float, steps: int, turn=(0.0, 0.0, 1.0)):
+    """Stations of a bend entering at the origin along +X and turning toward `turn`.
+
+    Returns `[(centre, tangent, inward)]`, where `inward` points from the centreline toward the
+    bend's centre. `turn` is a unit vector across X.
+    """
+    if bend_r <= 0.0 or not 0.0 < angle_deg <= 180.0 or steps < 1:
+        raise ValueError(f"no bend of radius {bend_r} through {angle_deg} degrees")
+    d = _unit(turn)
+    if abs(d[0]) > 1e-9:
+        raise ValueError(f"turn {turn!r} must be across the flow, which enters along +X")
+    x = (1.0, 0.0, 0.0)
+    out = []
+    for i in range(steps + 1):
+        a = radians(angle_deg) * i / steps
+        centre = _add(_mul(x, bend_r * sin(a)), _mul(d, bend_r * (1.0 - cos(a))))
+        tangent = _add(_mul(x, cos(a)), _mul(d, sin(a)))
+        inward = _add(_mul(x, -sin(a)), _mul(d, cos(a)))
+        out.append((centre, tangent, inward))
+    return out
+
+
 def _jitter(key: str) -> float:
     """Deterministic value in [-1, 1]; never `random`, so a rebuild matches."""
     return crc32(key.encode()) / 0xFFFFFFFF * 2.0 - 1.0
@@ -420,7 +469,7 @@ def riveted_run(ob, *, sides: int = 24, target: float = 1.35,
         lengths.append(part)
 
     msh = bmesh.new()
-    tag = msh.faces.layers.int.new("pipe_length")
+    length_layer = msh.faces.layers.int.new("pipe_length")
     facet = cos(pi / sides)
     proud = r_outer + size["proud"]
     chamfer = min(size["proud"] * 0.45, size["width"] * 0.15)
@@ -442,12 +491,12 @@ def riveted_run(ob, *, sides: int = 24, target: float = 1.35,
         u = _radial(t, toward)
         v = _cross(t, u)
         _tag(bm.revolve_into(msh, collar, segments=32, matrix=_frame(c, t, u)),
-             tag, 0)
+             length_layer, 0)
         for i in range(size["rivets"]):
             a = tau * i / size["rivets"]
             d = _add(_mul(u, cos(a)), _mul(v, sin(a)))
             _tag(rivet(size["rivet_r"], _add(c, _mul(d, proud * cos(pi / 32))), d, t),
-                 tag, 0)
+                 length_layer, 0)
         joints_at.append((tuple(world @ Vector(c)),
                           tuple((world.to_3x3() @ Vector(t)).normalized())))
 
@@ -464,7 +513,7 @@ def riveted_run(ob, *, sides: int = 24, target: float = 1.35,
             c, t = axis_at(a + (b - a) * (i + 0.5) / count)
             d = seam_at(t, turns[n - 1])
             d = _add(_mul(d, cos(seat)), _mul(_cross(t, d), sin(seat)))
-            _tag(rivet(size["rivet_r"], _add(c, _mul(d, seat_r)), d, t), tag, n)
+            _tag(rivet(size["rivet_r"], _add(c, _mul(d, seat_r)), d, t), length_layer, n)
 
     bmesh.ops.recalc_face_normals(msh, faces=msh.faces)
     joints = bm.emit(msh, f"{name} joints", collection)
@@ -473,3 +522,204 @@ def riveted_run(ob, *, sides: int = 24, target: float = 1.35,
     tags.write(lengths, tag, role="length", dims=host)
     tags.write([joints], tag, role="joint", kind="rivet", dims=joint_dims)
     return lengths, joints, joints_at
+
+
+def _flange_into(msh, size, matrix, r_in):
+    """A chamfered flange ring from local z 0 (the joint face) to `flange_t` along +z."""
+    from .. import bm
+
+    t, ch, rf = size["flange_t"], size["chamfer"], size["flange_r"]
+    return bm.revolve_into(msh, [(r_in, 0.0), (rf - ch, 0.0), (rf, ch), (rf, t - ch),
+                                 (rf - ch, t), (r_in, t), (r_in, 0.0)],
+                           segments=32, matrix=matrix)
+
+
+def _bolts_into(msh, size, matrix, count):
+    """`count` domed bolt heads on a flange's back face (local z `flange_t`), pointing +z."""
+    from mathutils import Matrix
+
+    from .. import bm
+
+    r, h, ring, t = size["bolt_r"], 0.6 * size["bolt_r"], size["bolt_ring"], size["flange_t"]
+    for i in range(count):
+        a = tau * i / count + pi / count
+        place = matrix @ Matrix.Translation((ring * cos(a), ring * sin(a), t))
+        bm.revolve_into(msh, [(0.0, h), (r * 0.7, h * 0.92), (r, h * 0.5), (r, -0.004)],
+                        segments=10, matrix=place)
+
+
+def _emit(msh, place, name, collection, smooth=True):
+    import bmesh
+
+    from .. import bm
+
+    bmesh.ops.transform(msh, matrix=place, verts=msh.verts)
+    msh.normal_update()
+    bmesh.ops.recalc_face_normals(msh, faces=msh.faces)
+    ob = bm.emit(msh, name, collection)
+    if smooth:
+        bm.shade_auto(ob, 32.0)
+    return ob
+
+
+def _write_hardware(tags, tag, flange_ob, bolt_obs, size, count, host):
+    tags.write([flange_ob], tag, role="flange", dims={"flange_t": size["flange_t"], **host})
+    for ob in bolt_obs:
+        tags.write([ob], tag, role="fastener", kind="bolt", group=ob.name,
+                   dims={"bolt_r": size["bolt_r"], "bolt_count": count, **host})
+
+
+def flanged_elbow(radius, *, bend_radius=None, angle_deg=90.0, turn="up", wall=None,
+                  at=(0.0, 0.0, 0.0), yaw=0.0, matrix=None, sides=24, steps=None,
+                  bolts=None, name="Elbow", collection=None, tag=None):
+    """A bent pipe of outer `radius` with a bolted flange at each end.
+
+    The flow enters at `at` along +X turned by `yaw` about Z, and bends through `angle_deg` on
+    `bend_radius` (default 1.5 x `radius`, the tightest a cast bend reads as a bend rather than
+    a kink) toward `turn`: "up", "down", "left" or "right". `matrix` places it anywhere instead
+    of `at` and `yaw`. The body is a hollow swept tube `wall` thick; each flange is chamfered at
+    `FLANGE_CHAMFER` and carries a bolt ring on its back face, sized by `flange_size`.
+
+    Returns `[body, flanges, inlet_bolts, outlet_bolts]`, built in mesh space. The body carries
+    `pipe_start`, `pipe_end`, `pipe_end_dir` and `pipe_outer_radius` so the next run can join it.
+    Tagged `length`, `flange` and `fastener` (`tags`), the bolt rings as groups `<name>Bolts0/1`.
+    """
+    import bmesh
+    from mathutils import Matrix, Vector
+
+    from . import tags
+
+    if turn not in TURNS:
+        raise ValueError(f"turn is one of {sorted(TURNS)}, not {turn!r}")
+    bend = 1.5 * radius if bend_radius is None else bend_radius
+    if bend <= radius:
+        raise ValueError(f"bend radius {bend} must exceed the pipe radius {radius}")
+    wall = max(0.03, 0.22 * radius) if wall is None else wall
+    if not 0.0 < wall < radius:
+        raise ValueError(f"wall {wall} must be inside the pipe radius {radius}")
+    steps = max(4, int(angle_deg / 7.5)) if steps is None else int(steps)
+    size = flange_size(radius)
+    host = {"host_r": radius}
+    count = int(tags.size(tag, "bolt_count", bolts, size["bolts"], dims=host))
+    size["bolt_r"] = tags.size(tag, "bolt_r", None, size["bolt_r"])
+    place = matrix if matrix is not None else Matrix.Translation(at) @ Matrix.Rotation(yaw, 4, "Z")
+
+    stations = elbow_centreline(bend, angle_deg, steps, TURNS[turn])
+    across = _cross((1.0, 0.0, 0.0), _unit(TURNS[turn]))
+    msh = bmesh.new()
+    layers = []
+    for rho in (radius, radius - wall):
+        layers.append([[msh.verts.new(_add(c, _add(_mul(u, rho * cos(tau * j / sides)),
+                                                   _mul(across, rho * sin(tau * j / sides)))))
+                        for j in range(sides)] for c, _, u in stations])
+    for rings in layers:
+        for a, b in zip(rings, rings[1:]):
+            for j in range(sides):
+                i = (j + 1) % sides
+                msh.faces.new((a[j], a[i], b[i], b[j]))
+    for end in (0, -1):
+        o, n = layers[0][end], layers[1][end]
+        for j in range(sides):
+            i = (j + 1) % sides
+            msh.faces.new((o[j], o[i], n[i], n[j]))
+    body = _emit(msh, place, name, collection, smooth=False)
+    for poly in body.data.polygons:
+        poly.use_smooth = True
+
+    # Each flange's local +z points into the pipe from its joint face.
+    ends = [(stations[0][0], stations[0][1], stations[0][2]),
+            (stations[-1][0], _mul(stations[-1][1], -1.0), stations[-1][2])]
+    flanges = bmesh.new()
+    bolt_obs = []
+    for k, (c, inward, u) in enumerate(ends):
+        frame = _frame(c, inward, u)
+        _flange_into(flanges, size, frame, radius - 0.5 * wall)
+        group = f"{name}Bolts{k}"
+        tags.enforce_group(group, tag, "bolt", count, dims=host)
+        ring = bmesh.new()
+        _bolts_into(ring, size, frame, count)
+        bolt_obs.append(_emit(ring, place, group, collection))
+    flange_ob = _emit(flanges, place, f"{name}Flanges", collection)
+
+    body["pipe_start"] = tuple(place @ Vector(stations[0][0]))
+    body["pipe_end"] = tuple(place @ Vector(stations[-1][0]))
+    body["pipe_end_dir"] = tuple((place.to_3x3() @ Vector(stations[-1][1])).normalized())
+    body["pipe_outer_radius"], body["pipe_inner_radius"] = radius, radius - wall
+    tags.write([body], tag, role="length", dims=host)
+    _write_hardware(tags, tag, flange_ob, bolt_obs, size, count, host)
+    return [body, flange_ob, *bolt_obs]
+
+
+def manifold(radius, length, *, at=(0.0, 0.0, 0.0), along="X", branches=3, branch_r=None,
+             branch_len=None, branch_dir=(0.0, 0.0, 1.0), wall=None, sides=32, bolts=None,
+             name="Manifold", collection=None, tag=None):
+    """A collector drum of `radius` and `length` with `branches` flanged stubs along one side.
+
+    The drum lies along `along` ("X" or "Y") centred on `at`, closed by shallow dished heads
+    with a chamfered knuckle. The stubs leave it along `branch_dir`, which must be across the
+    drum, evenly spaced, `branch_r` in radius (default 0.4 x `radius`) and standing
+    `branch_len` (default 0.6 x `radius`) clear of the drum. Each stub starts inside the drum so
+    nothing abuts, and ends in a flange with a bolt ring on its back face (`flange_size`).
+
+    Returns `[drum, stubs, flanges, *bolt_rings]` built in mesh space, tagged `vessel`,
+    `length`, `flange` and `fastener`, the rings as groups `<name>Bolts<i>`.
+    """
+    import bmesh
+    from mathutils import Matrix
+
+    from .. import bm
+    from . import tags
+
+    axes = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0)}
+    if along not in axes:
+        raise ValueError(f"along is 'X' or 'Y', not {along!r}")
+    axis, out = axes[along], _unit(branch_dir)
+    if abs(_dot(axis, out)) > 1e-6:
+        raise ValueError(f"branch_dir {branch_dir!r} must be across the drum's {along} axis")
+    branches = int(branches)
+    if branches < 1:
+        raise ValueError("a manifold needs at least one branch")
+    br = 0.4 * radius if branch_r is None else branch_r
+    if not 0.0 < br <= 0.8 * radius:
+        raise ValueError(f"branch radius {br} must be positive and at most 0.8 x {radius}")
+    blen = 0.6 * radius if branch_len is None else branch_len
+    size = flange_size(br)
+    if length / branches < 2.0 * size["flange_r"] + 0.04:
+        raise ValueError(f"{branches} branches of radius {br} crowd a {length} drum; "
+                         f"their flanges would touch")
+    wall = max(0.03, 0.22 * br) if wall is None else wall
+    host = {"host_r": br}
+    count = int(tags.size(tag, "bolt_count", bolts, size["bolts"], dims=host))
+    size["bolt_r"] = tags.size(tag, "bolt_r", None, size["bolt_r"])
+    identity = Matrix.Identity(4)
+
+    c = min(max(FLANGE_CHAMFER, 0.1 * radius), 0.3 * radius)
+    d, half = 0.22 * radius, length / 2.0
+    msh = bmesh.new()
+    bm.revolve_into(msh, [(0.0, -half - d), (0.55 * radius, -half - 0.8 * d),
+                          (radius - c, -half), (radius, -half + c), (radius, half - c),
+                          (radius - c, half), (0.55 * radius, half + 0.8 * d), (0.0, half + d)],
+                    segments=sides, matrix=_frame(at, axis, out))
+    drum = _emit(msh, identity, name, collection)
+
+    stubs, flanges = bmesh.new(), bmesh.new()
+    z0, z1 = 0.4 * radius, radius + blen
+    bolt_obs = []
+    for i in range(branches):
+        origin = _add(tuple(at), _mul(axis, -half + length * (i + 0.5) / branches))
+        bm.revolve_into(stubs, [(br - wall, z1), (br, z1), (br, z0), (br - wall, z0),
+                                (br - wall, z1)], segments=24, matrix=_frame(origin, out, axis))
+        frame = _frame(_add(origin, _mul(out, z1)), _mul(out, -1.0), axis)
+        _flange_into(flanges, size, frame, br - 0.5 * wall)
+        group = f"{name}Bolts{i}"
+        tags.enforce_group(group, tag, "bolt", count, dims=host)
+        ring = bmesh.new()
+        _bolts_into(ring, size, frame, count)
+        bolt_obs.append(_emit(ring, identity, group, collection))
+    stub_ob = _emit(stubs, identity, f"{name}Stubs", collection)
+    flange_ob = _emit(flanges, identity, f"{name}Flanges", collection)
+
+    tags.write([drum], tag, role="vessel", dims={"host_r": radius})
+    tags.write([stub_ob], tag, role="length", dims=host)
+    _write_hardware(tags, tag, flange_ob, bolt_obs, size, count, host)
+    return [drum, stub_ob, flange_ob, *bolt_obs]

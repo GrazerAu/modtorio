@@ -31,7 +31,9 @@ Stdlib only, like `forge.gates` and `forge.style`.
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
+import json
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -250,29 +252,44 @@ def _score(recipe: Recipe, query: str) -> tuple[int, int]:
     returned separately because a body-only match is not an answer: every recipe
     names the neighbouring techniques it warns you off, so the stair recipe
     mentions Booleans and the bevel recipe mentions thin members.
+
+    **A partial match counts each query word once.** Summing partial intents
+    let a recipe that repeats one generic word across its intents outrank the
+    one that names the job: "coating patch on a wall" went to the fired-brick
+    recipe on six "... wall" intents, and "heat tint on a hot pipe" to the heat
+    pipe recipe on its "heat pipe ..." family. So a word earns its strongest
+    partial evidence once, and none when a whole intent in the query already
+    explains it.
     """
     q = query.lower().strip()
     if not q:
         return 0, 0
     words = _words(q)
     declared = 0
+    explained: set[str] = set()
+    partial: dict[str, float] = {}
     for intent in recipe.intents:
         low = intent.lower()
         intent_words = _words(low)
         if q == low:
             declared += 100
+            explained |= intent_words
         elif intent_words and intent_words <= words:
             # Every word of the intent is in the query: "straight stairs" for
             # "build a straight staircase" -- modulo stemming, handled below.
             declared += 40
+            explained |= intent_words
         else:
             # Scaled by the FRACTION of the intent matched, not the count. One
             # generic word shared with a two-word intent ("surface" against
             # "periodic surface") is weak evidence and used to score the same
             # as a whole single-word intent.
-            hit = len(intent_words & words)
-            if hit:
-                declared += int(round(20 * hit * hit / len(intent_words)))
+            hit = intent_words & words
+            for word in hit:
+                partial[word] = max(partial.get(word, 0.0),
+                                    20 * len(hit) / len(intent_words))
+    declared += int(round(sum(weight for word, weight in partial.items()
+                              if word not in explained)))
     declared += 8 * len(_words(recipe.name) & words)
     if recipe.summary:
         declared += 3 * len(_words(recipe.summary) & words)
@@ -359,3 +376,151 @@ def lint(directory: Path | None = None) -> list[str]:
             elif not resolves(value):
                 problems.append(f"{where}: {name} exemplar {value!r} does not exist")
     return problems
+
+
+# ------------------------------------------------------------------------------- CLI
+
+CLI_USAGE = """Find the repo's preferred way to build something.
+
+    python scripts/recipe.py search "masonry course"
+    python scripts/recipe.py show construction/masonry-course
+    python scripts/recipe.py list --kind construction
+    python scripts/recipe.py check          # lint the corpus
+
+`BRIEF.md` s2.1: the sequence is `intent -> find construction recipe -> find
+reusable implementation -> use/extend it -> verify`, NOT `intent -> recall random
+Blender techniques -> improvise a representation`. This command is the first
+step of that; `python scripts/find_asset.py "<need>"` is the second.
+
+**An empty result is a real answer.** It means the repo has not written down a
+method for this, so freeform construction is the honest path -- not a gate
+violation. The gate only binds to a `canonical` recipe, and then only until you
+state why it cannot satisfy the requirement:
+
+    RECIPE_MISMATCH stairs: canonical straight-stair recipe cannot satisfy
+    spiral topology; freeform method permitted for this component.
+
+`check` exits 1 if any recipe claims more than it has checked, so it can be
+wired into a gate.
+"""
+
+BADGE = {"canonical": "CANONICAL (the gate binds)",
+         "candidate": "candidate (informs, never blocks)",
+         "deprecated": "DEPRECATED"}
+
+
+def _one_line(recipe: Recipe) -> str:
+    return (f"{recipe.name:<34} {recipe.status:<11} "
+            f"{'impl: ' + recipe.impl if recipe.has_implementation else 'impl: none'}")
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    hits = search(args.intent)
+    if args.json:
+        print(json.dumps([{"score": s, "name": r.name, "status": r.status,
+                           "impl": r.impl, "exemplar": r.local_exemplar,
+                           "summary": r.summary, "path": paths.display(r.path)}
+                          for s, r in hits], indent=2))
+        return 0
+    if not hits:
+        print(f"no recipe for {args.intent!r}.")
+        print("The repo has not written down a method for this, so freeform "
+              "construction is the honest path -- the improvisation gate binds "
+              "only to a canonical recipe. Search for an implementation anyway:")
+        print(f'    python scripts/find_asset.py "{args.intent}"')
+        return 0
+    for score, recipe in hits[:args.limit]:
+        print(f"RECIPE:            {recipe.name}   [{BADGE[recipe.status]}]")
+        if recipe.summary:
+            print(f"                   {recipe.summary}")
+        print(f"REUSABLE IMPL:     {recipe.impl}")
+        if recipe.local_exemplar:
+            print(f"LOCAL EXEMPLAR:    {recipe.local_exemplar}")
+        print(f"LAST VERIFIED:     {recipe.last_verified}")
+        print(f"READ:              {paths.display(recipe.path)}"
+              f"    (score {score})")
+        print()
+    print(f'Then: python scripts/find_asset.py "{args.intent}"')
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    for recipe in load_all():
+        if recipe.name == args.name or recipe.path.stem == args.name:
+            print(recipe.path.read_text(encoding="utf-8"))
+            if recipe.content_exemplar and not recipe.exemplar:
+                print(f"LOCAL EXEMPLAR:    {recipe.content_exemplar}"
+                      f"    (content root {EXEMPLAR_INDEX})")
+            return 0
+    print(f"no recipe named {args.name!r}. Try: python scripts/recipe.py list")
+    return 1
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    rows = load_all()
+    if args.kind:
+        rows = [r for r in rows if r.kind == args.kind]
+    if args.status:
+        rows = [r for r in rows if r.status == args.status]
+    if args.json:
+        print(json.dumps([{"name": r.name, "kind": r.kind, "status": r.status,
+                           "intents": list(r.intents), "impl": r.impl,
+                           "exemplar": r.local_exemplar,
+                           "last_verified": r.last_verified} for r in rows],
+                         indent=2))
+        return 0
+    for kind in KINDS:
+        group = [r for r in rows if r.kind == kind]
+        if not group:
+            continue
+        print(f"{kind} recipes")
+        for recipe in group:
+            print(f"  {_one_line(recipe)}")
+        print()
+    canonical = sum(1 for r in rows if r.binds)
+    print(f"{len(rows)} recipes, {canonical} canonical (the improvisation gate "
+          f"binds to those only)")
+    return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    problems = lint()
+    if not problems:
+        rows = load_all()
+        print(f"[recipe] {len(rows)} recipes, all well-formed: every one names a "
+              f"status, an implementation or 'none', and a verified date")
+        return 0
+    for problem in problems:
+        print(f"[recipe] {problem}")
+    print(f"\n[recipe] {len(problems)} problem(s). Each is a way the corpus "
+          f"claims more than it has checked.")
+    return 1
+
+
+def cli(argv: list[str] | None = None) -> int:
+    """`scripts/recipe.py`: search, show, list and check the recipe corpus."""
+    p = argparse.ArgumentParser(description=CLI_USAGE,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    ps = sub.add_parser("search", help="find the recipe for an intent")
+    ps.add_argument("intent")
+    ps.add_argument("--limit", type=int, default=3)
+    ps.add_argument("--json", action="store_true")
+    ps.set_defaults(func=cmd_search)
+
+    psh = sub.add_parser("show", help="print one recipe")
+    psh.add_argument("name")
+    psh.set_defaults(func=cmd_show)
+
+    pl = sub.add_parser("list", help="list the corpus")
+    pl.add_argument("--kind", choices=list(KINDS))
+    pl.add_argument("--status", choices=list(STATUSES))
+    pl.add_argument("--json", action="store_true")
+    pl.set_defaults(func=cmd_list)
+
+    pc = sub.add_parser("check", help="lint the corpus")
+    pc.set_defaults(func=cmd_check)
+
+    args = p.parse_args(argv)
+    return args.func(args)

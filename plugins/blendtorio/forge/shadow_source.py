@@ -3,7 +3,7 @@ against its frame.
 
 The scene side, `forge/bl/shadow_source.py`, collects each caster's evaluated world vertices
 and triangles; this module measures them, so the rules test without Blender. The rules are
-`projection-sun.md § What the source casts`.
+`render-projection.md § What the source casts`.
 """
 
 from __future__ import annotations

@@ -76,7 +76,7 @@ than stretch. End caps take the ring's own plane. Pick the scale from the shippe
 pixel: the skiff's 0.23-tile bundles are 0.70 repeats per tile.
 
 Its two measured limits (bend density; the folded `u` that kills the closing
-seam) are stated with numbers in `references/image-textures.md` § Sweep UVs.
+seam) are stated with numbers in `references/model-materials.md` § Sweep UVs.
 **Do not restate them here** — an earlier revision claimed uniform density in
 three places at once.
 

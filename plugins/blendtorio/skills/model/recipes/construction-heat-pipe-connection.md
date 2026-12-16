@@ -19,7 +19,7 @@ APPLIES WHEN
   a heat connection.
 
 DO NOT APPLY
-: A fluid connection ([connections.md](../../forge/references/connections.md#fluid-fittings)).
+: A fluid connection ([model-connections.md](../../forge/references/model-connections.md#fluid-fittings)).
   Copper that is not heat pipe: patches, tracers, bus bars. Those take the building's own copper.
 
 ## PREFERRED METHOD
@@ -60,8 +60,32 @@ DO NOT APPLY
      nothing is, it stands on the ground as a junction box. Where the part behind stands proud
      of the gland's face, the rings, shortened, and the bolts sit on that part, measured by a
      ray along the run; the clearance gate fails rings or bolts buried in it.
-6. Leave the heat source's `pipe_covers` and `heat_pipe_covers` unset
-   ([connections.md](../../forge/references/connections.md#heat-connections)).
+6. Leave the heat source's `pipe_covers` and `heat_pipe_covers` unset unless the owner asks for
+   caps on unused connections ([model-connections.md](../../forge/references/model-connections.md#heat-connections)).
+7. Caps on unused connections, when the owner asks for them:
+   A building whose owner asks for a cap on each unused heat connection [owner 2026-12-13, of the sun
+   kiln: "only if the stone caps don't look like those low poly rectangles"] models one cover per
+   facing, hidden from the body render, every part tagged `COVER` with the key of the place it stands
+   at. `render_kit` renders each as that facing's `pipe_covers` (`cover-<edge>.png` and its shadow),
+   and the parts it also tags `HEAT_TAG` as its `heat_pipe_covers` (`cover-<edge>-heated.png`, drawn
+   as the heat glow is). `cover_places` refuses a tag at no heat place and two covers facing one
+   way; `kit_problems` fails a facing that has a heat connection and no cover. A cover the body
+   hides (alpha under `COVER_HIDDEN_ALPHA` everywhere) is recorded hidden and its facing draws nothing.
+   - The engine draws one cover picture at every unused connection that faces its way, so every
+     place of a facing meets the cover with the same part at the same place on its tile: one module
+     per connection, built identically at each corner, never a bespoke ending per place.
+   - The cold cover draws under the body. On a north face it shows only above the body's outline,
+     so behind a part as tall as the cover it is hidden. On a south face it shows only in front of
+     the plane at 45 degrees through the edge (plan y + z below the edge's y), so its visible height
+     is its depth out from the face: there it is a sill on the ground, a stopper against the face
+     showing as a thin strip (critic, 2026-12-13). East and west faces draw edge on, and their
+     covers show whole: a stopper flush on the face, never off it behind a seam, which read as a
+     pipe union.
+   - A heated cover is the cover's ember parts alone (a spy hole's coal), never the whole cover:
+     it fades in over the body, so an opaque copy would show through the body art part-way.
+   - The body's part at each connection is drawn whether or not a pipe is joined, so it reads
+     finished both ways: shallow sockets where vanilla's twin tubes seat, never open black bores,
+     which read as goggles cold and eyes hot, nor a pipe run past the edge.
 
 REUSABLE IMPL
 : `forge/heat_pipe.py`: the strips, each tube's line (`roles`), the gains (numpy only).

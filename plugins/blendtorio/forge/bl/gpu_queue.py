@@ -51,7 +51,7 @@ change a scene, so a process whose ticket closed while idle keeps its data until
 `install(either=True)` lets a process render on the CPU when the GPU is taken. It chooses at its
 first GPU render or bake: the GPU if a slot is free, else the CPU, else whichever frees first.
 The CPU is free when one of `CPU_SLOTS` is, at least `CPU_IDLE_SHARE` of the machine's processor
-time is idle and `CPU_FREE_GB` of memory is free, since CPU renders that never queue and other
+time is idle and `CPU_FREE_GB` of memory is free, since GUI renders, which never queue, and other
 work use both. The machine must read so `CPU_STEADY_READINGS` times running, because a busy
 machine reads free now and then. The choice holds for the life of the process, because frames of one animation
 rendered on both devices could differ. A CPU job holds a ticket in the `cpu` subdirectory under
@@ -60,14 +60,36 @@ scene sync and the GUI sessions do not use. The caller opts in because only it k
 short: a frame takes about five times as long on the CPU here, and a shipped sprite or a measured
 bake must not change with what else was rendering.
 
+`install(cpu=True)` puts a process that renders only on the CPU, by `FORGE_CYCLES_DEVICE=CPU` or
+for want of a GPU backend, in the same CPU queue at normal priority (owner, 2026-12-12). It waits
+for the CPU slot without the machine checks, because it has no other device, so two CPU renders
+that each use every core take turns and the widget shows it as a CPU job.
+
+When a process's ticket closes, it appends one JSON line to `history.jsonl` in the queue
+directory: the build, stage and output folder its command line names, the device, the seconds
+held and waited, the frames rendered and cancelled, and why it closed (`idle`, `turn` or `exit`).
+`job_s` adds the turns an earlier `turn` line gave up, so a job's length counts every turn.
+`scripts/queue_widget.ps1` reads it for recent jobs and typical lengths. A process that is killed
+or crashes writes no line. The file moves to `history.1.jsonl` past `HISTORY_MAX_BYTES`.
+
+While a job holds its ticket, each frame end rewrites `progress/<pid>.json` in the queue directory:
+the job's start, frames rendered, the end times of its last frames, and the pass that `expect()`
+declared with its frame count and frames done. The widget reads it for a job's frame, pace and
+ETA. The job's end removes it; a killed process leaves it, and the next process to publish
+removes files a day old.
+
 `install()` registers persistent handlers once in a background Blender process.
-A GUI session never installs them. `FORGE_GPU_QUEUE=0` disables the queue and
-`FORGE_GPU_QUEUE_DIR` moves it, for tests; the default is one directory per
-user under `%LOCALAPPDATA%`, whatever worktree or store configuration a
-process runs from. When `FORGE_GPU_WAIT_LOG` names a file, each acquisition
+A GUI session never installs them. A script that selects the GPU itself never calls it; Forge's
+Blender startup module, which `forge setup` puts on `BLENDER_SYSTEM_SCRIPTS`, queues such a render
+through `join()` when it starts. `FORGE_GPU_QUEUE=0` disables the queue and
+`FORGE_GPU_QUEUE_DIR` moves it, for tests; the default is `~/.forge/gpu-queue`, one directory
+per user whatever worktree or store configuration a process runs from. It is not under
+`%LOCALAPPDATA%`, because a packaged Windows app, such as the Claude desktop app, redirects its
+processes' writes there to a private copy, which split the queue between Blenders started inside
+and outside the app. When `FORGE_GPU_WAIT_LOG` names a file, each acquisition
 appends the seconds it waited there, so the process that launched a Blender run
-can total its queue wait (`waited`). Renders and bakes that are not Cycles on the GPU never
-queue. If the queue directory is unusable, the render logs a warning and runs
+can total its queue wait (`waited`). Renders and bakes that are not Cycles never queue, and a
+process on the GPU queues only its GPU ones. If the queue directory is unusable, the render logs a warning and runs
 without the queue.
 
 Blender 5.2 fires no `object_bake_*` handler for a background bake, exec or
@@ -82,12 +104,13 @@ from __future__ import annotations
 import atexit
 from contextlib import contextmanager
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import random
 import re
 import secrets
-import tempfile
+import sys
 import threading
 import time
 
@@ -115,6 +138,12 @@ CPU_STEADY_READINGS = 5
 POLL_SECONDS = 0.05
 NOTE_SECONDS = 60.0
 TAG = "_forge_gpu_queue"
+HISTORY = "history.jsonl"
+PROGRESS = "progress"
+# Frame ends a progress file keeps, for the widget's pace.
+PROGRESS_ENDS = 12
+STALE_PROGRESS_SECONDS = 86400.0
+HISTORY_MAX_BYTES = 1_000_000
 
 _TICKET = re.compile(r"^(\d+)-(\d+)-([0-9a-f]+)\.ticket$")
 
@@ -180,15 +209,53 @@ def queue_dir() -> Path:
         if not override.strip():
             raise ValueError(f"{ENV_DIR} must name a directory")
         return Path(override)
-    base = os.environ.get("LOCALAPPDATA")
-    if base:
-        return Path(base) / "forge" / "gpu-queue"
-    return Path(tempfile.gettempdir()) / "forge-gpu-queue"
+    return Path.home() / ".forge" / "gpu-queue"
 
 
 def cpu_dir() -> Path:
     """The CPU jobs' queue. A scan of the GPU queue skips it, since it has no ticket's name."""
     return queue_dir() / "cpu"
+
+
+def progress_dir() -> Path:
+    """Live job progress, one `<pid>.json` per job. A scan of the GPU queue skips it, since it has
+    no ticket's name."""
+    return queue_dir() / PROGRESS
+
+
+def job_args(argv: list[str] | None = None) -> dict:
+    """The build, stage, output folder and script a Blender command line names. The last
+    `module.function(` call of a `--python-expr` adds to the stage as `<stage> / <call>`, as the
+    queue widget reads it, so the key of a job is the same in its history and in the widget."""
+    argv = sys.argv if argv is None else argv
+
+    def value(*flags: str) -> str | None:
+        for flag in flags:
+            if flag in argv[:-1]:
+                return argv[argv.index(flag) + 1]
+        return None
+
+    stage = value("--stage")
+    expr = value("--python-expr")
+    calls = re.findall(r"\b(\w+\.\w+)\(", expr) if expr else []
+    if calls:
+        stage = " / ".join(s for s in (stage, calls[-1]) if s)
+    script = value("-P", "--python")
+    return {"build": value("--build"), "stage": stage, "out": value("--out"),
+            "script": Path(script).name if script else None}
+
+
+def record(entry: dict, root: Path | None = None) -> None:
+    """Append one line to the queue's history, moving a full file aside first. A failure is
+    logged, never raised, so the render still runs."""
+    path = (queue_dir() if root is None else Path(root)) / HISTORY
+    try:
+        if path.exists() and path.stat().st_size > HISTORY_MAX_BYTES:
+            os.replace(path, path.with_name("history.1.jsonl"))
+        with open(path, "a", encoding="utf-8") as log:
+            log.write(json.dumps(entry) + "\n")
+    except OSError as exc:
+        _log(f"WARNING could not record the job in {path} ({exc})")
 
 
 # ---------------------------------------------------------------------------
@@ -474,13 +541,115 @@ _freed = False
 # Whether this process may render on the CPU when the GPU is taken, and the device it chose.
 _either = False
 _device: str | None = None
+# The job's figures for its history line: seconds held in turns it gave up, seconds waited, frames.
+_job = {"held": 0.0, "waited": 0.0, "frames": 0, "cancelled": 0}
+# What the widget shows of the job: when it took its first ticket, the end times of its last
+# frames, and the pass `expect` declared with its frame count and frames done.
+_progress = {"started": None, "ends": [], "label": None, "total": None, "done": 0, "since": None}
+_pruned = False
+
+
+def _ended(reason: str, held: float) -> None:
+    """Record that this process's ticket closed. A `turn` keeps the job's figures for its next
+    turn; an `idle` or `exit` ends the job."""
+    record({"end": round(time.time(), 1), "pid": os.getpid(), "device": _device or "GPU",
+            "reason": reason, "held_s": round(held, 1), "job_s": round(_job["held"] + held, 1),
+            "waited_s": round(_job["waited"], 1), "frames": _job["frames"],
+            "cancelled": _job["cancelled"], **job_args()})
+    if reason == "turn":
+        _job["held"] += held
+    else:
+        _job.update(held=0.0, waited=0.0, frames=0, cancelled=0)
+        _progress.update(started=None, ends=[])
+        # A pass declared but not finished belongs to the next job of this process.
+        if _progress["total"] is None or _progress["done"] >= _progress["total"]:
+            _progress.update(label=None, total=None, done=0, since=None)
+        _unpublish()
+
+
+def expect(total: int, label: str | None = None) -> None:
+    """Declare that this process's next `total` renders are one pass named `label`, so the queue
+    widget shows the pass's frame `done/total` and when it ends. Render calls in the pass's loop
+    only: a check render counted in the pass shows a frame past its total."""
+    with _lock:
+        # The pace restarts with the pass: passes differ in resolution and setup.
+        _progress.update(label=label or None, total=max(0, int(total)), done=0, ends=[],
+                         since=round(time.time(), 2))
+
+
+def _progress_path() -> Path:
+    return progress_dir() / f"{os.getpid()}.json"
+
+
+def _publish(entry: dict) -> None:
+    """Write this job's progress for the queue widget. A failure is ignored, so the render goes on."""
+    global _pruned
+    path = _progress_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".part")
+        part.write_text(json.dumps(entry), encoding="utf-8")
+        os.replace(part, path)  # Fails while the widget reads the old file; the next frame writes.
+    except OSError:
+        return
+    if _pruned:
+        return
+    _pruned = True
+    cutoff = time.time() - STALE_PROGRESS_SECONDS
+    for old in path.parent.iterdir():
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass
+
+
+def _unpublish() -> None:
+    try:
+        _progress_path().unlink()
+    except OSError:
+        pass
+
+
+def _frame_done() -> None:
+    """Note a frame of this job and publish its progress."""
+    with _lock:
+        if "render" not in _held:
+            return
+        p = _progress
+        p["done"] += 1
+        p["ends"] = (p["ends"] + [round(time.time(), 2)])[-PROGRESS_ENDS:]
+        entry = {"pid": os.getpid(), "device": _device or "GPU", "started": p["started"],
+                 "frames": _job["frames"], "ends": p["ends"], "pass": p["label"],
+                 "total": p["total"], "done": p["done"], "since": p["since"], **job_args()}
+    _publish(entry)
+
+
+def device_override(argv: list[str] | None = None) -> str | None:
+    """The device `--cycles-device` names after `--`, upper case. Cycles reads it there and it
+    overrides the scene and the preferences (Blender 5.2 `addons_core/cycles/engine.py`)."""
+    argv = sys.argv if argv is None else argv
+    if "--" not in argv:
+        return None
+    rest = argv[argv.index("--") + 1:]
+    for i, arg in enumerate(rest):
+        if arg == "--cycles-device" and i + 1 < len(rest):
+            return rest[i + 1].upper()
+        if arg.startswith("--cycles-device="):
+            return arg.split("=", 1)[1].upper()
+    return None
 
 
 def _uses_gpu(scene) -> bool:
     import bpy
 
     scene = scene if scene is not None else bpy.context.scene
-    if scene.render.engine != "CYCLES" or scene.cycles.device != "GPU":
+    if scene.render.engine != "CYCLES":
+        return False
+    override = device_override()
+    if override is not None:
+        return override.split("+")[0] != "CPU"
+    if scene.cycles.device != "GPU":
         return False
     try:
         return bpy.context.preferences.addons["cycles"].preferences.compute_device_type != "NONE"
@@ -628,16 +797,20 @@ def _take() -> GpuQueue:
     def free():
         _free_kept("before waiting")
 
+    def note(seconds: float) -> None:
+        note_wait(seconds)
+        _job["waited"] += seconds
+
     if _device == "CPU":
         entry = GpuQueue(cpu_dir(), CPU_SLOTS)
-        note_wait(entry.acquire(before_wait=free))
+        note(entry.acquire(before_wait=free))
         return entry
     entry = GpuQueue(queue_dir(), slots())
     if not _either or _device == "GPU":
-        note_wait(entry.acquire(before_wait=free))
+        note(entry.acquire(before_wait=free))
         return entry
     cpu = GpuQueue(cpu_dir(), CPU_SLOTS)
-    note_wait(entry.acquire(before_wait=free, give_up=_cpu_taker(cpu)))
+    note(entry.acquire(before_wait=free, give_up=_cpu_taker(cpu)))
     if entry.held:
         _device = "GPU"
         return entry
@@ -663,6 +836,7 @@ def _release_when_idle() -> None:
                 continue
             _active.release()
             _active = _watcher = None
+            _ended("idle", _idle_from - _since)
             _log(f"released after {IDLE_SECONDS:.0f} s without GPU work")
             return
 
@@ -690,6 +864,8 @@ def _enter(key, scene) -> bool:
         _wants(scene)  # The device may have been chosen after the first check.
     with _lock:
         _active, _since = entry, time.monotonic()
+        if _progress["started"] is None:
+            _progress["started"] = round(time.time(), 2)
         _held.add(key)
         if _watcher is None:
             _watcher = threading.Thread(target=_release_when_idle, name="forge-gpu-queue",
@@ -721,6 +897,7 @@ def _leave(key) -> None:
         if _active is entry:
             entry.release()
             _active = None
+            _ended("turn", held_for)
             _log(f"gave the turn up to a waiting process after {held_for:.0f} s")
 
 
@@ -728,10 +905,12 @@ def release_all() -> None:
     """Release this process's ticket whatever holds it. Runs at interpreter exit."""
     global _active
     with _lock:
+        busy = bool(_held)
         _held.clear()
         if _active is not None:
             _active.release()
             _active = None
+            _ended("exit", time.monotonic() - _since if busy else _idle_from - _since)
     _retry_unremoved()
 
 
@@ -750,11 +929,20 @@ def _render_ended() -> None:
     _leave("render")
 
 
+def _count(kind: str) -> None:
+    with _lock:
+        if "render" in _held:
+            _job[kind] += 1
+
+
 def _render_post(*args):
+    _count("frames")
+    _frame_done()
     _render_ended()
 
 
 def _render_cancel(*args):
+    _count("cancelled")
     _render_ended()  # An animation frame that is cancelled fires no render_post.
 
 
@@ -783,15 +971,17 @@ for _name, _fn in HOOKS:
     setattr(_fn, TAG, _name)
 
 
-def install(either: bool = False) -> bool:
+def install(either: bool = False, cpu: bool = False) -> bool:
     """Register the queue handlers once per background Blender process.
 
     Returns whether the queue is active. Handlers are persistent, so loading a
     .blend or resetting to factory settings keeps them. A reloaded copy of
     this module finds the existing handlers and adds none. `either` lets this process render
-    on the CPU when the GPU is taken.
+    on the CPU when the GPU is taken. `cpu` puts a process that renders only on the CPU
+    (`FORGE_CYCLES_DEVICE=CPU`, or no GPU backend) in the CPU queue, so it waits for the CPU
+    slot as a fallback job does and shows in the queue's CPU table. It keeps normal priority.
     """
-    global _exit_registered, _either
+    global _exit_registered, _either, _device
     import bpy
 
     if not getattr(bpy.app, "background", False) or not enabled():
@@ -799,6 +989,8 @@ def install(either: bool = False) -> bool:
     count, root = slots(), queue_dir()
     turn_seconds()
     _either = _either or either
+    if cpu:
+        _device = "CPU"
     handlers = bpy.app.handlers
     added = False
     for name, fn in HOOKS:
@@ -810,9 +1002,33 @@ def install(either: bool = False) -> bool:
     if not _exit_registered:
         atexit.register(release_all)
         _exit_registered = True
-    if added:
+    if added and _device == "CPU":
+        _log(f"on, the CPU queue at {cpu_dir()}, one CPU job at a time")
+    elif added:
         _log(f"on, {count} slot{'s' if count != 1 else ''} at {root}, one job at a time")
     return True
+
+
+def join(scene=None) -> bool:
+    """Queue the render that is starting in a background process that never installed the queue,
+    such as a script that selected the GPU itself, and wait for its turn.
+
+    Forge's Blender startup module (`blender_scripts/startup/forge_gpu_queue.py`) calls it from
+    `render_pre`. It does nothing unless the render is Cycles on the GPU. It installs the handlers,
+    with `either` when `FORGE_CYCLES_DEVICE` is `EITHER` and no `--cycles-device` names the GPU,
+    then enters the render that fired, so the
+    installed `render_post` ends it. Returns whether the render holds a ticket."""
+    import bpy
+
+    if not getattr(bpy.app, "background", False) or not enabled() or not _uses_gpu(scene):
+        return False
+    # A `--cycles-device` GPU beats the scene's device, so a CPU fallback could not move it.
+    either = os.environ.get("FORGE_CYCLES_DEVICE") == "EITHER" and device_override() is None
+    if not install(either=either):
+        return False
+    _enter("render", scene)
+    with _lock:
+        return "render" in _held
 
 
 @contextmanager
@@ -820,7 +1036,7 @@ def hold(scene=None):
     """Count GPU work that fires no render handler in this process's job.
 
     A no-op outside background Blender, when disabled, or when the scene does
-    not use Cycles on the GPU. Nested holds and renders inside share one ticket.
+    not use Cycles on this process's device. Nested holds and renders inside share one ticket.
     """
     import bpy
 

@@ -19,14 +19,19 @@ measures the built hardware against the declaration and vanilla (`registration`)
 against its declaration, including how far each picture reaches from the vanilla flange to the
 body (`kit_problems`, `reach`). `forge review` reads the declaration from `review.json`
 (`from_review`) and measures the saved body at each fluid place with no fitting built, a declared
-socket standing in for the solids the consumer draws there (`body_check`); it and `registration`
+socket or kit vessel standing in for the solids the consumer draws there (`body_check`); it and `registration`
 find a stub or an obstruction with one ray test (`body_clearance`).
 
 Covers policy (K6, probe 10.1, 2026-10-16): a fluid box draws its `pipe_picture` only when
 connected (`draw_only_when_connected = true`), centred on the target tile and keyed by the
 connection's facing after rotation; `pipe_covers` stays unset, so an unconnected box draws
 nothing. Heat leaves `pipe_covers` and `heat_pipe_covers` unset, which draw nothing on an unused
-connection. A fluid picture carries a `draw_as_shadow` layer, which falls on the ground and never
+connection, unless the build models a cover per facing (objects tagged `COVER` with the place key
+they stand at, hidden from the body render): `render_kit` then renders each as the heat source's
+`pipe_covers`, which the engine draws centred on the target tile of every unused connection that
+faces that way, under the body art, and its ember parts glowing as `heat_pipe_covers`, which it
+draws over the body, fading in with temperature (2.1.25, the sun kiln's probe, 2026-12-13). A fluid
+picture carries a `draw_as_shadow` layer, which falls on the ground and never
 over the neighbouring pipe; a heat socket has no separate shadow layer, because the body's shadow
 render includes its sockets (K11).
 
@@ -61,6 +66,10 @@ KIND = "connection_kind"
 PART = "connection_part"
 COLLECTION = "Connection fittings"
 HEAT_TAG = "connection_heat"                  # a heat pipe the glow draws, socket or body run
+COVER = "connection_cover"                    # a heat cover's part: the place key it is built at
+# A cover whose rendered alpha stays below this everywhere is hidden by the body: its facing draws
+# nothing rather than the antialiased specks round the body's outline.
+COVER_HIDDEN_ALPHA = 0.5
 
 
 class DeclarationError(ValueError):
@@ -80,12 +89,18 @@ class Connection:
     position  the connection's tile, Factorio tiles from the entity centre, +y south.
     key       the place: edge initial and tile index from the west (north, south edges) or from
               the south (east, west edges).
-    host      the vessel object a fluid fitting leaves; None for heat.
+    host      the vessel object a fluid fitting leaves, drawn by the body; None for heat and for a
+              place served by a kit vessel or ending in the ground.
     z         the tube axis height, plan units.
     uses      ((fluid box, quarter turns), ...): the boxes whose connection stands here, and in
               which facing of the entity; empty for heat.
     socket    the objects carrying the fluid from the host to this place's fitting, hidden from the body render and
               drawn by the consumer in the facings that use the place; empty for none.
+    kit_vessel the vessel objects a fluid place's fitting leaves in place of a host, hidden from the
+              body render and drawn by the consumer's kit with the fitting, only where a pipe is
+              joined; empty for a place with a host.
+    ground    a fluid place whose fitting has no vessel: the consumer's kit turns it down into the
+              ground in the edge tile, as a pipe-to-ground, only where a pipe is joined.
     """
 
     kind: str
@@ -96,6 +111,8 @@ class Connection:
     z: float = 0.0
     uses: tuple[tuple[int, int], ...] = ()
     socket: tuple[str, ...] = ()
+    kit_vessel: tuple[str, ...] = ()
+    ground: bool = False
 
     @property
     def target(self) -> tuple[float, float]:
@@ -174,7 +191,7 @@ def _on_edge(spec, edge: str, position) -> str | None:
 
 
 def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None, heights=None,
-            sockets=None) -> tuple:
+            sockets=None, kit_vessels=None, ground=None) -> tuple:
     """The places of the prototype's connections, one `Connection` each.
 
     `prototype_connections` are mappings as the prototype lists them on the north-facing entity:
@@ -184,21 +201,32 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     one place in different facings share it. `hosts` maps a fluid place key to the vessel object
     its fitting leaves; `heights` maps a place key to its tube axis height (default
     `ports.PORT_Z` for fluid, `heat_pipe.RADIUS` for heat); `sockets` maps a fluid place key to
-    the objects of its socket (`body_check`).
+    the objects of its socket; `kit_vessels` maps a fluid place key to the vessel objects the
+    consumer's kit draws with its fitting in place of a host (`body_check`); `ground` lists the fluid
+    place keys whose fitting the consumer's kit turns down into the ground, with no vessel.
 
     Support bounds (BRIEF C5): four directions; a position on a tile centre of its edge's row of
     the footprint; one connection per tile edge in each facing; within one fluid box, one place
     for each direction its connections face, across every facing, since the engine draws the
     box's one `Sprite4Way` `pipe_picture` at each joined connection's target tile from the image
     of the direction that connection faces (in game on 2.1.25, 2026-11-26,
-    store:_workspace/evidence/tank-pipe-picture-probe-2026-11-26/); one kind per place; a host
-    for every fluid place; a rotatable body square; a socket object in one place only, never its
-    host, which the body draws.
+    store:_workspace/evidence/tank-pipe-picture-probe-2026-11-26/); one kind per place; one of a
+    host, kit vessels or a ground ending for every fluid place; a rotatable body square; a socket object in one
+    place only, never its host, which the body draws, and no socket at a kit-vessel or ground place;
+    a kit vessel object in one place only.
     Raises `DeclarationError` listing every problem."""
     hosts, heights = dict(hosts or {}), dict(heights or {})
     named = {k for k, v in dict(sockets or {}).items() if not isinstance(v, (list, tuple))}
     problems = [f"socket {k} is not a list of object names" for k in sorted(named)]
     sockets = {k: () if k in named else tuple(v) for k, v in dict(sockets or {}).items()}
+    loose = {k for k, v in dict(kit_vessels or {}).items() if not isinstance(v, (list, tuple))}
+    problems += [f"kit vessel {k} is not a list of object names" for k in sorted(loose)]
+    kit_vessels = {k: () if k in loose else tuple(v) for k, v in dict(kit_vessels or {}).items()}
+    if ground is not None and (not isinstance(ground, (list, tuple, set, frozenset))
+                               or not all(isinstance(k, str) for k in ground)):
+        problems.append("ground is a list of fluid place keys")
+        ground = ()
+    ground = set(ground or ())
     w, d = spec.tiles
     if rotatable and w != d:
         problems.append(f"a rotatable body must be square: its one view cannot turn a {w}x{d} footprint")
@@ -265,15 +293,27 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     for key, p in places.items():
         fluid = p["kind"] == "fluid"
         host = hosts.get(key) if fluid else None
-        if fluid and not host:
-            problems.append(f"fluid place {key}: no host vessel; a vessel stands behind every connection")
+        kit = kit_vessels.get(key, ()) if fluid else ()
+        buried = fluid and key in ground
+        if fluid and not host and key not in kit_vessels and not buried:
+            problems.append(f"fluid place {key}: no host vessel, kit vessel or ground ending; a vessel or the "
+                            "ground ends every connection")
+        if fluid and host and key in kit_vessels:
+            problems.append(f"fluid place {key}: host {host!r} and kit vessel {list(kit)}; a place's vessel is "
+                            "a host the body draws or a kit vessel its kit draws, not both")
         socket = sockets.get(key, ()) if fluid else ()
+        if buried and (host or key in kit_vessels or key in sockets):
+            problems.append(f"fluid place {key}: a ground ending with a host, kit vessel or socket; a ground "
+                            "place's fitting goes into the ground and meets no vessel")
         if host and host in socket:
             problems.append(f"fluid place {key}: host {host!r} is in its socket; the host is a vessel the "
                             "body draws, the socket the solids hidden from it")
+        if socket and kit and not host:
+            problems.append(f"fluid place {key}: a socket at a kit-vessel place; a socket runs from a host the "
+                            "body draws, and the kit vessel ends the connection itself")
         records.append(Connection(p["kind"], p["edge"], p["position"], key, host,
                                   float(heights.get(key, ports.PORT_Z if fluid else hp.RADIUS)),
-                                  tuple(sorted(p["uses"])), socket))
+                                  tuple(sorted(p["uses"])), socket, kit, buried))
     owner = {}
     for key, names in sorted(sockets.items()):
         if not names and key not in named:
@@ -281,9 +321,22 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
         for name in names:
             if owner.setdefault(name, key) != key:
                 problems.append(f"socket object {name!r} is in {owner[name]} and {key}; one place owns it")
+    vessel_owner = {}
+    for key, names in sorted(kit_vessels.items()):
+        if not names and key not in loose:
+            problems.append(f"kit vessel {key} names no object")
+        for name in names:
+            if vessel_owner.setdefault(name, key) != key:
+                problems.append(f"kit vessel object {name!r} is in {vessel_owner[name]} and {key}; one place "
+                                "owns it")
     fluid_keys = {r.key for r in records if r.kind == "fluid"}
     for key in sorted(set(sockets) & (set(places) - fluid_keys)):
         problems.append(f"socket {key}: {key} is a heat place, which the body draws; a socket meets a fluid fitting")
+    for key in sorted(set(kit_vessels) - fluid_keys):
+        problems.append(f"kit vessel {key}: {key} is not a declared fluid place; a kit vessel ends a fluid "
+                        "fitting")
+    for key in sorted(ground - fluid_keys):
+        problems.append(f"ground {key}: {key} is not a declared fluid place; a ground ending ends a fluid fitting")
     unknown = sorted(set(hosts) - fluid_keys)
     unknown += sorted(set(heights) - set(places))
     unknown += sorted(set(sockets) - set(places))
@@ -294,13 +347,13 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     return tuple(sorted(records, key=lambda r: (KINDS.index(r.kind), EDGES.index(r.edge), r.key)))
 
 
-REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights", "sockets")
+REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights", "sockets", "kit_vessels", "ground")
 
 
 def from_review(spec, value) -> tuple:
     """The places a `review.json` `connections` value declares: `[]` for a build with no fluid or
     heat connection, or an object holding `connections`, the prototype's connections as `declare`
-    takes them, `rotatable`, `hosts` and optionally `heights` and `sockets`. Raises
+    takes them, `rotatable`, `hosts` and optionally `heights`, `sockets`, `kit_vessels` and `ground`. Raises
     `DeclarationError` listing every problem, its shape's and `declare`'s."""
     if isinstance(value, list) and not value:
         return ()
@@ -329,9 +382,18 @@ def from_review(spec, value) -> tuple:
     if not isinstance(sockets, dict) or not all(
             isinstance(v, list) and all(isinstance(n, str) and n.strip() for n in v) for v in sockets.values()):
         problems.append("connections.sockets maps a fluid place key to the list of its socket's object names")
+    kit_vessels = value.get("kit_vessels", {})
+    if not isinstance(kit_vessels, dict) or not all(
+            isinstance(v, list) and all(isinstance(n, str) and n.strip() for n in v) for v in kit_vessels.values()):
+        problems.append("connections.kit_vessels maps a fluid place key to the list of its kit vessel's "
+                        "object names")
+    ground = value.get("ground", [])
+    if not isinstance(ground, list) or not all(isinstance(k, str) and k.strip() for k in ground):
+        problems.append("connections.ground lists the fluid place keys whose fitting goes into the ground")
     if problems:
         raise DeclarationError(problems)
-    return declare(spec, listed, rotatable=value["rotatable"], hosts=hosts, heights=heights, sockets=sockets)
+    return declare(spec, listed, rotatable=value["rotatable"], hosts=hosts, heights=heights, sockets=sockets,
+                   kit_vessels=kit_vessels, ground=ground)
 
 
 def body_view(views):
@@ -460,6 +522,22 @@ def kit_lua(kit: dict, records, var: str, mirrored_records=None) -> str:
         lines.append("  },")
     if kit.get("heat_glow"):
         lines.append("  heat_glow = " + _sprite(kit["heat_glow"], scale) + ",")
+    covers = kit.get("heat_covers") or {}
+    if covers:
+        lines.append("  heat_covers = {")
+        for edge in EDGES:
+            c = covers.get(edge)
+            if c and not c.get("hidden"):
+                lines += [f"    {edge} = {{ layers = {{",
+                          _sprite(c["base"], scale, indent="      ") + ",",
+                          _sprite(c["shadow"], scale, shadow=True, indent="      ") + ",",
+                          "    } },"]
+        lines.append("  },")
+        heated = {e: c["heated"] for e, c in covers.items() if c.get("heated")}
+        if heated:
+            lines.append("  heat_covers_heated = {")
+            lines += [f"    {e} = " + _sprite(heated[e], scale) + "," for e in EDGES if e in heated]
+            lines.append("  },")
     lines.append("}")
     lines.append("")
     lines.append("local EMPTY = util.empty_sprite()")
@@ -485,6 +563,20 @@ def kit_lua(kit: dict, records, var: str, mirrored_records=None) -> str:
                   f"local {var}_heated = {{ layers = {{ {var}_glow, {var}_light }} }}",
                   f"{var}.heat_picture = {{ north = {var}_heated, east = {var}_heated, "
                   f"south = {var}_heated, west = {var}_heated }}"]
+    if covers:
+        tint = ", ".join(f"{v:g}" for v in hp.HEATED_TINT)
+        lines.append(f"{var}.pipe_covers = {{ " + ", ".join(
+            f"{e} = {var}.heat_covers.{e}" if covers.get(e) and not covers[e].get("hidden") else f"{e} = EMPTY"
+            for e in EDGES) + " }")
+        hot = [e for e in EDGES if covers.get(e) and covers[e].get("heated")]
+        for e in hot:
+            lines += [f"local {var}_{e}_glow = table.deepcopy({var}.heat_covers_heated.{e})",
+                      f"{var}_{e}_glow.tint = {{ {tint} }}",
+                      f"local {var}_{e}_light = table.deepcopy({var}.heat_covers_heated.{e})",
+                      f"{var}_{e}_light.draw_as_light = true"]
+        lines.append(f"{var}.heat_pipe_covers = {{ " + ", ".join(
+            f"{e} = {{ layers = {{ {var}_{e}_glow, {var}_{e}_light }} }}" if e in hot else f"{e} = EMPTY"
+            for e in EDGES) + " }")
     lines += [f"function {var}.apply(entity)",
               f"  for i, box in pairs({var}.fluid_boxes) do",
               "    local b = entity.fluid_boxes[i]",
@@ -497,9 +589,13 @@ def kit_lua(kit: dict, records, var: str, mirrored_records=None) -> str:
     if kit.get("heat_glow"):
         lines += ["  local heat = entity.energy_source and entity.energy_source.type == \"heat\" and entity.energy_source",
                   "    or entity.heat_buffer",
-                  f"  heat.heat_picture = {var}.heat_picture",
-                  "  heat.pipe_covers = nil",
-                  "  heat.heat_pipe_covers = nil"]
+                  f"  heat.heat_picture = {var}.heat_picture"]
+        if covers:
+            lines += [f"  heat.pipe_covers = {var}.pipe_covers",
+                      f"  heat.heat_pipe_covers = {var}.heat_pipe_covers"]
+        else:
+            lines += ["  heat.pipe_covers = nil",
+                      "  heat.heat_pipe_covers = nil"]
     lines += ["end", ""]
     return "\n".join(lines)
 
@@ -547,6 +643,17 @@ def kit_problems(kit: dict, records, mirrored_records=None) -> list[str]:
             problems += _port_problems(flipped["ports"], mirrored_records, "flipped: ")
     if any(r.kind == "heat" for r in records) and not kit.get("heat_glow"):
         problems.append("the declaration has heat connections and the kit no heat glow")
+    covers = kit.get("heat_covers") or {}
+    if covers:
+        for edge in sorted({r.edge for r in records if r.kind == "heat"}, key=EDGES.index):
+            c = covers.get(edge)
+            if not c:
+                problems.append(f"the kit has heat covers and none faces {edge}, where a heat connection "
+                                "stands: an unused one there would show no cover")
+                continue
+            for layer in () if c.get("hidden") else ("base", "shadow"):
+                if not c.get(layer) or c[layer]["width"] <= 0 or c[layer]["height"] <= 0:
+                    problems.append(f"heat cover {edge} ({c.get('key')}) has no {layer} layer")
     return problems
 
 
@@ -610,17 +717,36 @@ def adopt(ob, host):
     return ob
 
 
+_KIT_VESSEL_UNBUILT = ("{key}: the place is served by kit vessel {vessel}, which has no host for a fitting to "
+                       "adopt; the consumer's own kit builds and draws it (model-connections.md, Declaring)")
+_GROUND_UNBUILT = ("{key}: the place's fitting goes into the ground, with no host for a fitting to adopt; the "
+                   "consumer's own kit builds and draws it (model-connections.md, Declaring)")
+
+
+def _unbuilt(record: Connection) -> str | None:
+    """Why Forge cannot build or register the fitting at `record`: a kit-vessel or ground place."""
+    if record.kit_vessel:
+        return _KIT_VESSEL_UNBUILT.format(key=record.key, vessel=list(record.kit_vessel))
+    if record.ground:
+        return _GROUND_UNBUILT.format(key=record.key)
+    return None
+
+
 def fitting(spec, record: Connection, depth: float, material=None, nut_material=None, scene=None):
     """The game's fitting at fluid place `record`, hidden from the body render: a tube of the
     vanilla pipe's bore from `depth` inside the flange face, within its vessel, to the vanilla
     end flange (`FLANGE_R`, `FLANGE_T` thick, edges eased, a fillet round the tube on its back)
     with `NUTS` nuts on its back. Each part takes its host's metal unless `material` is given,
-    and is adopted into the host's object space and finish (`adopt`). Returns the parts."""
+    and is adopted into the host's object space and finish (`adopt`). Returns the parts. Raises
+    `ValueError` for a place served by a kit vessel or ending in the ground, which has no host to
+    adopt."""
+    if record.kind != "fluid":
+        raise ValueError(f"{record.key} is a {record.kind} connection, not a fluid one")
+    if _unbuilt(record):
+        raise ValueError(_unbuilt(record))
     import bpy
     from mathutils import Vector
     from .bl import bm as fbm
-    if record.kind != "fluid":
-        raise ValueError(f"{record.key} is a {record.kind} connection, not a fluid one")
     host = bpy.data.objects[record.host]
     material = material or (host.material_slots[0].material if host.material_slots else None)
     if material is None:
@@ -887,6 +1013,130 @@ def _port_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int):
     return found, body
 
 
+def cover_places(records, objects) -> dict:
+    """The heat cover per facing: `{edge: key}` from the objects tagged `COVER` with the place key
+    each was built at. Raises `ValueError` for a tag at no declared heat place, or two places that
+    face one way: the engine draws one `pipe_covers` picture per facing, on every unused
+    connection that faces it."""
+    place = {r.key: r for r in records}
+    edges, problems = {}, []
+    for key in sorted({o[COVER] for o in objects if o.get(COVER)}):
+        r = place.get(key)
+        if r is None or r.kind != "heat":
+            problems.append(f"cover parts tagged {key} stand at no declared heat place")
+        elif r.edge in edges:
+            problems.append(f"covers at {edges[r.edge]} and {key} both face {r.edge}; the engine draws one "
+                            "picture per facing")
+        else:
+            edges[r.edge] = key
+    if problems:
+        raise ValueError("; ".join(problems))
+    return dict(sorted(edges.items(), key=lambda kv: EDGES.index(kv[0])))
+
+
+def _cover_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int) -> dict:
+    """Each heat cover's pictures on the context scene, as `render_kit` describes, written to `out`
+    with sprite paths under `graphics`. Leaves every object and material as it found it."""
+    import bpy
+    from .bl import render as R, rig
+    from .bl import heat_pipe as bhp
+    from .contract import geometry
+    from .lights import SMOKE_ONLY
+    sc = bpy.context.scene
+    ppt = spec.projection.ppt
+    subjects = rig.subject_objects()
+    covers = [o for o in subjects if o.get(COVER)]
+    edges = cover_places(records, covers)
+    if not edges:
+        return {}
+    place = {r.key: r for r in records}
+    rig.apply(spec, samples=samples)
+    solids = [o for o in subjects if o not in covers and not o.hide_render]
+    shown = {o.name: (o.hide_render, o.is_holdout) for o in sc.objects}
+    found = {}
+
+    def hold_out(objs):
+        saved = [(s, s.link, s.material) for o in objs for s in o.material_slots]
+        for o in objs:
+            o.is_holdout = True
+            for slot in o.material_slots:
+                slot.link, slot.material = "OBJECT", hold
+        return saved
+
+    def release(saved):
+        for s, link, m in reversed(saved):
+            s.material, s.link = m, link
+
+    def crop(px, name, g, origin):
+        box = crop_box(px[..., 3])
+        if box is None:
+            return None
+        _write(px[box[0]:box[1], box[2]:box[3]], out / name)
+        return sprite_record(box, g, ppt, origin, f"{graphics}/{name}")
+
+    try:
+        for edge, key in edges.items():
+            target = place[key].target
+            parts = [o for o in covers if o[COVER] == key]
+            for o in covers:
+                o.hide_render = o[COVER] != key
+            saved = hold_out(solids)
+            try:
+                px, g = _render(spec, "base", tmp)
+                if float(px[..., 3].max()) < COVER_HIDDEN_ALPHA:
+                    found[edge] = {"key": key, "hidden": True}
+                    continue
+                row = {"key": key, "base": crop(px, f"cover-{edge}.png", g, target)}
+                embers = [o for o in parts if o.get(HEAT_TAG)]
+                if embers:
+                    stone = [o for o in parts if o not in embers]
+                    saved_stone = hold_out(stone)
+                    mats = {s.material for o in embers for s in o.material_slots if s.material}
+                    glows = [m.node_tree.nodes[bhp.GLOW] for m in mats if m.node_tree and bhp.GLOW in m.node_tree.nodes]
+                    smoke = [o for o in sc.objects if o.get(SMOKE_ONLY, False) and not o.hide_render]
+                    compositing = sc.render.use_compositing
+                    try:
+                        for n in glows:
+                            n.outputs[0].default_value = 1.0
+                        for o in smoke:
+                            o.hide_render = True
+                        sc.render.use_compositing = False
+                        gh = geometry(spec, "base")
+                        rig.camera(spec, pass_name="base")
+                        sc.render.resolution_x, sc.render.resolution_y = gh.res_x, gh.res_y
+                        sc.frame_set(spec.source_frame(0, "base"))
+                        sc.render.filepath = str(tmp)
+                        with R._emission_only(spec, sc, [bpy.data.objects.get(rig.SUN), *rig.fills()],
+                                              bpy.data.objects.get(rig.GROUND)):
+                            bpy.ops.render.render(write_still=True)
+                        row["heated"] = crop(with_halo(_read(tmp)), f"cover-{edge}-heated.png", gh, target)
+                    finally:
+                        for n in glows:
+                            n.outputs[0].default_value = 0.0
+                        for o in smoke:
+                            o.hide_render = False
+                        sc.render.use_compositing = compositing
+                        release(saved_stone)
+                        for o in stone:
+                            o.is_holdout = shown[o.name][1]
+            finally:
+                release(saved)
+                for o in solids:
+                    o.is_holdout = shown[o.name][1]
+            for o in solids:
+                o.hide_render = True
+            px, g = _render(spec, "shadow", tmp)
+            for o in solids:
+                o.hide_render = shown[o.name][0]
+            row["shadow"] = crop(px, f"cover-{edge}-shadow.png", g, target)
+            found[edge] = row
+    finally:
+        for o in sc.objects:
+            if o.name in shown:
+                o.hide_render, o.is_holdout = shown[o.name]
+    return found
+
+
 def render_kit(spec, records, out, *, samples: int = 128, glow_material: str | None = None,
                mirrored=None) -> dict:
     """Render the kit on the open, disposable scene and write it to `out`: `port-<key>.png` and
@@ -906,7 +1156,16 @@ def render_kit(spec, records, out, *, samples: int = 128, glow_material: str | N
     same way on `scene`, the file's flipped twin of the body with its own fittings, built from a
     declaration through `mirror`: into `<out>/flipped/`, under that spec's graphics folder, as
     `kit["mirrored"]`, which `kit_lua` sets as each box's `mirrored_pipe_picture`. The heat glow
-    is the unflipped body's only."""
+    is the unflipped body's only.
+
+    A heat cover (`cover_places`: the objects tagged `COVER`, one place per facing) renders alone
+    through the base camera, every body solid an opaque holdout, as `cover-<edge>.png`; its shadow
+    alone as `cover-<edge>-shadow.png`; and, when it has parts tagged `HEAT_TAG`, those parts'
+    emission at `HeatGlow` 1 with the cover's stone held out too, over the pale halo, as
+    `cover-<edge>-heated.png`. Each shift is from its place's target tile, where the engine
+    centres the picture. A cover the body hides (`COVER_HIDDEN_ALPHA`) is `hidden`, its facing
+    drawing nothing. `kit["heat_covers"]` holds them per facing, and `kit_lua` sets them as
+    `pipe_covers` and, tinted with a light copy as the heat glow is, `heat_pipe_covers`."""
     import hashlib
 
     import bpy
@@ -933,6 +1192,9 @@ def render_kit(spec, records, out, *, samples: int = 128, glow_material: str | N
     tmp = out / "_render.png"
     kit["ports"], body = _port_set(spec, records, out, entity_graphics(spec, spec.entity_id), hold,
                                    tmp, samples)
+    covers = _cover_set(spec, records, out, entity_graphics(spec, spec.entity_id), hold, tmp, samples)
+    if covers:
+        kit["heat_covers"] = covers
     subjects = rig.subject_objects()
     heat = [o for o in subjects if o.get(HEAT_TAG)]
     if heat:
@@ -1339,6 +1601,48 @@ def edge_tile_solids(spec, record: Connection, body, host: str | None, socket=No
     return sorted(_standing(_in_front(rows, host), host))
 
 
+def _kit_vessel_row(spec, r: Connection, body) -> tuple[dict, list[str]]:
+    """`body_check` at a place served by a kit vessel: the vessel's objects meshes hidden from the
+    body render, a tube ray meeting them, which ends the rays (`_in_front`, as a socket), and no
+    body solid in the tube before it or on the target tile. Returns the row and its problems."""
+    import bpy
+    objects = [bpy.data.objects.get(n) for n in r.kit_vessel]
+    meshes = [o for o in objects if o is not None and o.type == "MESH"]
+    missing = [n for n in r.kit_vessel if n not in {o.name for o in meshes}]
+    shown = [o.name for o in meshes if not o.hide_render]
+    vessel = _tree(meshes) if meshes else None
+    clear = body_clearance(spec, r, body, None, vessel)
+    row = {"kit_vessel": list(r.kit_vessel), "body_in_tube": clear["in_tube"], "body_in_edge_tile": None,
+           "rays_meeting_kit_vessel": clear["socket_rays"], "body_on_target_tile": clear["on_target_tile"]}
+    problems = []
+    if missing:
+        problems.append(f"{r.key}: kit vessel objects are not meshes in the scene: {missing}")
+    if shown:
+        problems.append(f"{r.key}: kit vessel objects draw in the body render: {shown}; the kit draws a kit "
+                        "vessel only where a pipe is joined")
+    if vessel is not None and not clear["socket_rays"]:
+        problems.append(f"{r.key}: no tube ray meets its kit vessel {list(r.kit_vessel)}; the fitting ends "
+                        "in its kit vessel")
+    if clear["socket_rays"] and clear["in_tube"]:   # a vessel no ray meets ends none of them
+        problems.append(f"{r.key}: body solids stand in the connection's tube before its kit vessel: "
+                        f"{sorted(clear['in_tube'])}; the kit draws the fitting, so a stub baked into the body "
+                        "shows on every rotation and recipe")
+    if clear["on_target_tile"]:
+        problems.append(f"{r.key}: body solids stand on the target tile, where the engine draws "
+                        f"the vanilla pipe: {clear['on_target_tile']}")
+    return row, problems
+
+
+def _ground_row(spec, r: Connection, body) -> tuple[dict, list[str]]:
+    """`body_check` at a place whose fitting goes into the ground: no vessel ends its rays, so only
+    the target tile is measured; the consumer's kit checks the drop clears the body. Returns the
+    row and its problems."""
+    on_tile = body_clearance(spec, r, body, None)["on_target_tile"]
+    problems = [f"{r.key}: body solids stand on the target tile, where the engine draws the vanilla pipe: "
+                f"{on_tile}"] if on_tile else []
+    return {"ground": True, "body_on_target_tile": on_tile}, problems
+
+
 def body_check(spec, records, scene=None) -> dict:
     """The saved body measured at every declared fluid place before any fitting is built, as
     `forge review` runs it: a body solid in the tube's line before the place's host, such as a
@@ -1353,7 +1657,15 @@ def body_check(spec, records, scene=None) -> dict:
     hidden from the body render, and a tube ray must meet the socket. A ray ends at the socket as
     at the host, and one that meets neither at the socket's deepest face (`_in_front`), so a solid
     behind that face stands behind its picture and a stub in front of it is still found.
-    `registration` reads the socket the same way. Returns
+    `registration` reads the socket the same way.
+
+    A place served by a kit vessel (`Connection.kit_vessel`) has no host: the consumer's kit draws
+    the vessel with the fitting, only where a pipe is joined. Each kit vessel object must be a mesh
+    hidden from the body render, and a tube ray must meet the kit vessel, which ends the rays as a
+    socket does. The vessel stands in the edge tile by design, so the edge tile is not measured
+    there and a stub off the tube's drawing line at such a place goes unfound. A place ending in
+    the ground (`Connection.ground`) has no vessel to end its rays, so only its target tile is
+    measured. Returns
     {"places": {key: row}, "problems": [..]}; empty problems means the body is clear."""
     import bpy
     scene = scene or bpy.context.scene
@@ -1362,6 +1674,10 @@ def body_check(spec, records, scene=None) -> dict:
     rows, problems = {}, []
     for r in records:
         if r.kind != "fluid":
+            continue
+        if r.kit_vessel or r.ground:
+            rows[r.key], found = (_kit_vessel_row if r.kit_vessel else _ground_row)(spec, r, body)
+            problems += found
             continue
         socket = None
         if r.socket:
@@ -1403,7 +1719,12 @@ def body_check(spec, records, scene=None) -> dict:
 def registration(spec, records, scene=None) -> dict:
     """The built hardware measured against the declaration and vanilla sizes (BRIEF C5 acceptance,
     registration half): per fluid place `_fluid_row`; per heat place `heat_pipe.socket_measure`.
-    Returns {"places": {key: row}, "problems": [..]}; empty problems means it registers."""
+    Returns {"places": {key: row}, "problems": [..]}; empty problems means it registers. Raises
+    `ValueError` for a place served by a kit vessel or ending in the ground, which has no host to
+    adopt."""
+    unbuilt = next((_unbuilt(r) for r in records if _unbuilt(r)), None)
+    if unbuilt:
+        raise ValueError(unbuilt)
     import bpy
     from .bl import heat_pipe as bhp
     scene = scene or bpy.context.scene

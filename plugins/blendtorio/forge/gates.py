@@ -9,8 +9,8 @@
     means."
 
 This module is that owner. Before it existed the same battery was written out by
-hand in at least eight places -- `forge/SKILL.md` twice, `references/`
-verification, reuse-workflow, walls and gearing, and the retired `scripts/build.ps1`'s
+hand in at least eight places -- `forge/SKILL.md` twice, four of the references
+since merged into the prefixed set, and the retired `scripts/build.ps1`'s
 comment block -- which is how two files come to disagree about what a finished
 build has been checked for. Anything that wants to know the gates asks here:
 
@@ -131,7 +131,8 @@ BELT = "belt"
 STRUCTURE = "structure"
 ROTATED = "rotated"
 ITEM = "item"
-ALL_CLASSES = (BUILDING, BELT, STRUCTURE, ROTATED, ITEM)
+RESOURCE = "resource"
+ALL_CLASSES = (BUILDING, BELT, STRUCTURE, ROTATED, ITEM, RESOURCE)
 """Every render class (`forge.render_classes.CLASSES`), in the order `classes_of` reports them."""
 ENTITY_CLASSES = (BUILDING, BELT, STRUCTURE)
 """The classes a gate applies to unless it names its own. A rotated build runs only the gates
@@ -435,7 +436,7 @@ MODEL_GATES: tuple[Gate, ...] = (
         classes=(BUILDING,),
         unenforced_marker="NO_SHADOW_PASS",
         note="Geometry only, no GPU. The casters are those the shadow pass keeps "
-             "(render.pass_exclusions). Rules: projection-sun.md § What the source casts.",
+             "(render.pass_exclusions). Rules: render-projection.md § What the source casts.",
     ),
     Gate(
         key="shadow-reach",
@@ -472,30 +473,36 @@ MODEL_GATES: tuple[Gate, ...] = (
         note="Reads the scene, no render and no GPU. A pinned look does not override projection "
              "or light geometry. Run forge scene check for the full diagnostic. A pinned "
              "override without SCENE_PIN_REASON prints a note. "
-             "Tiers: skills/forge/references/spec-scene.md.",
+             "Tiers: skills/forge/references/render-contract.md.",
     ),
     Gate(
         key="finish-certified",
-        title="Certified rest bake on moving parts",
+        title="Textures stay pinned to moving parts",
         sets=(MODEL,),
         interpreter="blender",
         enforcement=CONDITIONAL,
         measures="Each moving or deforming part that reads a Worn finish group or the "
-                 "world, on the saved source: refused unless every world read its colour, "
-                 "roughness and metal take is spliced to its rest bake, that bake is fresh by "
-                 "provenance hash, its motion is rigid, its evaluated mesh, baked UVs and "
-                 "atlas selector hold still over the scan frames, every finish face reads "
-                 "the atlas, every bilinear filter footprint reads finished texels only, no "
+                 "world, on the saved source. A part passes when every read its colour, "
+                 "roughness and metal take holds still on the part, or when a fresh rest "
+                 "bake (by provenance hash) replaces every world read. A rest bake passes "
+                 "only when the motion is rigid, the evaluated mesh, baked UVs and atlas "
+                 "selector hold still over the scan frames, every finish face reads the "
+                 "atlas, every bilinear filter footprint reads finished texels only, no "
                  "texel deeper than 0.01 inside a face is unbaked or shared with another "
-                 "island's point over a texel away, and no shader path the bake does not replace reads the world.",
+                 "island's point over a texel away, and no shader path the bake does not "
+                 "replace reads the world.",
         argv=lambda ctx: [*_blender_script("finish_check.py")(ctx), "--check", "certify"],
         concurrent=True,
         classes=(BUILDING,),
         unenforced_marker="NO_MOVING_FINISH",
         accepted_marker="ACCEPTED_EXPERT",
-        note="Bakes nothing. A refused part prints its reasons (forge.finish.REASONS); "
-             "fix it with forge.bl.finish.bake_world_reads, or measure it under "
-             "--profile expert (finish-swim, finish-wear) for an owner decision.",
+        note="Bakes nothing. A refused part prints its reasons (forge.finish.REASONS). "
+             "Fix it by pinning the part's look (moving=True or wear.localize), joining "
+             "the pieces that move together, or baking at rest with "
+             "forge.bl.finish.bake_world_reads when a part bends or needs a shadow from "
+             "something that moves differently (technique-machine-grime.md, Moving "
+             "parts). Run --profile expert (finish-swim, finish-wear) only to settle a "
+             "doubt or for an owner decision.",
     ),
     Gate(
         key="finish-swim",
@@ -514,11 +521,10 @@ MODEL_GATES: tuple[Gate, ...] = (
         argv=lambda ctx: [*_blender_script("finish_check.py")(ctx), "--check", "swim"],
         classes=(BUILDING,),
         unenforced_marker="NO_MOVING_FINISH",
-        note="One GPU bake per part per frame, about 1.3 s each: about 54 "
-             "minutes on the contact chamber's 152 moving parts, 14 on the "
-             "kettle's 32. Fix a failure with forge.bl.finish.bake_world_reads "
-             "(technique-machine-grime.md, Moving parts), or accept it with forge review "
-             "--accept-expert. A direct read that "
+        note="One GPU bake per part per frame, about 1.3 s each. Run it only to settle "
+             "a doubt or to support an owner decision with forge review "
+             "--accept-expert. Fix a failure as the finish-certified note says "
+             "(technique-machine-grime.md, Moving parts). A direct read that "
              "reaches only the normal or emission is not measured. For a saved "
              "candidate run scripts/finish_check.py --source directly.",
     ),
@@ -871,6 +877,26 @@ RENDER_GATES: tuple[Gate, ...] = (
              "agent briefed on an unmeasured report chased a phantom for 43 "
              "minutes.",
     ),
+    Gate(
+        key="belt-joins",
+        title="Belt tile joins",
+        sets=(RENDER,),
+        interpreter="system",
+        enforcement=CONDITIONAL,
+        measures="The 36 run joins and the 24 start and end rows beside their run "
+                 "tiles, composed from the packed sheet: fails on a patch of ground "
+                 "more than an eighth of a tile across showing through a join, and on "
+                 "a run join step above the build's BeltSpec.join_step_max. Tees and "
+                 "the structures a belt meets are judged in game.",
+        argv=_script("belt_joins.py"),
+        classes=(BELT,),
+        unenforced_marker="NO_JOIN_CEILING",
+        concurrent=True,
+        note="Ground showing through a join fails with or without a ceiling. Reads the sheet "
+             "`forge render --pack` writes. It shares no code with the packer: a "
+             "step behind every canal curve and a strip of ground at every "
+             "north-flowing canal end each passed every other gate.",
+    ),
 )
 
 ITEM_GATES: tuple[Gate, ...] = (
@@ -892,16 +918,21 @@ ITEM_GATES: tuple[Gate, ...] = (
     ),
     Gate(
         key="item-strip",
-        title="Item strips",
+        title="Item icons",
         sets=(RENDER,),
         interpreter="system",
         enforcement=BLOCKING,
-        measures="Every strip is 120x64 with no empty mip, and no subject pixel, by "
-                 "alpha above 2 of 255, touches the 64 px mip's frame edge.",
+        measures="Every icon and picture is one 64x64 image with no baked mipmaps and some "
+                 "pixel above alpha 2 of 255, the 64x64 material mask is present, and no "
+                 "subject pixel, by that alpha, touches the frame edge; the icon's subject is "
+                 "the mask's alpha, which holds no contact shadow. A legacy 120x64 strip is "
+                 "judged by its first 64x64.",
         argv=_script("pack_item.py", "--check", "strip"),
         classes=(ITEM,),
-        note="Reads the strips on disk, not the receipt; run `forge render <build> "
-             "--stage item` first.",
+        note="Reads the icons and the mask on disk, not the receipt; run `forge render "
+             "<build> --stage item` first. A contact shadow never reaches a frame edge, so "
+             "a picture's own alpha serves the edge rule. The key keeps its strip-era name "
+             "because accepted review manifests and receipts record it.",
     ),
     Gate(
         key="item-fit",
@@ -909,8 +940,8 @@ ITEM_GATES: tuple[Gate, ...] = (
         sets=(RENDER,),
         interpreter="system",
         enforcement=CONDITIONAL,
-        measures="The icon's long axis on the 64 px mip, by alpha above 2 of 255, "
-                 "is 62 px within 1.",
+        measures="The icon's long axis on the 64x64 icon, by alpha above 2 of 255 in the "
+                 "material mask, the subject without its contact shadow, is 62 px within 1.",
         argv=_script("pack_item.py", "--check", "fit"),
         classes=(ITEM,),
         unenforced_marker="SCALE_AS",
@@ -930,7 +961,7 @@ assert len(BY_KEY) == len(GATES), "duplicate gate key"
 # ------------------------------------------------------------- build classes
 
 SPEC_CLASSES = {"EntitySpec": BUILDING, "BeltSpec": BELT, "StructureSpec": STRUCTURE,
-                "RotatedSpec": ROTATED, "ItemSpec": ITEM}
+                "RotatedSpec": ROTATED, "ItemSpec": ITEM, "ResourceSpec": RESOURCE}
 """The declaration types, by constructor name, and the render class each gives a build."""
 
 

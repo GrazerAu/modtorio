@@ -102,7 +102,7 @@ the buildings."""
 
 REACH = 1.0 / tan(radians(VANILLA_45.camera.sun.elevation_deg)) / sin(radians(VANILLA_45.camera.tilt_deg))
 """The shadow reach `vanilla-45`'s sun casts, in caster heights on screen: about 1.145, vanilla's
-1.15 measured (`skills/forge/references/projection-sun.md`)."""
+1.15 measured (`skills/forge/references/render-projection.md`)."""
 
 
 def reach(camera: Camera) -> float:

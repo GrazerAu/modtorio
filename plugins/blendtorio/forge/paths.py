@@ -551,7 +551,7 @@ def library_dir() -> Path:
 def textures_dir() -> Path:
     """The content root's photographic texture sets, `<content>/textures/<set>/`, with their
     provenance in `ATTRIBUTION.md` there. The engine ships none; each user supplies the sets
-    their builds read (`skills/forge/references/image-textures.md`). ContentRootError when no
+    their builds read (`skills/forge/references/model-materials.md`). ContentRootError when no
     content root is configured."""
     content = content_root()
     if content is None:

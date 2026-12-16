@@ -78,7 +78,7 @@ from ... import finish as ff
 # island (`island_ids`) gets its own weathering and value, AO darkens the gaps,
 # and edges wear light. Grain from an image is detail inside the plank.
 #
-# Noise respects the frequency ceiling in `references/modelling-materials.md`:
+# Noise respects the frequency ceiling in `references/model-materials.md`:
 # nothing here is finer than about 6 cells per tile, and the only bump is the
 # broad shallow hollows of `Dents`.
 # Noise samples Object coordinates offset by the object's `forge_anchor`

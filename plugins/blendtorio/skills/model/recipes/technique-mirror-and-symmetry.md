@@ -63,7 +63,7 @@ wall is a black slab facing the camera square on. Give the wall that never sees
 the key its own, brighter albedo. That is not the confetti the style doctrine
 bans, which is several materials scattered across *one* surface.
 
-The general rule: `references/building-doctrine.md § What the band teaches`.
+The general rule: `references/model-buildings.md § What the band teaches`.
 
 AVOID BY DEFAULT
 : One material across a mirrored pair of raked surfaces.
@@ -77,7 +77,7 @@ EXCEPTIONS
 VERIFY
 : `forge diag integrity <build>` — coincident faces and
   non-manifold edges at the mirror plane.
-: `forge verify <build> --set render`, its tone check on base frame 0 — a blown mirrored
+: `forge verify <build> --set render`, its tone check on frame 0 at rest — a blown mirrored
   member shows up as p95, and the fix is the albedo, not the geometry.
 : `forge render <build> --stage occlusion`, read per object —
   which member of the pair is actually drawing pixels.

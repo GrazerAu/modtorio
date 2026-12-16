@@ -32,7 +32,7 @@ from . import rotated as rotmod
 from . import structure as structmod
 from . import sun as sunmod
 from .contract import SPLIT_SUFFIX, EntitySpec, directional, geometry, sheet_dims
-from .lights import is_tint
+from .lights import RECEIVED, is_tint
 from .post import post as _post, post_mode
 from .views import output_names, resolve as resolve_views
 
@@ -137,15 +137,19 @@ def belt_sun_problems(bspec: beltmod.BeltSpec, outdir: str,
     its shadow pass where `forge.belt.takes_shadow` bakes one, against
     `shadow_elevation_deg`, the asset's `shadow_sun_elevation_deg`.
     """
-    root = os.path.join(outdir, bspec.id, "belt")
+    rows = [("belt", d) for d in beltmod.BELT_DIRECTIONS]
+    if beltmod.structure_spec(bspec) is not None:
+        rows += [("belt-structure", d) for d in beltmod.STRUCTURE_STARTS]
     problems = []
-    for direction in beltmod.BELT_DIRECTIONS:
+    for folder, direction in rows:
+        root = os.path.join(outdir, bspec.id, folder)
+        label = direction if folder == "belt" else f"{folder}/{direction}"
         names = ("base", "shadow") if beltmod.takes_shadow(direction) else ("base",)
         for name in names:
             found = sunmod.stamp_problems(
                 sunmod.read_stamp(os.path.join(root, direction, name)), name,
                 shadow_elevation_deg, sun=sunmod.of(bspec))
-            problems.extend(f"{direction}/{name}: {problem}" for problem in found)
+            problems.extend(f"{label}/{name}: {problem}" for problem in found)
     return problems
 
 
@@ -336,21 +340,58 @@ def _even_span(lo: int, hi: int, size: int) -> tuple[int, int]:
 
 ICON_SOURCE = "icon-source.png"
 
+RESTING = "resting"
+"""The folder beside a frame root's pass folders that `resting_frame` writes the building at rest
+to."""
 
-def _icon_source(spec: EntitySpec, src_root: str, dest_root: str) -> str | None:
-    """Frame 0 of the building at rest: base with the mechanism over it.
+
+def _resting(root, index: int, mechanism: bool) -> np.ndarray | None:
+    """Frame `index` of the building at rest under the frame root `root`
+    (`<raw>/<id>[/<direction>]`): base with the mechanism over it, as the game draws the two
+    layers, or base alone when `mechanism` is false or that frame has no mechanism file. None
+    when the base frame is missing.
 
     Both passes share the uncropped base frame, so the composite needs no
-    shift arithmetic. Shadow, glow and smoke stay out; the consumer's icon
-    pipeline crops and scales this one file.
+    shift arithmetic.
     """
-    base = os.path.join(src_root, "base", "0000.png")
+    name = f"{index:04d}.png"
+    base = os.path.join(root, "base", name)
     if not os.path.exists(base):
         return None
     arr = _load(base)
-    mechanism = os.path.join(src_root, "mechanism", "0000.png")
-    if "mechanism" in spec.passes and os.path.exists(mechanism):
-        arr = _over(_load(mechanism), arr)
+    top = os.path.join(root, "mechanism", name)
+    if mechanism and os.path.exists(top):
+        over = _load(top)
+        if over.shape != arr.shape:
+            raise ValueError(f"{top} is {over.shape[1]}x{over.shape[0]} px; its base frame is "
+                             f"{arr.shape[1]}x{arr.shape[0]}")
+        arr = _over(over, arr)
+    return arr
+
+
+def resting_frame(root: Path, index: int, mechanism: bool) -> Path:
+    """The frame the tone gate, the richness image rows and the outline row measure at `index`
+    under the frame root `root`: the building at rest (`_resting`), written to
+    `<root>/resting/`, when `mechanism` says the spec has a mechanism pass and both frames are
+    there. Otherwise the base frame's path, rendered or not, so a missing frame is reported as
+    the base frame."""
+    root = Path(root)
+    base = root / "base" / f"{index:04d}.png"
+    if not (mechanism and base.is_file() and (root / "mechanism" / base.name).is_file()):
+        return base
+    out = root / RESTING / base.name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(_resting(root, index, True), "RGBA").save(out)
+    return out
+
+
+def _icon_source(spec: EntitySpec, src_root: str, dest_root: str) -> str | None:
+    """Frame 0 of the building at rest (`_resting`). Shadow, glow and smoke stay out; the
+    consumer's icon pipeline crops and scales this one file.
+    """
+    arr = _resting(src_root, 0, "mechanism" in spec.passes)
+    if arr is None:
+        return None
     out_path = os.path.join(dest_root, ICON_SOURCE)
     Image.fromarray(arr, "RGBA").save(out_path, optimize=True)
     print(f"[sheet] icon source -> {out_path}")
@@ -394,6 +435,9 @@ def _pack_passes(
                     f"spec says {g.res_x}x{g.res_y} -- re-render, do not resize"
                 )
             arrays.append(_post(name, arr, shadow_opacity, post_mode(spec, name)))
+
+        if name == "mechanism" and spec.carried_shadow is not None:
+            arrays = _carry_shadow(spec, src_root, arrays)
 
         if not any(np.any(arr[:, :, 3]) for arr in arrays):
             metadata[name] = {"absent": True, "fully_transparent": True}
@@ -450,6 +494,27 @@ def _pack_passes(
                 metadata[name]["shift_tiles"], written)
 
     return written, metadata
+
+
+def _carry_shadow(spec: EntitySpec, src_root: str,
+                  mechanism: list[np.ndarray]) -> list[np.ndarray]:
+    """The mechanism's frames over the black that shades the held body as they do."""
+    from . import carried_shadow as carried
+
+    held = _load(os.path.join(src_root, "base", "0000.png"))
+    frames = []
+    for i in range(len(mechanism)):
+        path = os.path.join(src_root, RECEIVED, f"{i:04d}.png")
+        if not os.path.exists(path):
+            raise SystemExit(f"[sheet] {spec.id}: {path} is missing -- re-render the build")
+        arr = _load(path)
+        if arr.shape != held.shape:
+            raise SystemExit(f"[sheet] {path} is {arr.shape[1]}x{arr.shape[0]}, the body is "
+                             f"{held.shape[1]}x{held.shape[0]} -- re-render, do not resize")
+        frames.append(carried.darkening(arr, held))
+    k = spec.carried_shadow
+    shadow = carried.clean(np.stack(frames), k.seed, k.grow, k.voxels, k.hold)
+    return [carried.merge(m, s) for m, s in zip(mechanism, shadow)]
 
 
 def _split_pass(spec: EntitySpec, name: str, arrays: list[np.ndarray],
@@ -576,13 +641,52 @@ def _clip_shadow_to_tile(shadow: np.ndarray, bspec) -> np.ndarray:
     return out
 
 
+def _start_band_keep(h: int, w: int, bspec, direction: str,
+                     *, across: bool = False) -> np.ndarray | None:
+    """The pixels a `starting_*` row the build places itself keeps
+    (`forge.belt.start_band`), or None for every other row.
+
+    `s` runs along the flow from the edge the row shares with the run, positive
+    onto the run's first tile. The row keeps `outer <= s <= seam`; a seam of
+    None follows that edge's own cut, `seam_lift` column by column, as
+    `clip_belt_to_band` cuts it. `across` also keeps the row inside the tile's
+    width across the flow, which the baked shadow needs and the art does not:
+    a wall's ends may stand proud of the bank.
+    """
+    band = beltmod.start_band(bspec, direction)
+    if band is None:
+        return None
+    outer, seam = band
+    edge = beltmod.seam_edges(direction)[0]
+    half = bspec.ppt / 2.0
+    ys, xs = np.mgrid[0:h, 0:w]
+    u = xs - w / 2.0 + 0.5
+    v = ys - h / 2.0 + 0.5
+    s = {"south": v - half, "north": -half - v,
+         "east": u - half, "west": -half - u}[edge]
+    keep = s >= outer * bspec.ppt
+    if seam is None:
+        lift = np.zeros(w)
+        if edge in ("north", "south"):
+            lift = np.array([beltmod.seam_lift(bspec, x / bspec.ppt)
+                             for x in u[0]]) * bspec.ppt
+        limit = -lift if edge == "south" else lift
+        keep &= s <= limit[None, :]
+    else:
+        keep &= s <= seam * bspec.ppt
+    if across:
+        keep &= np.abs(u if edge in ("north", "south") else v) <= half
+    return keep
+
+
 def clip_belt_to_band(base: np.ndarray, bspec, direction: str) -> np.ndarray:
     """Erase belt art past the cell's own tile band, per SEAM edge only.
 
     This is the clip half of **extend-then-clip** (`forge.belt.seam_edges`),
-    and it is the single implementation: `pack_belt` applies it to every base
-    frame, and `belt_run.py` / `belt_layout.py` / `structure_situ.py` call it on any
-    raw frame they load, so every composite judges the content that ships.
+    and it is the single implementation of the cut. `clip_belt_frame` applies
+    it, with an ending row's run band, for `pack_belt` and `belt_layout.py`;
+    `belt_run.py` and `structure_situ.py` call it on the straights they load,
+    so every composite judges the content that ships.
 
     The build sweeps the geometry ~0.25 tiles past every seam edge so the
     45-degree camera sees continued bed and wall through the cut instead of the
@@ -598,10 +702,19 @@ def clip_belt_to_band(base: np.ndarray, bspec, direction: str) -> np.ndarray:
     near rim overhang from height are legitimate content. The band edge sits at
     `ppt/2` from centre on BOTH axes -- the frame is centred on the tile origin
     and the ground is squared (`forge.belt.ground_stretch`), the same geometry
-    `_clip_shadow_to_tile` uses. An `ending_*` row keeps
-    `forge.belt.seam_overlap` pixels past its seam, so at a side-load it covers
-    the main line's bank where that bank overhangs into the feeder's tile.
+    `_clip_shadow_to_tile` uses. A north or south seam then moves, column by
+    column, to where the surface there meets the tile edge
+    (`forge.belt.seam_lift`). An `ending_*` row keeps
+    `forge.belt.seam_overlap` pixels past its seam's screen line instead, so at
+    a side-load it covers the main line's bank where that bank overhangs into
+    the feeder's tile. A `starting_*` row the build places itself keeps its
+    declared band instead (`forge.belt.start_band`).
     """
+    band = _start_band_keep(base.shape[0], base.shape[1], bspec, direction)
+    if band is not None:
+        out = base.copy()
+        out[:, :, 3] = np.where(band, base[:, :, 3], 0)
+        return out
     edges = beltmod.seam_edges(direction)
     if not edges:
         return base
@@ -610,12 +723,15 @@ def clip_belt_to_band(base: np.ndarray, bspec, direction: str) -> np.ndarray:
     ys, xs = np.mgrid[0:h, 0:w]
     u = xs - w / 2.0 + 0.5
     v = ys - h / 2.0 + 0.5
+    lift = np.zeros(w)
+    if not direction.startswith("ending_"):
+        lift = np.array([beltmod.seam_lift(bspec, x / bspec.ppt) for x in u[0]]) * bspec.ppt
     keep = np.ones((h, w), dtype=bool)
     for edge in edges:
         if edge == "north":
-            keep &= v >= -half
+            keep &= v >= -half - lift
         elif edge == "south":
-            keep &= v <= half
+            keep &= v <= half - lift
         elif edge == "east":
             keep &= u <= half
         elif edge == "west":
@@ -623,6 +739,60 @@ def clip_belt_to_band(base: np.ndarray, bspec, direction: str) -> np.ndarray:
     out = base.copy()
     out[:, :, 3] = np.where(keep, base[:, :, 3], 0)
     return out
+
+
+def run_end_band(straight: np.ndarray, bspec, run: str) -> np.ndarray:
+    """The band a `run`-flowing straight stops short of its downstream seam,
+    moved into the cell of the `ending_<run>` patch one tile further on.
+
+    `clip_belt_to_band` cuts a north or south seam where the surface meets the
+    tile edge, so the last tile of a run stops `seam_lift` short of the screen
+    line where the ground meets that edge: on a north edge where the surface is
+    sunk, on a south edge where it is raised. Mid-run the next tile draws that
+    band. At the end of a run nothing did, and a strip of ground showed between
+    the canal water and its white water at every north-flowing end (canal belt
+    0.2.9, in-game capture 2026-12-02). The band holds the straight's own seam
+    extension, which is what the last tile drew there before the cut moved.
+    Empty for an east or west run, whose seam takes no lift.
+    """
+    h, w = straight.shape[:2]
+    out = np.zeros_like(straight)
+    if run not in ("north", "south"):
+        return out
+    half = bspec.ppt / 2.0
+    u = np.arange(w) - w / 2.0 + 0.5
+    v = (np.arange(h) - h / 2.0 + 0.5)[:, None]
+    lift = np.array([beltmod.seam_lift(bspec, x / bspec.ppt) for x in u]) * bspec.ppt
+    if run == "north":
+        band = (v >= -half) & (v < -half - lift)
+    else:
+        band = (v <= half) & (v > half - lift)
+    masked = straight.copy()
+    masked[:, :, 3] = np.where(band, straight[:, :, 3], 0)
+    step = int(round(bspec.ppt))
+    if run == "north":      # the patch is one tile up the screen from the last tile
+        out[step:] = masked[:h - step]
+    else:
+        out[:h - step] = masked[step:]
+    return out
+
+
+def clip_belt_frame(base: np.ndarray, bspec, direction: str,
+                    run_straight: np.ndarray | None = None) -> np.ndarray:
+    """A raw belt frame as it ships: clipped to its band (`clip_belt_to_band`),
+    and an `ending_*` patch drawn over the band its run's last tile stops short
+    of (`run_end_band`). `run_straight` is the same frame of the run's straight
+    row, raw, and an ending row on a north or south run needs it."""
+    out = clip_belt_to_band(base, bspec, direction)
+    if not direction.startswith("ending_"):
+        return out
+    run = direction[len("ending_"):]
+    if run_straight is None:
+        if run in ("north", "south"):
+            raise ValueError(f"{direction}: needs the raw {run} frame to carry its "
+                             "run's band")
+        return out
+    return _over(out, run_end_band(run_straight, bspec, run))
 
 
 def _past_edge(arr: np.ndarray, edge: str, ppt: int, threshold: int = 8) -> int:
@@ -676,6 +846,72 @@ def _content_box(arr: np.ndarray, threshold: int = 8) -> tuple[int, int]:
     return (int(cols.max() - cols.min() + 1), int(rows.max() - rows.min() + 1))
 
 
+def _pack_belt_rows(bspec, src_root: str, rows: tuple[str, ...], oversize: list[str],
+                    reach: dict[str, dict[str, int]] | None) -> Image.Image:
+    """`rows` packed from their passes under `src_root`, one row each, in order.
+
+    Each frame is clipped to its band and its shadow composited in. A row's
+    content past the belt budget is appended to `oversize`; a straight's reach
+    past each tile edge goes to `reach` when given.
+    """
+    g = beltmod.geometry(bspec)
+    sheet = Image.new("RGBA", (g.sheet_w, len(rows) * g.frame_px), (0, 0, 0, 0))
+    for row, direction in enumerate(rows):
+        ddir = os.path.join(src_root, direction)
+        # An ending row bakes no shadow (`forge.belt.takes_shadow`): any file
+        # left in its shadow folder is ignored, not composited.
+        shadow = np.zeros((g.frame_px, g.frame_px, 4), np.uint8)
+        if beltmod.takes_shadow(direction):
+            shadow_path = os.path.join(ddir, "shadow", "0000.png")
+            if not os.path.exists(shadow_path):
+                raise SystemExit(f"[sheet] {bspec.id}: missing {shadow_path}")
+            shadow = _post("shadow", _load(shadow_path), ENGINE_SHADOW_STRENGTH)
+            # A start row the build places itself darkens only its own band,
+            # which may lie on the run's first tile (`forge.belt.start_band`).
+            band = _start_band_keep(shadow.shape[0], shadow.shape[1], bspec,
+                                    direction, across=True)
+            if band is None:
+                shadow = _clip_shadow_to_tile(shadow, bspec)
+            else:
+                shadow[:, :, 3] = np.where(band, shadow[:, :, 3], 0)
+
+        for col in range(bspec.frames):
+            path = os.path.join(ddir, "base", f"{col:04d}.png")
+            if not os.path.exists(path):
+                raise SystemExit(f"[sheet] {bspec.id}: missing {path}")
+            base = _load(path)
+            if (base.shape[1], base.shape[0]) != (g.frame_px, g.frame_px):
+                raise SystemExit(
+                    f"[sheet] {path} is {base.shape[1]}x{base.shape[0]}, the "
+                    f"belt contract says {g.frame_px}x{g.frame_px} -- "
+                    f"re-render, do not resize"
+                )
+            # The clip half of extend-then-clip: the build sweeps past every
+            # seam edge and this cuts the frame back to the tile's own band, so
+            # the content gate below judges what actually ships. An ending row
+            # also carries the band its run's last tile stops short of.
+            run_straight = None
+            if direction.startswith("ending_"):
+                run_straight = _load(os.path.join(
+                    src_root, direction[len("ending_"):], "base", f"{col:04d}.png"))
+            base = clip_belt_frame(base, bspec, direction, run_straight)
+            if reach is not None and direction in ("east", "west", "north", "south"):
+                seen = reach.setdefault(direction, {})
+                for edge in ("north", "south", "east", "west"):
+                    seen[edge] = max(seen.get(edge, 0),
+                                     _past_edge(base, edge, bspec.ppt))
+            if col == 0:
+                w, h = _content_box(base)
+                slack = round(_BUDGET_SLACK_TILES * bspec.ppt)
+                if w > g.content_w_px + slack or h > g.content_h_px + slack:
+                    oversize.append(
+                        f"{direction}: {w}x{h} px against a "
+                        f"{g.content_w_px}x{g.content_h_px} budget")
+            cell = Image.fromarray(_over(base, shadow), "RGBA")
+            sheet.paste(cell, (col * g.frame_px, row * g.frame_px))
+    return sheet
+
+
 def pack_belt(
     bspec: beltmod.BeltSpec,
     outdir: str,
@@ -698,6 +934,11 @@ def pack_belt(
     `forge.bl.belt_render` -- and none on an `ending_*` row
     (`forge.belt.takes_shadow`).
 
+    A spec that moves start rows (`BeltSpec.start_bands`) also gets
+    `<id>-structure-starts.png`: four start rows in vanilla's band, rendered
+    under `belt-structure/`, for the underground and splitter that the wiring's
+    structure set points at (`forge.belt.structure_spec`).
+
     Refuses, before writing anything, a pass whose stamp is missing or shows a
     sun other than `forge/sun.py`'s (`belt_sun_problems`).
     `shadow_elevation_deg` is the asset's `shadow_sun_elevation_deg`.
@@ -710,48 +951,14 @@ def pack_belt(
 
     oversize: list[str] = []
     reach: dict[str, dict[str, int]] = {}
-    sheet = Image.new("RGBA", (g.sheet_w, g.sheet_h), (0, 0, 0, 0))
-    for row, direction in enumerate(beltmod.BELT_DIRECTIONS):
-        ddir = os.path.join(src_root, direction)
-        # An ending row bakes no shadow (`forge.belt.takes_shadow`): any file
-        # left in its shadow folder is ignored, not composited.
-        shadow = np.zeros((g.frame_px, g.frame_px, 4), np.uint8)
-        if beltmod.takes_shadow(direction):
-            shadow_path = os.path.join(ddir, "shadow", "0000.png")
-            if not os.path.exists(shadow_path):
-                raise SystemExit(f"[sheet] {bspec.id}: missing {shadow_path}")
-            shadow = _clip_shadow_to_tile(
-                _post("shadow", _load(shadow_path), ENGINE_SHADOW_STRENGTH), bspec)
-
-        for col in range(bspec.frames):
-            path = os.path.join(ddir, "base", f"{col:04d}.png")
-            if not os.path.exists(path):
-                raise SystemExit(f"[sheet] {bspec.id}: missing {path}")
-            base = _load(path)
-            if (base.shape[1], base.shape[0]) != (g.frame_px, g.frame_px):
-                raise SystemExit(
-                    f"[sheet] {path} is {base.shape[1]}x{base.shape[0]}, the "
-                    f"belt contract says {g.frame_px}x{g.frame_px} -- "
-                    f"re-render, do not resize"
-                )
-            # The clip half of extend-then-clip: the build sweeps past every
-            # seam edge and this cuts the frame back to the tile's own band, so
-            # the content gate below judges what actually ships.
-            base = clip_belt_to_band(base, bspec, direction)
-            if direction in ("east", "west", "north", "south"):
-                seen = reach.setdefault(direction, {})
-                for edge in ("north", "south", "east", "west"):
-                    seen[edge] = max(seen.get(edge, 0),
-                                     _past_edge(base, edge, bspec.ppt))
-            if col == 0:
-                w, h = _content_box(base)
-                slack = round(_BUDGET_SLACK_TILES * bspec.ppt)
-                if w > g.content_w_px + slack or h > g.content_h_px + slack:
-                    oversize.append(
-                        f"{direction}: {w}x{h} px against a "
-                        f"{g.content_w_px}x{g.content_h_px} budget")
-            cell = Image.fromarray(_over(base, shadow), "RGBA")
-            sheet.paste(cell, (col * g.frame_px, row * g.frame_px))
+    sheet = _pack_belt_rows(bspec, src_root, beltmod.BELT_DIRECTIONS, oversize, reach)
+    # An underground's and a splitter's start rows, from the spec without moved
+    # starts, in a companion sheet (`forge.belt.structure_spec`).
+    structure = beltmod.structure_spec(bspec)
+    starts = None
+    if structure is not None:
+        starts = _pack_belt_rows(structure, os.path.join(outdir, bspec.id, "belt-structure"),
+                                 beltmod.STRUCTURE_STARTS, oversize, None)
 
     if oversize:
         raise SystemExit(
@@ -773,6 +980,11 @@ def pack_belt(
 
     out_path = os.path.join(dest_root, f"{bspec.id}.png")
     sheet.save(out_path, optimize=True)
+    if starts is not None:
+        starts_path = os.path.join(dest_root, f"{bspec.id}-structure-starts.png")
+        starts.save(starts_path, optimize=True)
+        print(f"[sheet] structure starts {g.columns} frames x "
+              f"{len(beltmod.STRUCTURE_STARTS)} directions -> {starts_path}")
     print(f"[sheet] belt {g.columns} frames x {g.rows} directions -> "
           f"{g.sheet_w}x{g.sheet_h} px  {out_path}")
     return out_path

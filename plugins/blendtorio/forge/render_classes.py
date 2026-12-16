@@ -9,7 +9,7 @@
     is not the contract."
 
 The brief named the three that existed when it was written; `rotated` was added
-for the first vehicle and `item` for modelled item icons. **`CLASSES` below is the list** -- this docstring does not
+for the first vehicle, `item` for modelled item icons and `resource` for 8x8 ore sheets. **`CLASSES` below is the list** -- this docstring does not
 carry a count or an inventory, because the last one went stale the moment a
 fourth arrived, and so did the identical sentence in `forge-render/SKILL.md`.
 `python scripts/render_class.py list` prints them.
@@ -71,6 +71,7 @@ BELT = "belt"
 STRUCTURE = "structure"
 ROTATED = "rotated"
 ITEM = "item"
+RESOURCE = "resource"
 
 ITEM_NAMES = frozenset({"ITEM", "ispec"})
 """Names an item build binds its `ItemSpec` to. An alias outside this set evades the scan."""
@@ -190,11 +191,28 @@ ITEM_CLASS = RenderClass(
          "light, a resolution, a fit or a margin has broken that.",
 )
 
+RESOURCE_CLASS = RenderClass(
+    name=RESOURCE,
+    schema="ResourceSpec",
+    module="forge.resource",
+    datum="RESOURCE",
+    builder="build_resource",
+    stages=("resource-geometry", "resource"),
+    packer="scripts/pack_resource.py",
+    geometry="ResourceGeometry",
+    what="A placed ore's 8x8 `stages` sheet: rows are richness stages (Factorio's "
+         "variation_count), columns variations (frame_count); 256 px cells packed to a 2048 px "
+         "master and a 1024 px sheet at size 128, scale 0.5, and resource.lua.",
+    note="The build chooses the pieces, the ground, shadow and grit colours and an accent "
+         "mineral. The camera, the cell size, the sheet layout and the Lua are the engine's; "
+         "stage_counts stays in the consumer's prototype.",
+)
+
 ENTITY_CLASSES: tuple[RenderClass, ...] = (BUILDING_CLASS, BELT_CLASS, STRUCTURE_CLASS,
                                            ROTATED_CLASS)
 """The classes whose specs carry the entity contract's derived scale and shift."""
 
-CLASSES: tuple[RenderClass, ...] = ENTITY_CLASSES + (ITEM_CLASS,)
+CLASSES: tuple[RenderClass, ...] = ENTITY_CLASSES + (ITEM_CLASS, RESOURCE_CLASS)
 BY_NAME = {c.name: c for c in CLASSES}
 
 
@@ -231,7 +249,7 @@ def derived(cls: RenderClass) -> tuple[str, ...]:
         projection = _load("forge.contract", "Projection")
         out |= {k for k, v in vars(projection).items() if isinstance(v, property)}
     else:
-        # The item spec's camera is stamped by the loader, never declared.
+        # An item's or a resource's camera and frame are the engine's, never declared.
         out |= set(_load(cls.module, "RIG_KEYWORDS"))
     # A field name that is BOTH a spec input and a geometry output belongs to
     # the build: `rows` is on Geometry, but a spec that also declares it is
@@ -298,8 +316,8 @@ def declaration_of(build: str) -> Declaration:
         and (returns := _returns(node))
         and all(_calls(value, "BlendSource") for value in returns)
     }
-    # A saved source stands in for the builder of the class whose spec pins it: SPEC's build()
-    # and ITEM's build_item(). Another class beside it still needs its own builder. A
+    # A saved source stands in for the builder of the class whose spec pins it: SPEC's build(),
+    # ITEM's build_item() and RESOURCE's build_resource(). Another class beside it still needs its own builder. A
     # VariantSource is saved when it builds BlendSources and no ProceduralSource.
     def saved_source(value) -> bool:
         if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)):
@@ -314,7 +332,7 @@ def declaration_of(build: str) -> Declaration:
 
     saved = set()
     for node in tree.body:
-        for cls in (BUILDING_CLASS, ITEM_CLASS):
+        for cls in (BUILDING_CLASS, ITEM_CLASS, RESOURCE_CLASS):
             if not isinstance(node, ast.Assign) or not any(
                 isinstance(target, ast.Name) and target.id == cls.datum for target in node.targets
             ):
@@ -416,15 +434,23 @@ ITEM_LOCKED_MODULES: dict[str, tuple[str, ...] | None] = {
     "forge.scene": ("SUN_STRENGTH", "SUN_COLOR", "FILL_STRENGTH", "FILL_COLOR", "FILL_SIZE",
                     "FILL_OFFSET", "AMBIENT_STRENGTH", "AMBIENT_SKY", "AMBIENT_HORIZON",
                     "AMBIENT_GROUND", "AMBIENT_HORIZON_AT", "AMBIENT_RANGE", "CAMERA_DISTANCE",
-                    "VIEW_TRANSFORM", "EXPOSURE", "GAMMA", "engine_defaults"),
-    "forge.bl.rig": ("item_camera", "item_fill", "sun", "render_settings", "observed_sun"),
+                    "VIEW_TRANSFORM", "EXPOSURE", "GAMMA", "engine_defaults",
+                    "LINEAR_VIEW", "KHRONOS_VIEW_TRANSFORM", "KHRONOS_LOOK", "KHRONOS_EXPOSURE",
+                    "AO_CURVE", "LINEAR_INTERIOR_ALPHA", "LINEAR_MEAN_FLOOR",
+                    "ITEM_VIEW_TRANSFORM", "ITEM_LOOK", "ITEM_EXPOSURE", "ITEM_COMPOSITOR",
+                    "ITEM_STUDIO", "ITEM_STUDIO_TUNABLE", "item_look"),
+    "forge.bl.rig": ("item_camera", "item_fill", "item_studio", "sun", "render_settings",
+                     "observed_sun", "set_view", "viewed", "linear_view", "khronos_view"),
+    "forge.bl.grade": ("build_linear", "linear", "linear_graded"),
     "forge.bl.item_render": None,
 }
-"""What an item's camera, light and framing are read from, by module: the names a build may not
-rebind, or None for every name (for `forge.item`, every name in `forge.item.LOCKED`).
+"""What an item's camera, light, view and framing are read from, by module: the names a build may
+not rebind, or None for every name (for `forge.item`, every name in `forge.item.LOCKED`).
 `forge.cameras` holds the `item` profile, `forge.sun` the vanilla sun it lights by, `forge.scene`
-the engine light defaults and the fill's size and offset, `forge.bl.rig` the item camera, fill
-and sun, and `forge.bl.item_render` the item render itself."""
+the engine light defaults, the fill's size and offset, the D9: B views (`LINEAR_VIEW`,
+`KHRONOS_*`, `ITEM_*`), the item studio and the linear compositor's constants, `forge.bl.rig` the
+item camera, studio, fill, sun and view setters, `forge.bl.grade` the linear compositor, and
+`forge.bl.item_render` the item render itself."""
 
 
 def _item_constants() -> frozenset[str]:

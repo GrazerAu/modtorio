@@ -2,7 +2,7 @@
 
 These optional helpers lay geometric blocks. They do not mandate individual
 brick geometry; solid masonry with mapped textures is the default in
-skills/forge/references/building-doctrine.md section Form.
+skills/forge/references/model-buildings.md section Form.
 
 All placement is baked into mesh vertices rather than object transforms, so
 Object-coordinate procedural materials stay world-aligned and the stone pattern

@@ -15,7 +15,68 @@ import json
 import tomllib
 
 
+AUTO = 'auto'
+"""The `manufacture` and `joint_reason` of a part `default_parts` declared."""
+SOLID_COLLECTIONS = frozenset(('body', 'moving'))
+ASSEMBLY_COLLECTIONS = frozenset(('props', 'glow'))
+
+
+def _collection_key(name):
+    """A collection name without Blender's `.001` duplicate suffix, lower-cased."""
+    stem, dot, tail = name.rpartition('.')
+    return (stem if dot and tail.isdigit() else name).lower()
+
+
+def default_kind(row):
+    """`solid` or `assembly` for one scene object row (`default_parts`)."""
+    if row['name'].startswith('FORGE_') or row.get('effect_only'):
+        return 'assembly'
+    if row.get('tag') == 'solid':
+        return 'solid'
+    keys = {_collection_key(c) for c in row.get('collections', ())}
+    if keys & SOLID_COLLECTIONS:
+        return 'solid'
+    return 'assembly'
+
+
+def default_parts(rows):
+    """The `construction_parts` a scene declares when review.json names none (D2: A).
+
+    `rows` are the visible mesh objects, each `{'name', 'collections', 'tag', 'effect_only'}`:
+    `collections` every collection the object sits in, its parents included, `tag` its
+    `forge_construction` property. A mesh in a `Body` or `Moving` collection, or tagged `solid`,
+    is a `solid` whose closed topology the review measures; the rig (`FORGE_`), working-state
+    effects and everything else, `Props` and `Glow` included, is an `assembly`. Both carry
+    `manufacture` and `joint_reason` `auto`."""
+    groups = {'solid': [], 'assembly': []}
+    for row in rows:
+        groups[default_kind(row)].append(row['name'])
+    parts = []
+    for kind, names in groups.items():
+        if names:
+            part = {'id': f'{AUTO}:{kind}', 'kind': kind, 'manufacture': AUTO,
+                    'objects': sorted(names)}
+            if kind == 'assembly':
+                part['joint_reason'] = AUTO
+            parts.append(part)
+    return parts
+
+
+def resolve_parts(explicit, rows, select):
+    """The declaration `forge.bl.construction.evaluate` measures: the explicit review.json parts,
+    then `default_parts` over every row none of them selects. `select(part)` lists the object
+    names one explicit part selects. Without an explicit declaration every row is defaulted."""
+    explicit = list(validate_declaration(explicit) or ())
+    taken = {name for part in explicit for name in select(part)}
+    parts = explicit + default_parts(r for r in rows if r['name'] not in taken)
+    return validate_declaration(parts) if parts else []
+
+
 def validate_declaration(parts):
+    """Check an explicit `construction_parts` declaration. None, the field left out, is valid:
+    the review then measures `default_parts`."""
+    if parts is None:
+        return None
     if not isinstance(parts,list) or not parts:
         raise ValueError('construction_parts must declare the manufactured parts and assemblies')
     ids=set()

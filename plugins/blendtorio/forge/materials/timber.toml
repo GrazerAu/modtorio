@@ -22,7 +22,7 @@ spacing = "Two pegs per joint"
 edge = "Chamfered arrises 0.014 to 0.018"
 readable = "Peg 1.7 px"
 part = "timber.*"
-evidence = "timber.py:19-195; building-doctrine.md § Form"
+evidence = "timber.py:19-195; model-buildings.md § Form"
 
 [construction.stave]
 fasteners = ["hoop"]

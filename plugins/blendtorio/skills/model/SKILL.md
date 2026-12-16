@@ -1,7 +1,7 @@
 ---
 name: model
 description: Author or revise a visible Blender source for a Factorio asset, including geometry, materials, and object animation; not rendering or packing.
-version: 2.0.0
+version: 3.0.0
 ---
 
 # Forge model
@@ -10,97 +10,82 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 
 
-Own the authored `.blend` and scene content. `blendtorio:render` owns camera-to-sprite output;
-`blendtorio:verify` owns ambiguous diagnosis. Read
-`../forge/references/blend-workflow.md` for source handling and candidate acceptance.
+You own the saved `.blend` and what is in it. `blendtorio:render` turns it into sprites and Lua;
+`blendtorio:verify` diagnoses a failure whose cause is unknown.
 
-## Find relevant rules and parts
+The `.blend` is the model. Build and revise it in Blender, through the live session, the
+library and saved candidates. A script that rebuilds the model from nothing is not the source.
 
-Before authoring a component or material, run `forge find "<component and intent>"`.
-The lookup returns applicability and exclusions before its method, implementation and example.
-Treat a lexical match as a candidate. Select it with `--recipe <exact-name>` only after its
-conditions match the brief. Use `--details --limit 1` for the selected helper's signature and
-docstring before reading its implementation. Read the returned source range for a missing contract, using
-the linked reference paths rather than listing modules or guessing reference directories.
-The current brief takes precedence. When saving a reusable rule or extracting a component,
-read [reuse-workflow.md](../forge/references/reuse-workflow.md).
+## Read for the task
 
-The lookup does not search references. Read the one a task touches:
-[building-doctrine.md](../forge/references/building-doctrine.md) for form, lighting and tone a new
-building must meet at game size,
-[gearing-drive.md](../forge/references/gearing-drive.md) for anything that moves or loops,
-[machine-anatomy.md](../forge/references/machine-anatomy.md) for a working machine's mechanisms,
-the openings they work in, its motion plan and its passes,
-[working-cycle.md](../forge/references/working-cycle.md) for its material flow, loop restarts,
-states and recipe tint,
-[inserters.md](../forge/references/inserters.md) for an inserter's platform, arm parts and shadows,
-[modelling-materials.md](../forge/references/modelling-materials.md) for materials,
-[wear-by-cause.md](../forge/references/wear-by-cause.md) for grime, dust, rust, soot, heat and water,
-[materials-graph.md](../forge/references/materials-graph.md) to change or debug a family shader group,
-[glow-and-emissive.md](../forge/references/glow-and-emissive.md) for glow and recipe-tinted layers, and
-[connections.md](../forge/references/connections.md) for fluid and heat connections, the vessels
-behind them and the corrections owners have repeated.
+Read only the rows the task touches.
 
-## Adopting an existing project
+| Condition | Read |
+|---|---|
+| Any modelling task: candidates, library append, imported meshes, iteration, promotion | [model-workflow.md](../forge/references/model-workflow.md) |
+| Writing or reading a brief, its technique plan or decisions | [model-briefs.md](../forge/references/model-briefs.md) |
+| A building's form, house rules, walls, roofs or tonal target | [model-buildings.md](../forge/references/model-buildings.md) |
+| Anything that moves or loops: machines, gears, linkages, inserters | [model-mechanisms.md](../forge/references/model-mechanisms.md) |
+| Choosing or treating a material, wear, grime, tone or a family shader | [model-materials.md](../forge/references/model-materials.md) |
+| Glow, emission or recipe-tinted layers | [model-glow.md](../forge/references/model-glow.md) |
+| Fluid or heat connections and the vessels behind them | [model-connections.md](../forge/references/model-connections.md) |
+| Working through the live Blender session | [model-mcp.md](../forge/references/model-mcp.md) |
+| A belt set or a structure drawn over a belt | [class-belts-structures.md](../forge/references/class-belts-structures.md) |
+| An 8x8 ore resource sheet or a rock matched to one | [class-ore-patches.md](../forge/references/class-ore-patches.md) |
+| Sending a candidate to critique or the owner | [review-gate.md](../forge/references/review-gate.md) |
+| The adapter's source, views or `review.json` | [render-contract.md](../forge/references/render-contract.md) |
 
-When the owner already has a `.blend` built outside Forge, bring the newest accepted file in with
-`forge new <build> --source <file.blend> --tiles WxD --height H` and revise candidate copies of
-it from then on. Do not continue a chain of scripts that rebuild the model from scratch. When the
-owner's own instructions, such as a project `AGENTS.md`, prescribe a workflow that conflicts with
-this skill, name the conflict and ask the owner which applies before the first edit.
+## Find parts and rules first
 
-## Item builds
+Before authoring a component or material, run
+`forge find "<component and intent>" --build <build>`; the project's library lists first. Treat a
+lexical match as a candidate and select it with `--recipe <exact-name>` only after its conditions
+match the brief. `--details --limit 1` prints the chosen helper's signature and docstring. The
+current brief takes precedence.
 
-An item's icon and belt pictures come from an item build: start it with
-`forge new <item> --class item --project <project> --mod <mod>`. Its adapter declares `ITEM` with
-one `Pose` per output, each a yaw and an optional collection of the master shown alone, and sets
-nothing of the camera, light or framing ([An item icon](../../README.md#an-item-icon)). It
-declares no `SPEC`: a building's item is its own build. Model the item at its real size in
-metres. The steps below apply without footprints, views or vanilla peers.
+Prefer what exists: `forge library list` shows parts, assemblies and materials, and
+`forge library append <id> [--at x,y,z]` places one in the live scene (`--into <candidate.blend>`
+writes a saved file instead). A
+material comes from the project library: `forge library append <project>-materials --material
+<class>.<variant> [--moving]`. An owner-supplied or generated sculptural mesh comes in with
+`forge scene import-mesh <file> --tiles W [--decimate N] [--fill-holes]`, then is cleaned and
+given library materials (`technique-sculptural-prop-import`).
+
+## Start or adopt a bundle
+
+- New building: `forge new <build> --project <project> --tiles WxD --height H`.
+- An owner's existing `.blend`: `forge new <build> --source <file.blend> --tiles WxD --height H`,
+  then revise candidate copies of it. Do not continue a chain of rebuild scripts.
+- Item: `forge new <item> --class item --project <project> --mod <mod>`; the adapter declares
+  `ITEM` with one `Pose` per output and nothing of camera or light. Model at real size in metres.
+- Ore sheet: `forge new <id> --class resource`.
+
+When the owner's own instructions, such as a project `AGENTS.md`, conflict with this skill, name
+the conflict and ask which applies before the first edit.
 
 ## Procedure
 
-1. Read the asset's current design decision (its brief, [briefs.md](../forge/references/briefs.md))
-   and real prototype footprint. Inspect any existing `.blend` before editing. Do not infer the footprint, orientation or ports from a sprite.
-   Write the brief's [technique plan](../forge/references/briefs.md#technique-plan) before
-   modelling: the target, at least two candidate techniques and the best-looking choice for each
-   element. [House rules](../forge/references/modelling-house-rules.md#in-a-live-session) state
-   which tools a live session may use and the form every part must reach.
-2. Create or revise the candidate in a visible Blender GUI and save it as `.blend`. Build the
-   plan's hardest element first, to finished quality. Follow the
-   [form checkpoint](../forge/references/blend-workflow.md#form-checkpoint) before repeating
-   hardware or polishing materials. Repeat the checkpoint after a substantial proportion change.
-3. Inspect the saved candidate with `forge inspect <path>`. A new build starts from
-   `forge new <build> --project <project> --tiles WxD --height H`, which writes the bundle, the
-   adapter and the review declaration; an existing master is declared with
-   `forge new <build> --source <master.blend> --tiles WxD --height H`. Declare a `BlendSource` and
-   the required views in the build adapter, following `../forge/references/build-contract.md`.
-   `forge scene standard <build> --source <candidate.blend>` writes a disposable copy in the
-   standard rig to look through the shipped camera.
-4. While the owner directs changes, follow
-   [owner-directed iteration](../forge/references/blend-workflow.md#owner-directed-iteration):
-   a preview per change, and this step and step 5 once, when the owner approves the batch.
-   Finalize the brief and review declaration before generating the packet with
-   `forge review <build> --source <candidate.blend>`.
-   Own the mechanical checks and inspect their actual results. Review reports every mechanical
-   finding at once, including finish roles and the tonal band, writes the review images unless
-   a measured check fails, and prepares no acceptance request until all are resolved. Fix them together before
-   requesting visual acceptance. Read the advisory richness rows and explain or fix each one far
-   from the vanilla peers.
-   Inspect the images against the brief, approved references, family and vanilla peers. Repair
-   and regenerate until the work is finished. Finish review follows
-   [wear verification](../forge/references/wear-by-cause.md#checking-it).
-   Independent critiques, including form-only reviews, follow the
-   [critique loop](../forge/references/asset-release-gate.md#critique-loop), which names who
-   critiques and how the result is recorded. The independent
-   reviewer judges art direction and visible design. The reviewer does not certify the
-   modeller's tests.
-5. Pin the finished candidate in the adapter's `BlendSource`, then hand it to `blendtorio:render` for
-   `forge run <build>`. A build with moving parts declares `CLEARANCE_ALLOW` in its adapter
-   ([build module](../forge/references/modelling-build-module.md)), so the clearance gate in
-   `forge run` tests every pair of meshes across the whole cycle. Without the declaration the gate
-   only advises. Do not write a separate collision sweep.
+1. Read the brief and the real prototype footprint; inspect any existing `.blend` before editing.
+   Never infer footprint, orientation or ports from a sprite. Write the brief's technique plan
+   before modelling: the target, at least two candidate techniques and the best-looking choice
+   per element.
+2. Open the candidate in the live session (`forge scene gui`) or edit and save it in Blender.
+   A mutating live command records a passive checkpoint first and names it as
+   `forge_checkpoint`; restore from it if an edit goes wrong. Inspect with `forge inspect <path>` or a rig copy via
+   `forge scene standard <build> --source <candidate.blend>`.
+3. Build the hardest element to finished quality first and pass the form checkpoint before
+   repeating hardware or polishing materials. Repeat it after a large proportion change.
+4. While the owner directs changes, show a preview per change; run the review and critique once,
+   when the owner approves the batch.
+5. Generate the packet with `forge review <build> --source <candidate.blend>`. It reports every
+   mechanical finding at once and writes images only when the measured checks pass; fix them
+   together. Explain or fix each richness row far from the vanilla peers, then inspect the images
+   against the brief, references, family and peers, and repair until finished.
+6. Send the finished candidate through the critique loop, then capture the approval preview with
+   `forge capture <build>` so the owner sees the day and night GIFs beside the board.
+7. After `forge review <build> --accept-owner`, run `forge promote <build>` and hand off to
+   `blendtorio:render` for `forge run <build>`. Moving builds declare `CLEARANCE_ALLOW` in the adapter
+   so `forge run` enforces the cycle clearance; do not write a separate collision sweep.
 
-Record asset-specific decisions in its bundle's brief or log
-([briefs.md](../forge/references/briefs.md)), not in this skill. Escalate a missing design
-decision, unavailable dependency or requested change to an approved source's authority.
+Record asset decisions in the bundle's brief or log, not in this skill. Escalate a missing design
+decision, unavailable dependency or a change to an approved source's authority.

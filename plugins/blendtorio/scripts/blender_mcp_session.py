@@ -18,6 +18,11 @@ localhost) and the Blender the server's command-line tools start (Forge's config
 unless the environment names them. Forge's live commands in the same session resolve the same
 lease, and `forge scene gui` starts that session's Blender on it.
 
+Before the session's first `execute_blender_code` (`MUTATING_TOOLS`), the wrapper has Blender save
+one Zstd compressed checkpoint of the open file (`scripts/mcp.py` `checkpoint`), once per Blender
+process and open file, and names it in that call's reply under `forge_checkpoint`. A failed
+checkpoint is named there as a warning and never stops the edit; nothing reloads one.
+
 The server's environment has no Forge on its import path. The wrapper adds the engine root after
 the server's packages and drops this folder and the working folder, where `scripts/mcp.py` or a
 project's own module would shadow the server's `mcp` package.
@@ -25,11 +30,16 @@ project's own module would shadow the server's `mcp` package.
 
 from __future__ import annotations
 
+import functools
+import importlib.util
 import os
 from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
+MUTATING_TOOLS = frozenset({"execute_blender_code"})
+"""The pinned server's tools that edit the live scene. Its other `destructiveHint` tools move the
+UI or write files outside the scene, and its `_for_cli` tools run on a background copy."""
 NOTE = ("This server reaches only the Blender listening on {endpoint}, a port leased to this "
         "agent session. Forge's live commands in this session use the same port, and "
         "`forge scene gui` starts this session's Blender on it. When Forge's commands ask for "
@@ -46,6 +56,28 @@ def _blender(paths) -> str:
     except ValueError:
         value = None
     return value or str(paths.installed_blender() or "blender")
+
+
+def _client():
+    """`scripts/mcp.py`, loaded by path: on the import path its name would shadow the server's
+    `mcp` package."""
+    spec = importlib.util.spec_from_file_location("forge_mcp_client", HERE / "mcp.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def checkpointed(function, note):
+    """`function`, a tool, run after `note()`, which saves the session's checkpoint and returns
+    a line to report or None. The line joins a dict reply under `forge_checkpoint`."""
+    @functools.wraps(function)
+    def run(*args, **kwargs):
+        line = note()
+        reply = function(*args, **kwargs)
+        if line and isinstance(reply, dict):
+            reply = {**reply, "forge_checkpoint": line}
+        return reply
+    return run
 
 
 def main() -> int:
@@ -66,6 +98,10 @@ def main() -> int:
     import blmcp
 
     note = NOTE.format(endpoint=f"{host}:{port}", port=port)
+    client = _client()
+
+    def save():
+        return client.checkpoint_note(endpoint=(host, port))
 
     class SessionServer(blmcp.FastMCP):
         def __init__(self, *args, instructions: str | None = None, **kwargs):
@@ -76,6 +112,15 @@ def main() -> int:
                 return f"{host}:{port} (FORGE_MCP_PORT={port})"
 
             self.tool(name="session_port", description=TOOL)(session_port)
+
+        def tool(self, name=None, *args, **kwargs):
+            register = super().tool(name, *args, **kwargs)
+
+            def wrap(function):
+                if (name or function.__name__) in MUTATING_TOOLS:
+                    function = checkpointed(function, save)
+                return register(function)
+            return wrap
 
     blmcp.FastMCP = SessionServer
     sys.argv = ["blender-mcp", *sys.argv[1:]]

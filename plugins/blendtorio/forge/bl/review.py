@@ -142,7 +142,7 @@ def inspection(directory, build, max_size=768, preview_samples=None,
         for name in spec.passes:
             path = out / ('evidence-' + name + '.png')
             scene.render.filepath = str(path)
-            with render_mod._pass(name, spec):
+            with render_mod._entity_pass(name, spec):
                 bpy.ops.render.render(write_still=True)
             paths[name] = str(path)
 

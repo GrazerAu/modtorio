@@ -36,6 +36,7 @@ BELT = "belt"
 STRUCTURE = "structure"
 ROTATED = "rotated"
 ITEM = "item"
+RESOURCE = "resource"
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,9 @@ STAGES: tuple[Stage, ...] = (
                "on every view, writes review-checks.json, then, when all pass, captures "
                "evidence and renders only the review frames.",
           note="forge/review_flow.py runs it for a review; the candidate never replaces "
-               "the master here."),
+               "the master here. The packet's passive lineage report (`lineage`) compares the "
+               "candidate's objects and meshes with the pinned master or accepted predecessor "
+               "for the critic; it never fails the stage."),
     Stage("geometry", builds_scene=False, can_fail=False, renders=False,
           asset_class=BUILDING,
           what="Prints the derived sheet numbers -- frame, sheet, scale, shift "
@@ -212,6 +215,30 @@ STAGES: tuple[Stage, ...] = (
                "strips, item.lua, board.png, orbit.png and item-receipt.json.",
           note="The build supplies ITEM (an ItemSpec) and, for a procedural source, "
                "build_item(ispec). The camera, light and framing are the engine's."),
+    Stage("resource-geometry", builds_scene=True, can_fail=True, renders=True,
+          fails_via="run.py's _resource_spec raises SystemExit on a rejected spec or source; "
+                    "forge.bl.resource_render.geometry_set raises SystemExit on a missing "
+                    "Clusters, Grid, Cell_s<st>v<vr> or cell_origin, an empty Clusters, a "
+                    "renderable object outside every cell, or a cell that overruns its frame",
+          asset_class=RESOURCE,
+          what="Checks the 8x8 layout -- Clusters, the 64 Grid/Cell_s<st>v<vr> collections and "
+               "their cell_origin empties -- and every populated cell's frame, then renders "
+               "each Clusters piece alone at 384 px into out/<id>/resource/proof/; `forge "
+               "render --stage resource-geometry` packs proof.png beside each piece's zoom-2 "
+               "inset on the spec's ground.",
+          note="The hero proof gate: a handful of pieces, seconds of GPU, before any of the 64 "
+               "cells is rendered. Empty cells pass here, so the proof can come first."),
+    Stage("resource", builds_scene=True, can_fail=True, renders=True,
+          fails_via="as resource-geometry, and an empty cell; scripts/pack_resource.py then "
+                    "fails on the sheet's size, an empty cell or a cell border above alpha 0",
+          asset_class=RESOURCE,
+          what="Renders each of the 64 cells alone -- every other cell and Clusters hidden "
+               "from render -- at 256 px, 2 x 2 tiles, into out/<id>/resource/cells/; `forge "
+               "render --stage resource` packs the 2048 px master, the 1024 px sheet (rows "
+               "richness stages, columns variations), resource.lua and resource-receipt.json.",
+          note="The build supplies RESOURCE (a ResourceSpec) and, for a procedural source, "
+               "build_resource(rspec). Factorio's variation_count counts the stage ROWS and "
+               "frame_count the variation columns (forge.resource)."),
 )
 
 BY_NAME = {stage.name: stage for stage in STAGES}
@@ -227,3 +254,58 @@ def for_class(asset_class: str) -> list[Stage]:
 def builds_scene(name: str) -> bool:
     """Does this stage build the scene? The question `geometry` gets wrong."""
     return BY_NAME[name].builds_scene
+
+
+# ------------------------------------------------------------------- passive lineage report
+
+LINEAGE_LIST = 40
+"""The most object names one lineage list carries; its count is always whole."""
+MOVE_TOLERANCE = 1e-5
+
+
+def _moved(a, b) -> bool:
+    return (len(a or ()) != len(b or ())
+            or any(abs(x - y) > MOVE_TOLERANCE for x, y in zip(a or (), b or ())))
+
+
+def _names(names) -> dict:
+    names = sorted(names)
+    return {"count": len(names), "names": names[:LINEAGE_LIST]}
+
+
+def lineage(before: dict, after: dict) -> dict:
+    """A passive object and mesh lineage summary of a `review-render` candidate against its pinned
+    master or accepted predecessor, for the critic to read in the packet. It is never a check:
+    joining a blockout, `forge scene import-mesh` and `forge scene swap` all change lineage on
+    purpose (forge-v3 SPEC 2.1).
+
+    `before` and `after` map object names to the rows `forge.bl.supplied.objects()` writes:
+    `type`, `data` (the mesh fingerprint), `vertices`, `faces`, `matrix` and `modifiers`.
+    Returns the kept, added and removed objects; among the kept, the ones whose mesh, transform
+    or modifier stack changed, each mesh change with its vertex and face delta; the mesh totals;
+    and a one-line `summary`."""
+    kept = sorted(set(before) & set(after))
+    reshaped, moved, restacked = [], [], []
+    for name in kept:
+        old, new = before[name], after[name]
+        if old.get("data") != new.get("data") or old.get("type") != new.get("type"):
+            reshaped.append({"object": name,
+                             "vertices": (new.get("vertices") or 0) - (old.get("vertices") or 0),
+                             "faces": (new.get("faces") or 0) - (old.get("faces") or 0)})
+        if _moved(old.get("matrix"), new.get("matrix")):
+            moved.append(name)
+        if old.get("modifiers") != new.get("modifiers"):
+            restacked.append(name)
+
+    def total(rows, key):
+        return sum(row.get(key) or 0 for row in rows.values() if row.get("type") == "MESH")
+
+    meshes = {key: [total(before, key), total(after, key)] for key in ("vertices", "faces")}
+    added, removed = _names(set(after) - set(before)), _names(set(before) - set(after))
+    summary = (f"{len(kept)} of {len(before)} objects kept ({len(reshaped)} reshaped, "
+               f"{len(moved)} moved, {len(restacked)} restacked), {added['count']} added, "
+               f"{removed['count']} removed; mesh vertices {meshes['vertices'][0]} -> "
+               f"{meshes['vertices'][1]}, faces {meshes['faces'][0]} -> {meshes['faces'][1]}")
+    return {"summary": summary, "kept": len(kept), "added": added, "removed": removed,
+            "reshaped": {"count": len(reshaped), "objects": reshaped[:LINEAGE_LIST]},
+            "moved": _names(moved), "restacked": _names(restacked), "meshes": meshes}

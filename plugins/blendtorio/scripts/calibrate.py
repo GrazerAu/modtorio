@@ -5,7 +5,7 @@ Runs in system Python (needs Pillow + numpy), not inside Blender.
     forge diag calibrate [--out DIR] [--json result.json]
 
 Four kinds of check, all numeric, with the thresholds in
-`skills/forge/references/spec-render-contract.md`:
+`skills/forge/references/render-contract.md`:
 
   1. Frame, density and registration. Each target is a flat-sided solid of
      known size: the calibration tank and pole, one north and one east cell of
@@ -17,7 +17,7 @@ Four kinds of check, all numeric, with the thresholds in
      tank's height must be cos(tilt) * (depth + height) * ppt. Solving the
      other way gives the tilt the render actually produced.
   3. Shadow direction and reach. The calibration column's shadow must run at
-     0 deg on screen, the standard in projection-sun.md (sun due west, no
+     0 deg on screen, the standard in render-projection.md (sun due west, no
      north or south component). Its reach must match vanilla's. Vanilla's
      electric poles declare each wire end and its shadow as screen points,
      which states the vanilla sun as numbers, and their median angle is
@@ -69,11 +69,11 @@ RIM_SCALE = 1.02
 RIM_HEIGHT = 0.06
 
 POLES = ("small-electric-pole", "medium-electric-pole", "big-electric-pole")
-STANDARD_ANGLE = 0.0     # degrees on screen, shadows due east (projection-sun.md)
-ANGLE_TOLERANCE = 0.25   # degrees; basis in projection-sun.md
+STANDARD_ANGLE = 0.0     # degrees on screen, shadows due east (render-projection.md)
+ANGLE_TOLERANCE = 0.25   # degrees; basis in render-projection.md
 REACH_TOLERANCE = 0.08   # shadow reach / screen height
 # Sub-pixel edges measure the six targets at 64.00 to 64.03 px/tile, squash within
-# 0.00013 of cos(45) and every origin within 0.03 px (spec-render-contract.md).
+# 0.00013 of cos(45) and every origin within 0.03 px (render-contract.md).
 DENSITY_TOLERANCE = 0.15   # px per tile, four times the worst measured
 SQUASH_TOLERANCE = 0.002   # on cos(tilt), about 0.16 deg of tilt
 # Half a source pixel. The contract puts the frame centre on a whole pixel, so a

@@ -62,7 +62,7 @@ building" on the first dressed-stone building.
 
 ## The proud course, in practice
 
-The plinth and the facing still stand proud, and `references/walls.md` states
+The plinth and the facing still stand proud, and `references/model-buildings.md` states
 the consequence: "A COURSE THAT STANDS PROUD MOVES THE WALL PLAN OFF THE
 FOOTPRINT BOUND... Pin the outermost SOLID to the bound and inset the wall by
 the projection." **Inset the wall on every face a proud course returns over,
@@ -95,7 +95,7 @@ against the `limestone` family. Do not restate the sink/warm numbers here,
 and re-measure against the calibration build before dropping `"status"`.
 
 AVOID BY DEFAULT
-: **Arrayed masonry, quoins included.** `references/walls.md`: "No arrayed
+: **Arrayed masonry, quoins included.** `references/model-buildings.md`: "No arrayed
   masonry anywhere." `masonry.py`'s `corners_course` exists specifically to
   retire the arrayed quoin — its docstring names the two reasons: an array
   can only repeat the block it is handed, and it stands beside the run
@@ -113,13 +113,13 @@ EXCEPTIONS
   here.
 
 VERIFY
-: Select affected tests through [verification](../../forge/references/checks.md).
+: Select affected tests through [verification](../../forge/references/render-output.md#checks).
   `tests/test_masonry.py` covers the coursing
   arithmetic without `bpy`.
 : `forge diag integrity <build>` for the bmesh half.
 : `forge render <build> --stage occlusion` for the
   plinth's and facing's proud-course inset against the footprint bound
-  (`references/walls.md`).
+  (`references/model-buildings.md`).
 
 PROMOTE
 : Already `canonical`. The first dressed-stone building exercises `coursed_run` and

@@ -24,15 +24,50 @@ def config_path(build: str) -> Path:
     return paths.review_config(build)
 
 
+STATE_SCHEMA = 2
+# A build's review stage: form critique, full review, then promoted to its master.
+STAGES = ("form", "full", "promoted")
+CRITIQUE_ROUND_STAGES = ("form", "full")
+
+
+def _rounds_valid(rounds) -> bool:
+    return (isinstance(rounds, dict) and set(rounds) == set(CRITIQUE_ROUND_STAGES)
+            and all(type(v) is int and v >= 0 for v in rounds.values()))
+
+
 def read_state(build: str) -> dict:
-    """The build's review state; empty when it has none, as a build outside any bundle has not."""
+    """The build's review state as stored; empty when it has none, as a build outside any bundle
+    has not. Schema 1 still reads; `upgrade_state` gives it the schema 2 fields."""
     try:
         state = json.loads(state_path(build).read_text(encoding="utf-8"))
     except (FileNotFoundError, paths.NoBundle):
         return {}
-    if not isinstance(state, dict) or state.get("schema") != 1:
+    if (not isinstance(state, dict) or state.get("schema") not in (1, STATE_SCHEMA)
+            or (state["schema"] == STATE_SCHEMA
+                and (state.get("stage") not in STAGES
+                     or not _rounds_valid(state.get("critique_rounds"))))):
         raise ValueError(f"invalid review state for {build}")
     return state
+
+
+def upgrade_state(state: dict | None) -> dict:
+    """A schema 2 copy of `state`, a stored state or an empty one, keeping every other field.
+    Schema 1 had no stage or critique rounds: it starts at `form` with no rounds counted."""
+    state = dict(state or {})
+    state.setdefault("failures", 0)
+    if state.get("schema") != STATE_SCHEMA:
+        state["stage"] = "form"
+        state["critique_rounds"] = dict.fromkeys(CRITIQUE_ROUND_STAGES, 0)
+    else:
+        state["critique_rounds"] = dict(state["critique_rounds"])
+    state["schema"] = STATE_SCHEMA
+    return state
+
+
+def reset_critique_rounds(state: dict, stage: str) -> None:
+    """Clear the critique rounds for the next revision and set the build's `stage`."""
+    state["stage"] = stage
+    state["critique_rounds"] = dict.fromkeys(CRITIQUE_ROUND_STAGES, 0)
 
 
 def save_state(build: str, state: dict) -> None:
@@ -169,7 +204,8 @@ def target_identity(build: str, spec, *, form: bool = False) -> str:
     data = json.loads(cfg.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not data.get("brief") or not data.get("vanilla_peers"):
         raise ValueError("review.json requires brief and vanilla_peers")
-    adapter_path = entities.find(build).path
+    found = entities.find(build)
+    adapter_path = found.path
     base = paths.record_base(build)
     files = [cfg, adapter_path]
     names = [data["brief"], *data.get("design_references", ())]
@@ -190,6 +226,7 @@ def target_identity(build: str, spec, *, form: bool = False) -> str:
     for name in ("run.py", "forge/contract.py", "forge/bl/render.py",
                  "forge/bl/rig.py", "forge/bl/sources.py", "forge/sheet.py",
                  "forge/composite.py", "forge/review.py", "forge/review_gate.py", "forge/review_flow.py",
+                 "forge/review_packet.py", "forge/review_critique.py", "forge/promote.py",
                  "forge/construction.py", "forge/bl/construction.py", "forge/bl/evidence.py",
                  "forge/views.py", "forge/lights.py", "forge/sun.py", "scripts/context.py",
                  "forge/vanilla_peers.py"):
@@ -199,7 +236,7 @@ def target_identity(build: str, spec, *, form: bool = False) -> str:
     capture = ROOT / "scripts/ingame/vanilla_capture.py"
     if capture.is_file():
         files.append(capture)
-    files.append(ROOT / "skills/forge/references/asset-release-gate.md")
+    files.append(ROOT / "skills/forge/references/review-gate.md")
     payload = {paths.display(p): digest(p) for p in files
                if p != adapter_path}
     adapter = adapter_path.read_text(encoding="utf-8")
@@ -218,5 +255,8 @@ def target_identity(build: str, spec, *, form: bool = False) -> str:
         for row in (family_review_source(name) for name in family)]
     if form:
         payload["stage"] = "form"
+    from . import style
+    if (graded := style.building_grade_for_spec(spec, build=build)) is not None:
+        payload["building_grade"] = graded
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 

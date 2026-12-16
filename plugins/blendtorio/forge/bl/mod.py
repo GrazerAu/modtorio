@@ -43,7 +43,7 @@ def subsurf(ob, levels: int = 1, render: int | None = None, simple: bool = False
 def bevel(ob, width: float = 0.012, segments: int = 2, angle_deg: float = 34.0):
     """Rounded arrises as a modifier, so they survive later deformation.
 
-    `skills/forge/references/building-doctrine.md` § Form asks for rounded arrises: the
+    `skills/forge/references/model-buildings.md` § Form asks for rounded arrises: the
     bright rim plus the shadow in the joint is what separates parts at game
     zoom. Doing it in the modifier stack means it re-runs after a bend instead
     of being baked flat by one.

@@ -16,11 +16,12 @@ Rows:
   below a pixel, is left out.
 - `primitive_objects`: objects whose evaluated mesh is an untouched plane, box, cylinder, cone or
   sphere (`primitive`), and their share of the measured surface area.
-- `axis_aligned_silhouette_share`: of the first base frame's alpha outline, the share that runs
-  straight along image x or y for more than `STRAIGHT_RUN_PX`.
+- `axis_aligned_silhouette_share`: of the alpha outline of the first view's frame at rest (the
+  base with any mechanism over it, `forge.sheet.resting_frame`), the share that runs straight
+  along image x or y for more than `STRAIGHT_RUN_PX`.
 - `detail_gradient`: the luma gradient inside that outline eroded by `ERODE_PX`, in levels per
   pixel, and the shares of interior pixels over 8 and over 16 levels
-  (`skills/forge/references/machine-anatomy.md`, Detail inside the outline).
+  (`skills/forge/references/model-mechanisms.md`, Detail inside the outline).
 - `untextured_materials`: render-visible materials whose node graph has no texture, attribute or
   other varying input, and their share of the measured surface area.
 
@@ -385,7 +386,7 @@ def axis_aligned_share(alpha: np.ndarray, run_px: int = STRAIGHT_RUN_PX) -> floa
 
 def detail_gradient(rgba: np.ndarray) -> dict | None:
     """The luma gradient inside the alpha outline eroded by `ERODE_PX`, as
-    `machine-anatomy.md` measures it: mean levels per pixel and the shares of interior pixels
+    `model-mechanisms.md` measures it: mean levels per pixel and the shares of interior pixels
     over 8 and over 16 levels. None when no interior is left."""
     f = np.asarray(rgba, dtype=np.float32)
     inside = f[..., 3] > 127

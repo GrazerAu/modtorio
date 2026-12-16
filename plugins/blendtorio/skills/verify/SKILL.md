@@ -1,7 +1,7 @@
 ---
 name: verify
 description: Diagnose or review a built or rendered Forge asset when the failure class is unknown; routine model and render gates stay with their owning skills.
-version: 2.0.0
+version: 3.0.0
 ---
 
 # Forge verify
@@ -10,22 +10,31 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 
 
-Measure before modifying. This skill diagnoses; it does not become a mandatory stage for routine
-model or render work.
+Measure before modifying. This skill diagnoses; it is not a mandatory stage for routine model or
+render work.
 
 ## Procedure
 
 1. Run `forge diag classify "<symptom>" --build <build>`.
 2. Execute the cheapest discriminating command it returns.
-3. Open only the one conditional reference named by the classifier.
-4. State the failure class, evidence, affected source/view/pass, and owning fix route.
-5. After correction, rerun the affected gate and review the unchanged final candidate.
+3. Open only the one reference the classifier names, from the table below.
+4. State the failure class, evidence, affected source, view or pass, and the owning fix route.
+5. After the fix, rerun the affected gate and review the unchanged final candidate.
 
-For source damage or missing shaders, run `forge validate <build>` before
-geometry work. For visual review, inspect fresh output at game scale and compare every declared view,
-idle/working state, shadow and optional pass. Gate membership and thresholds come only from
+| Condition | Read |
+|---|---|
+| A tonal miss, a wrong colour or a compositor fault | [render-compositing.md](../forge/references/render-compositing.md) |
+| Framing, clipping, an interior hidden by a wall, a shadow | [render-projection.md](../forge/references/render-projection.md) |
+| A sheet, Lua, memory or in-game fault, or which checks cover a change | [render-output.md](../forge/references/render-output.md) |
+| Motion, a loop seam or aliasing gears | [model-mechanisms.md](../forge/references/model-mechanisms.md) |
+| A belt join, flow direction or structure cell | [class-belts-structures.md](../forge/references/class-belts-structures.md) |
+| A live session or checkpoint problem | [model-mcp.md](../forge/references/model-mcp.md) |
+
+For source damage or missing shaders, run `forge validate <build>` before geometry work. For a
+visual review, inspect fresh output at game size and compare every declared view, idle and
+working state, shadow and optional pass. Gate membership and thresholds come only from
 `forge/gates.py` through `forge verify --list` and `forge verify --show <gate>`; never reproduce
 the list here. `forge diag --list` names the measurement tools, which report without a verdict.
 
-Do not generalize one finding into shared policy. Promote only a repeatable failure with an identified
-owner and executable or uniquely necessary guidance.
+Do not generalize one finding into shared policy. Promote only a repeatable failure with an
+identified owner and executable or uniquely necessary guidance.

@@ -11,6 +11,13 @@ Three passes, each mapping onto one Factorio sprite layer:
           by the (now black) geometry, and with `glow_bounces` its light on
           that geometry. Becomes an additive draw_as_glow layer.
 
+A project that sets `bands.building.grade` in its style.json renders the base pass through the
+body grade (`forge.bl.look.body_ao`), unless the build pins its own compositor; every other pass
+stays linear (`_building_graded`). Under the D9: B `khronos_ao` preset the base pass instead
+renders through Khronos PBR Neutral at +0.22 EV and the shared linear compositor
+(`forge.bl.grade.linear`), the mechanism through the same view, and the shadow, glow and tint
+passes through `forge.scene.LINEAR_VIEW` (`pass_view`); the sun, fill and world do not change.
+
 Frames come from stepping the scene: builds animate with drivers or keyframes
 on their own objects, so a gear turning is just rotation over the frame range
 and the renderer stays ignorant of what is moving.
@@ -36,6 +43,7 @@ from ..lights import (
     GLOW_ONLY,
     HOLDOUT_FOR,
     PASS_MEMBERSHIP,
+    RECEIVED,
     SMOKE_ONLY,
     is_tint,
     pass_names,
@@ -43,7 +51,7 @@ from ..lights import (
     tint_memberships,
 )
 from ..scene import known_pass
-from . import anim, rig
+from . import anim, gpu_queue, rig
 
 
 def _node_trees():
@@ -72,6 +80,16 @@ SURFACE_VIEW = "forge_surface_view"
 
 def _surface(n) -> bool:
     return getattr(n, "label", "") == SURFACE_EMISSION
+
+
+# The label of a Value node that reads 1 in a tint pass and 0 in every other (`drawn_as`), so a
+# member's material can hold out patches of its surface in the tint alone
+# (model-glow.md § Masking a lit tint).
+TINT_SWITCH = "forge_tint_switch"
+
+
+def _tint_switch(n) -> bool:
+    return n.type == "VALUE" and getattr(n, "label", "") == TINT_SWITCH
 
 
 def view_key(scene) -> str:
@@ -110,6 +128,10 @@ def _surface_trees() -> set:
 def _require_surfaces(scene) -> None:
     """A surface drawn as emission is made for one view, and one drawn from attributes for one
     camera and placement; through another, or with no record, it renders wrong without an error."""
+    if any(hasattr(m, "get") and (m.get("forge_heat_pipe") is not None
+           or m.get("forge_heat_pipe_ramp") is not None) for m in bpy.data.materials):
+        from .heat_pipe import repaint  # lazy: heat_pipe imports this module
+        repaint(scene)
     surfaced, made, unmade = _surface_trees(), [], []
     for m in bpy.data.materials:
         view = m.get(SURFACE_VIEW) if hasattr(m, "get") else None
@@ -346,9 +368,12 @@ def pass_exclusions(name: str, spec: EntitySpec | None = None):
     # shipping glow layer must contain emission only.
     declared = [ob for ob in bpy.context.scene.objects
                 if pass_names(ob.get(PASS_MEMBERSHIP))]
+    # The received pass draws the base's members; the mechanism's other members cast on them.
+    drawn = "base" if name == RECEIVED else name
     outside = [ob for ob in declared
-               if name not in pass_names(ob.get(PASS_MEMBERSHIP))]
-    casters = [ob for ob in outside if name in pass_names(ob.get(CASTER_FOR))]
+               if drawn not in pass_names(ob.get(PASS_MEMBERSHIP))]
+    casters = [ob for ob in outside if name in pass_names(ob.get(CASTER_FOR))
+               or (name == RECEIVED and "mechanism" in pass_names(ob.get(PASS_MEMBERSHIP)))]
     occluders = [ob for ob in outside
                  if name in pass_names(ob.get(HOLDOUT_FOR)) or _other_tint_solid(ob, name, spec)]
     hidden = [ob for ob in effects if name != "glow" or ob.type == "LIGHT"]
@@ -387,15 +412,51 @@ def require_one_tint_per_member(objects) -> None:
             f"{PASS_MEMBERSHIP}: " + ", ".join(f"{n!r} {t}" for n, t in shared))
 
 
+def require_parts_out_of_body(objects) -> None:
+    """Refuse a carried-shadow build whose held body keeps a moving part or the shadow it casts:
+    the layer would lay the moving shadow over the one drawn there."""
+    both = sorted(ob.name for ob in objects if "mechanism" in pass_names(ob.get(PASS_MEMBERSHIP))
+                  and "base" in (pass_names(ob.get(PASS_MEMBERSHIP)) | pass_names(ob.get(CASTER_FOR))))
+    if both:
+        raise ValueError("carried_shadow: these mechanism members also draw or cast in base "
+                         f"({PASS_MEMBERSHIP}, {CASTER_FOR}): {both}")
+
+
+@contextmanager
+def _tint_switches(name: str):
+    """Set every tint switch's output to 1 in a tint pass and 0 in any other; restore on exit.
+
+    A master may be saved with a switch at 1 to preview the tint's holes, so every pass sets it.
+    A keyed or driven switch is refused before anything changes: frame_set and the render
+    re-evaluate its curve and put the authored value back over the pass's."""
+    owners = {id(m.node_tree): m.name for m in bpy.data.materials
+              if m.use_nodes and m.node_tree is not None}
+    switches = [(owners.get(id(nt)) or f"node group {nt.name}", n.outputs[0])
+                for nt in _node_trees() for n in nt.nodes if _tint_switch(n)]
+    animated = sorted({owner for owner, s in switches
+                       if next(_animation_curves([(s, "default_value")]), None) is not None})
+    if animated:
+        raise ValueError(f"{', '.join(animated)} animate a tint switch ({TINT_SWITCH}); remove "
+                         "its keys and drivers, the render sets it for each pass")
+    saved = [(s, s.default_value) for _, s in switches]
+    try:
+        for s, _ in saved:
+            s.default_value = 1.0 if is_tint(name) else 0.0
+        yield
+    finally:
+        for s, was in saved:
+            s.default_value = was
+
+
 @contextmanager
 def drawn_as(name: str, spec: EntitySpec | None = None):
     """Show only what pass `name` draws: its hidden objects out of the render, its shadow-only
-    casters unseen by the camera, every flag restored on exit. An evidence still of the body
-    renders under `drawn_as("base")`, so a critic sees the idle body the game draws, not a
-    glow-only flame or a smoke volume (`forge.bl.evidence`)."""
+    casters unseen by the camera, its tint switches set (`TINT_SWITCH`), every change restored on
+    exit. An evidence still of the body renders under `drawn_as("base")`, so a critic sees the
+    idle body the game draws, not a glow-only flame or a smoke volume (`forge.bl.evidence`)."""
     hidden, casters, touched = pass_exclusions(name, spec)
-    with _restore(touched, ["hide_render"]), _restore(casters, ["visible_camera"]), \
-            _hidden_from_pass(hidden):
+    with _tint_switches(name), _restore(touched, ["hide_render"]), \
+            _restore(casters, ["visible_camera"]), _hidden_from_pass(hidden):
         for ob in casters:
             ob.visible_camera = False
         yield
@@ -406,6 +467,113 @@ def _pass(name: str, spec: EntitySpec):
     require_no_stray_lights(bpy.context.scene.objects, rig.PREFIX)
     require_one_tint_per_member(bpy.context.scene.objects)
     with drawn_as(name, spec), _pass_settings(name, spec):
+        yield
+
+
+BUILDING_GRADED = ("base", RECEIVED)
+"""The passes the project's building grade composites. `RECEIVED` is the body under the
+mechanism's shadow, and the carried shadow is its darkening against the graded base, so it takes
+the base's grade. Every other pass stays linear."""
+
+
+def building_grade(spec: EntitySpec) -> dict | None:
+    """The body grade spec `spec`'s project sets for its buildings (`forge.style.building_grade_for_spec`)."""
+    from .. import style
+    return style.building_grade_for_spec(spec)
+
+
+@contextmanager
+def _building_graded(name: str, spec: EntitySpec):
+    """The scene compositor is the project's building grade (`look.body_ao`) while pass `name`
+    renders, when it is a `BUILDING_GRADED` pass and `building_grade(spec)` is set. On exit the
+    scene's compositing switch and node group, the world's occlusion distance and the view
+    layers' pass flags return to what they were, and the grade's node groups go. The
+    `KHRONOS_AO` preset composites through the shared linear compositor
+    (`grade.linear_graded`) instead; its view is `_pass_view`'s."""
+    graded = building_grade(spec) if name in BUILDING_GRADED else None
+    if graded is None:
+        yield
+        return
+    scene = bpy.context.scene
+    if graded["preset"] == KHRONOS_AO:
+        from .. import scene as standard
+        from . import grade
+
+        values = standard.building_khronos(graded["parameters"])
+        with grade.linear_graded(scene, ao_strength=values["ao_strength"],
+                                 sharpen=values["sharpen"], blur_px=values["blur_px"],
+                                 clamp=tuple(values["clamp"]), distance=graded["distance"]):
+            yield
+        return
+    from . import grade, look
+
+    kept = (scene.render.use_compositing, scene.compositing_node_group)
+    world = scene.world
+    distance = world.light_settings.distance if world is not None else None
+    passes = [(view_layer, {attr: getattr(view_layer, attr) for attr in (
+        "use_pass_ambient_occlusion", "use_pass_normal", "use_pass_position", "use_pass_z")})
+        for view_layer in scene.view_layers]
+    try:
+        look.body_ao(scene, distance=graded["distance"], values=graded["parameters"])
+        yield
+    finally:
+        scene.render.use_compositing, scene.compositing_node_group = kept
+        for tree_name in (grade.TREE, grade.GROUP):
+            tree = bpy.data.node_groups.get(tree_name)
+            if tree is not None:
+                bpy.data.node_groups.remove(tree)
+        if world is not None:
+            world.light_settings.distance = distance
+        for view_layer, flags in passes:
+            for attr, value in flags.items():
+                setattr(view_layer, attr, value)
+
+
+KHRONOS_AO = "khronos_ao"
+"""The D9: B building preset (`forge.style.building_grade`)."""
+KHRONOS_PASSES = ("base", RECEIVED, "mechanism")
+"""The lit body passes that render through Khronos PBR Neutral under `KHRONOS_AO`. The
+mechanism's solids draw over the base and must match its tone; only `BUILDING_GRADED` passes
+take the compositor."""
+LINEAR_PASSES = ("shadow", "glow")
+"""With every tint pass, the passes that render through `forge.scene.LINEAR_VIEW` under
+`KHRONOS_AO`: alpha and emission the game composites itself. The smoke keeps the scene's view."""
+
+
+def pass_view(name: str, spec: EntitySpec) -> tuple | None:
+    """The `(view_transform, look, exposure)` pass `name` renders through, or None for the
+    scene's own view: none unless the project's building grade is `KHRONOS_AO`."""
+    from .. import scene as standard
+
+    if name in KHRONOS_PASSES or name in LINEAR_PASSES or is_tint(name):
+        graded = building_grade(spec)
+    else:
+        return None
+    if graded is None or graded["preset"] != KHRONOS_AO:
+        return None
+    if name in KHRONOS_PASSES:
+        values = standard.building_khronos(graded["parameters"])
+        return (standard.KHRONOS_VIEW_TRANSFORM, standard.KHRONOS_LOOK, values["exposure"])
+    return tuple(standard.LINEAR_VIEW)
+
+
+@contextmanager
+def _pass_view(name: str, spec: EntitySpec):
+    """The scene's view is `pass_view(name, spec)` while the pass renders, when it has one."""
+    view = pass_view(name, spec)
+    if view is None:
+        yield
+        return
+    with rig.viewed(bpy.context.scene, *view):
+        yield
+
+
+@contextmanager
+def _entity_pass(name: str, spec: EntitySpec):
+    """An entity's pass `name` (`_pass`) under its project's building grade (`_building_graded`)
+    and the view that grade gives the pass (`_pass_view`). Both are set first, so the base
+    pass's checks see them."""
+    with _building_graded(name, spec), _pass_view(name, spec), _pass(name, spec):
         yield
 
 
@@ -503,7 +671,8 @@ def _source_compositor(name: str, spec: EntitySpec):
     problems = source_render_settings_problems(spec)
     if problems:
         raise ValueError("invalid source render settings: " + "; ".join(problems))
-    if spec.source_compositor_passes is None or name in spec.source_compositor_passes:
+    graded = "base" if name == RECEIVED else name
+    if spec.source_compositor_passes is None or graded in spec.source_compositor_passes:
         scene = bpy.context.scene
         if getattr(getattr(scene, "render", None), "use_compositing", False):
             tree = (getattr(scene, "compositing_node_group", None)
@@ -539,7 +708,7 @@ def _render_pass_settings(name: str, spec: EntitySpec):
     fills = rig.fills()
     subjects = rig.subject_objects()
 
-    if name == "base":
+    if name in ("base", RECEIVED):
         # The base sheet is the building IDLE, so nothing on it may emit.
         # Emission needs no lights, so without this the fire renders into the
         # base sprite as well and the building glows while it is doing nothing
@@ -933,8 +1102,14 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
     scene.frame_end = max(0, spec.max_frames - 1)
 
     written: dict[str, list[str]] = {}
-    for name in spec.passes:
-        if not known_pass(name):
+    passes = spec.passes
+    # A review's limited frames composite the raw passes and never pack, so they skip it.
+    if spec.carried_shadow is not None and frames is None and (
+            "mechanism" not in absent_passes and _pass_has_subject("mechanism")):
+        require_parts_out_of_body(scene.objects)
+        passes += (RECEIVED,)
+    for name in passes:
+        if not known_pass(name) and name != RECEIVED:
             raise ValueError(f"unknown pass {name!r} in spec {spec.id}")
         if name in absent_passes or not _pass_has_subject(name):
             what = "tagged geometry or emitter" if name == "glow" else "tagged geometry"
@@ -963,8 +1138,9 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
         pdir = os.path.join(dest, name)
         os.makedirs(pdir, exist_ok=True)
         paths: list[str] = []
-        with _pass(name, spec), _kept_between_frames(scene):
+        with _entity_pass(name, spec), _kept_between_frames(scene):
             wanted = range(count) if frames is None else sorted({f % count for f in frames})
+            gpu_queue.expect(len(wanted), " ".join(f"{label}{name}".split()))
             for i in wanted:
                 scene.frame_set(spec.source_frame(i, name))
                 rig.validate_preserved_sun(spec, name)
@@ -1126,7 +1302,7 @@ def cardinal_evidence(
         path = os.path.join(outdir, spec.id, "_turntable", f"yaw{yaw:03d}.png")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with turned(source_yaw(view)):
-            with _pass("base", spec):
+            with _entity_pass("base", spec):
                 scene.render.filepath = path
                 bpy.ops.render.render(write_still=True)
         paths.append(path)
@@ -1233,7 +1409,7 @@ def turntable(
         rig.validate_preserved_sun(spec)
         path = os.path.join(outdir, spec.id, "_turntable", f"yaw{int(yaw):03d}.png")
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with _pass("base", spec):
+        with _entity_pass("base", spec):
             scene.render.filepath = path
             bpy.ops.render.render(write_still=True)
         paths.append(path)
@@ -1274,7 +1450,7 @@ def preview(spec: EntitySpec, path: str, samples: int = 48, frame: int = 0) -> s
     scene.frame_set(spec.source_frame(frame, "base"))
     rig.validate_preserved_sun(spec)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with _pass("base", spec):
+    with _entity_pass("base", spec):
         scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
     print(f"[forge] preview -> {path}")

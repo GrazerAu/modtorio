@@ -57,7 +57,7 @@ ARTEFACTS = (
 )
 
 # A belt's presentation form is the animated mock-up and the labelled row map
-# beside vanilla (`references/belts-workflow.md § Showing the set to a human`); beauty/loop are
+# beside vanilla (`references/class-belts-structures.md § Showing the set to a human`); beauty/loop are
 # building-path artefacts a belt build never regenerates, and archiving their
 # stale copies once recorded an 08-04 render as revision 2.
 BELT_ARTEFACTS = (

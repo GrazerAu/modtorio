@@ -70,4 +70,4 @@ VERIFY
 
 PROMOTE
 : A second lead asset built to it triggers a canonical review of the bead and
-  wiped-joint helpers under [reuse-workflow.md](../../forge/references/reuse-workflow.md).
+  wiped-joint helpers under [model-workflow.md](../../forge/references/model-workflow.md).

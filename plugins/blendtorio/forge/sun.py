@@ -19,7 +19,7 @@ exactly the drift the corpus forbids, so there is one copy and it is here.
 
 Where the numbers come from
 ---------------------------
-`skills/forge/references/projection-sun.md` states the standard these values
+`skills/forge/references/render-projection.md` states the standard these values
 implement, the vanilla measurement they agree with, the sun stamp a render
 records and how `scripts/calibrate.py` re-derives them. The numbers are not
 restated here.
@@ -70,7 +70,7 @@ VANILLA = Sun(elevation_deg=51.0, angle_deg=1.0)
 # re-export -- is how those two silently disagree.
 SUN_ELEVATION = VANILLA.elevation_deg
 # The user's standard: light from due west, shadows due east with no north or
-# south component. projection-sun.md; changing it needs the user's ruling.
+# south component. render-projection.md; changing it needs the user's ruling.
 SUN_AZIMUTH = 0.0
 
 # Elevation of the light that casts the shadow pass. An asset's
@@ -79,7 +79,7 @@ SHADOW_ELEVATION = VANILLA.elevation_deg
 
 # Angular diameter of the key on the body, in degrees. The body and the cast
 # shadow share the sharp disc: the user ruled out the soft 6-degree body key
-# (projection-sun.md).
+# (render-projection.md).
 #
 # The discs live here, with elevation and azimuth, for the same reason they do:
 # they are geometry, not look. A disc does not cast a hard edge, it casts a

@@ -5,7 +5,7 @@
 sink, warm)` with identical arithmetic, and both derived the same orientation
 split out of a project palette — deck / face_sun / wall / shade / reveal.
 Two builds sharing an implementation is the growth rule's trigger
-(`references/asset-library-growth.md` § Growth rule), so it lives here once.
+(`references/model-workflow.md` § Reuse decision), so it lives here once.
 
 **The measured numbers are NOT here.** They live in each consumer's
 `<content>/<project>/style.json`, under its tier as a `wall` block, with the note and `source` fields
@@ -15,7 +15,7 @@ rule, nothing else — a sink value hardcoded in a parts module is a second owne
 of a number style.json already owns.
 
 **Why the split by ORIENTATION at all.**
-`skills/forge/references/building-doctrine.md` § What the band teaches: a convex
+`skills/forge/references/model-buildings.md` § What the band teaches: a convex
 matte mass has no contrast this rig can give it — the key reaches a +Z face at sin 35
 degrees and a -Y face at nothing, and the fill closes most of the rest. So the
 range lives in the material and the split is by which way a surface faces:
@@ -49,7 +49,7 @@ def authored(rgb, sink: float = 0.84, warm: float = 1.0) -> tuple:
     does to it. A mud-brick house's first render measured median 102.5
     against a 60-85 band and saturation 0.296 against 0.38-0.62 on the palette
     handed over unchanged — too pale and too grey at once, which is exactly the
-    pair `skills/forge/references/building-doctrine.md` § What the band teaches predicts.
+    pair `skills/forge/references/model-buildings.md` § What the band teaches predicts.
 
     `sink` takes luminance out; `warm` puts the saturation back at the new
     luminance, because the darks carry the saturation number and a dark authored

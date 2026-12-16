@@ -1,4 +1,4 @@
-"""Structural ironwork: placed boxes, raked plates, I-sections, bolts, springs.
+"""Structural ironwork: placed boxes, raked plates, I-sections, bolts, springs, buttresses.
 
 The frame trade to masonry's walls and timber's cladding: the members that hold
 a machine up and the fastenings that say *bolted together* rather than *fused*.
@@ -287,3 +287,88 @@ def rake_in_mesh_x(ob, pivot, angle):
         dy, dz = v.co.y - py, v.co.z - pz
         v.co.y = py + dy * ca - dz * sa
         v.co.z = pz + dy * sa + dz * ca
+
+
+BUTTRESS_BEVEL = 0.03
+"""The buttress's default arris: about one pixel at 32 px per tile, the bright rim that
+separates each set-off from the next."""
+
+
+def _rib(hw0, p0, z0, hw1, p1, z1, setoff, embed, bevel, name, collection):
+    """One buttress stage: a hexahedron from a `hw0` x `p0` footprint at z0 to `hw1` x `p1` at
+    z1, its top weathered down `setoff` toward the front (-Y), its back `embed` into the wall."""
+    import bmesh
+
+    from .. import bm
+
+    me = bmesh.new()
+    v = [me.verts.new(p) for p in (
+        (-hw0, -p0, z0), (hw0, -p0, z0), (hw0, embed, z0), (-hw0, embed, z0),
+        (-hw1, -p1, z1 - setoff), (hw1, -p1, z1 - setoff), (hw1, embed, z1), (-hw1, embed, z1))]
+    for f in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+        me.faces.new([v[i] for i in f])
+    me.normal_update()
+    bmesh.ops.recalc_face_normals(me, faces=me.faces)
+    b = min(bevel, 0.45 * min(2.0 * hw1, p1 + embed, z1 - z0 - setoff))
+    if b > 0:
+        bmesh.ops.bevel(me, geom=list(me.verts) + list(me.edges), offset=b, segments=2,
+                        profile=0.6, affect="EDGES")
+    return bm.emit(me, name, collection)
+
+
+def buttress(h, *, at=(0.0, 0.0, 0.0), yaw=0.0, width=0.24, depth=0.4, top_depth=None,
+             steps=2, setoff=0.06, embed=0.05, collar=True, collar_h=0.1, collar_out=0.04,
+             bevel=BUTTRESS_BEVEL, material=None, name="Buttress", collection=None, tag=None):
+    """A structural rib standing against a wall face: stepped, or battered with `steps=1`.
+
+    The vertical break a long flat wall needs: a lit front, two shadowed flanks and a weathered
+    set-off at each step give a span a rhythm that reads at 32 px per tile. `at` is the foot
+    on the wall face; the rib projects `depth` toward -Y at its foot, `top_depth` (default 0.45
+    of `depth`) at its head, rises `h` and is `width` across, before `yaw` turns it about Z.
+    With `steps` > 1 it is that many stacked stages, each set back and 0.02 narrower than the
+    one below so no face is coplanar with its neighbour; with `steps=1` it is one battered
+    solid. Each stage's top falls `setoff` toward the front, as a weathered set-off sheds rain.
+
+    `collar` wraps the foot in a band `collar_out` proud and `collar_h` tall: the ground entry
+    structure where the rib meets the earth. It follows the rib's own footprint and is never a
+    slab or plinth under the building (`model-buildings.md`). Every part sinks `embed` into the
+    wall. Returns `[*stages, collar]` placed in mesh space, tagged `buttress` and `collar`.
+    """
+    from mathutils import Matrix
+
+    steps = int(steps)
+    if steps < 1:
+        raise ValueError(f"a buttress needs at least one stage, not {steps}")
+    top_depth = 0.45 * depth if top_depth is None else top_depth
+    if not 0.0 < top_depth <= depth:
+        raise ValueError(f"top_depth {top_depth} must be positive and no more than depth {depth}")
+    if h <= steps * (setoff + 0.08):
+        raise ValueError(f"a {h} tall buttress cannot hold {steps} stages")
+    parts = []
+    for k in range(steps):
+        # Bed each stage below the weathered top of the one under it, so no gap opens at its foot.
+        z0 = h * k / steps - (setoff + 0.02 if k else 0.0)
+        z1 = h * (k + 1) / steps
+        hw = (width - 0.02 * k) / 2.0
+        if steps == 1:
+            p0, p1, hw1 = depth, top_depth, hw * 0.9
+        else:
+            p0 = depth - (depth - top_depth) * k / (steps - 1)
+            p1, hw1 = p0, hw
+        parts.append(_put(_rib(hw, p0, z0, hw1, p1, z1, setoff if k < steps - 1 or steps == 1
+                               else setoff * 1.5, embed, bevel, f"{name}Stage{k}", collection),
+                          material, 34.0))
+    collar_ob = None
+    if collar:
+        hw = width / 2.0 + collar_out
+        collar_ob = _put(_rib(hw, depth + collar_out, 0.0, hw, depth + collar_out, collar_h,
+                              0.0, embed, bevel, f"{name}Collar", collection), material, 34.0)
+    obs = parts + ([collar_ob] if collar_ob else [])
+    m = Matrix.Translation(at) @ Matrix.Rotation(yaw, 4, "Z")
+    for ob in obs:
+        ob.data.transform(m)
+        ob.data.update()
+    tags.write(parts, tag, role="buttress", dims={"width": width, "depth": depth})
+    if collar_ob:
+        tags.write([collar_ob], tag, role="collar", dims={"collar_h": collar_h})
+    return obs

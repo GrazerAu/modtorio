@@ -36,7 +36,7 @@ DO NOT APPLY
 
 AVOID BY DEFAULT
 : A body lofted or stacked from primitives
-  ([modelling-house-rules.md](../../forge/references/modelling-house-rules.md)).
+  ([model-buildings.md](../../forge/references/model-buildings.md)).
 : Blender's automatic weights. MakeHuman's own weights are authored for this topology, and
   `transfer_weights` keeps them.
 

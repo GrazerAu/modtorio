@@ -12,7 +12,14 @@ provider (`forge.live.provider`), its `uvx` launcher, the Blender extension at t
 version, a responding GUI Blender, and with `--source` the file it has open. Export works
 without live authoring, and the report says so; `--live` makes a missing live prerequisite fail.
 
-It reports what is missing and changes nothing else: it creates no folder and installs nothing.
+Setup also puts the engine's `blender_scripts` folder on the user's `BLENDER_SYSTEM_SCRIPTS`, so
+every Blender loads `startup/forge_gpu_queue.py`, which queues a background Cycles GPU render that
+never joined the GPU queue (`forge.bl.gpu_queue.join`). The variable names the engine folder, so
+run setup again after an update moves it. Processes started before it changed, such as open agent
+sessions and shells, do not have it until they restart.
+
+Beyond the user config and that variable it changes nothing: it creates no folder and installs
+nothing. `--check` writes neither.
 """
 
 from __future__ import annotations
@@ -28,6 +35,10 @@ import sys
 from . import paths
 
 BLENDER_SERIES = (5, 2)
+SCRIPTS_VAR = "BLENDER_SYSTEM_SCRIPTS"
+QUEUE_SCRIPTS = Path(__file__).resolve().parents[1] / "blender_scripts"
+QUEUE_MODULE = Path("startup") / "forge_gpu_queue.py"
+WINDOWS = os.name == "nt"
 PACKAGES = {"numpy": "numpy", "PIL": "Pillow"}
 DEFAULTS = {"store": "%LOCALAPPDATA%/Forge/store", "output": "%USERPROFILE%/Forge/output"}
 """Written when neither a flag, the environment, a workspace store nor the existing config names
@@ -242,6 +253,82 @@ def live_items(source: str | None = None, probe=None) -> list[Item]:
     return items
 
 
+def read_user_env(name: str) -> tuple[str, bool] | None:
+    """The user's stored environment variable and whether Windows expands `%VAR%` in it
+    (REG_EXPAND_SZ): HKCU\\Environment on Windows, else this process's, unexpanded."""
+    if not WINDOWS:
+        value = os.environ.get(name)
+        return None if value is None else (value, False)
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value, kind = winreg.QueryValueEx(key, name)
+    except OSError:
+        return None
+    return str(value), kind == winreg.REG_EXPAND_SZ
+
+
+def write_user_env(name: str, value: str, expand: bool) -> None:
+    """Store a user environment variable, keeping `%VAR%` expansion when `expand`, and tell running
+    programs that it changed (Windows)."""
+    import ctypes
+    from ctypes import wintypes
+    import winreg
+
+    kind = winreg.REG_EXPAND_SZ if expand else winreg.REG_SZ
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, name, 0, kind, value)
+    send = ctypes.windll.user32.SendMessageTimeoutW
+    send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR,
+                     wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+    send(0xFFFF, 0x001A, 0, "Environment", 0x0002, 2000, ctypes.byref(ctypes.c_size_t()))
+
+
+def _same_path(a: str, b: str) -> bool:
+    def norm(p: str) -> str:
+        return os.path.normcase(os.path.normpath(os.path.expandvars(p)))
+
+    return norm(a) == norm(b)
+
+
+def queue_scripts(write: bool) -> Item:
+    """Put the engine's `blender_scripts` on `BLENDER_SYSTEM_SCRIPTS`, replacing a folder of another
+    engine copy that carries the same module and dropping one that no longer exists. Other folders
+    keep their text, and `%VAR%` expansion stays as stored."""
+    want = str(QUEUE_SCRIPTS)
+    if os.pathsep in want:
+        return Item("gpu queue", want, "optional",
+                    f"the engine path contains {os.pathsep!r}, which {SCRIPTS_VAR} cannot hold")
+    current, expand = read_user_env(SCRIPTS_VAR) or ("", False)
+    parts = [p for p in current.split(os.pathsep) if p]
+
+    def other(p: str) -> bool:
+        path = Path(os.path.expandvars(p))
+        return not (_same_path(p, want) or (path / QUEUE_MODULE).is_file()
+                    or (path.name == QUEUE_SCRIPTS.name and not path.is_dir()))
+
+    value = os.pathsep.join([*[p for p in parts if other(p)], want])
+    if value == current:
+        status, note = "ok", "background GPU renders outside the queue join it"
+    elif not WINDOWS:
+        return Item("gpu queue", value, "optional",
+                    f"set {SCRIPTS_VAR}={value} in your shell profile so scripts that select the "
+                    "GPU themselves queue")
+    elif not write:
+        return Item("gpu queue", value, "optional",
+                    f"run `forge setup` to set the user's {SCRIPTS_VAR}")
+    else:
+        try:
+            write_user_env(SCRIPTS_VAR, value, expand)
+        except OSError as exc:
+            return Item("gpu queue", value, "optional", f"could not set {SCRIPTS_VAR}: {exc}")
+        status, note = "ok", f"set the user's {SCRIPTS_VAR}"
+    if not any(_same_path(p, want) for p in os.environ.get(SCRIPTS_VAR, "").split(os.pathsep) if p):
+        note += "; sessions and shells started before it changed need a restart"
+    return Item("gpu queue", value, status, note)
+
+
 def engine_line() -> str:
     """The engine's name and version, and for an installed plugin the commit it was published
     from (`engine.json`), so a report names the copy that made it."""
@@ -265,6 +352,7 @@ def run(write: bool = True, live: bool = False, source: str | None = None, probe
     False. Fails on a missing export prerequisite, and with `live` on a missing live one."""
     existing = paths.user_config()
     values, items = plan(existing)
+    items.append(queue_scripts(write))
     target = paths.config_file()
     print(engine_line())
     print("export")

@@ -244,7 +244,7 @@ def plank_run(x0: float, x1: float, y: float, z: float, *, count: int,
 
     The joint between boards is the chamfer, not a hole: the gap stays below the
     chamfer or the camera sees through the slot, and a board stays at least 0.17
-    wide or the run reads as a comb (skills/forge/references/building-doctrine.md section Form).
+    wide or the run reads as a comb (skills/forge/references/model-buildings.md section Form).
     Under active rules the timber-frame defaults are a 0.012 gap against a 0.018
     chamfer; with none active, the historical 0.012 against 0.010."""
     gap = tags.size(tag, "board_gap", gap, 0.012)

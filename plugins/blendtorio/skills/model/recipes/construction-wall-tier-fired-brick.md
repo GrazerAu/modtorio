@@ -86,7 +86,7 @@ resolved by `walls.wall_albedos()`. Do not restate the numbers.
 asks for a shipping render before the status drops.
 
 AVOID BY DEFAULT
-: Arrayed brick courses (`mod.array`) — `references/walls.md`: "No arrayed
+: Arrayed brick courses (`mod.array`) — `references/model-buildings.md`: "No arrayed
   masonry anywhere." A course is one bmesh per run.
 : A boolean plug per opening. Course around it: every course below an opening's
   head is two runs, one per pier.
@@ -103,7 +103,7 @@ VERIFY
 : `forge render <build> --stage preview` — the crispness
   question is a GUI question first.
 : `forge verify <build> --set render --frame out/<entity>/preview.png`, its tone check.
-: Select affected tests through [verification](../../forge/references/checks.md).
+: Select affected tests through [verification](../../forge/references/render-output.md#checks).
 : `forge verify <build> --set model`.
 
 PROMOTE

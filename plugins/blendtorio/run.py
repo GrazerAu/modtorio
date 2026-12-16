@@ -14,6 +14,11 @@ or an item (`forge.item`), alone or beside a SPEC:
     ITEM = ItemSpec(...)
     def build_item(ispec) -> None
 
+or a resource's 8x8 ore sheet (`forge.resource`):
+
+    RESOURCE = ResourceSpec(...)
+    def build_resource(rspec) -> None   # only for a procedural source
+
 The renderer never inspects the geometry -- the frame is decided by the spec,
 so a build cannot silently change its own sprite dimensions.
 """
@@ -36,6 +41,7 @@ if ROOT not in sys.path:
 import bpy  # noqa: E402
 
 from forge import entities, paths  # noqa: E402
+from forge.bl.sources import clean_scene  # noqa: E402
 from forge.contract import check_sheet, describe, geometry, shipping_mod  # noqa: E402
 from forge.lua import wiring  # noqa: E402
 from forge.sources import (  # noqa: E402
@@ -66,7 +72,8 @@ def _args(argv: list[str]) -> argparse.Namespace:
                             "belt", "belt-geometry",
                             "structure", "structure-geometry",
                             "rotated", "rotated-geometry",
-                            "item", "item-geometry"])
+                            "item", "item-geometry",
+                            "resource", "resource-geometry"])
     p.add_argument("--digest-frame", type=int, default=None,
                    help="digest stage: fingerprint only this frame. Default is "
                         "a spread across the build's cycle -- a fault does not "
@@ -129,6 +136,9 @@ def _args(argv: list[str]) -> argparse.Namespace:
                    help="rotated stage: which passes to render. The shadow has "
                         "its own frame and its own shift, so 'shadow' alone "
                         "re-does a shadow fix without touching the base")
+    p.add_argument("--resource-rows", default=None,
+                   help="resource stage: comma-separated richness-stage rows to render "
+                        "instead of all eight; the other rows keep their last render")
     p.add_argument("--stride", type=int, default=1,
                    help="clearance stage: sample every Nth frame of the cycle")
     p.add_argument("--occl-target", default=None,
@@ -162,16 +172,6 @@ def _rotated_spec(mod, a: argparse.Namespace):
     return rspec
 
 
-def clean_scene() -> None:
-    """Empty the scene. Headless Blender starts with a cube, light and camera."""
-    for ob in list(bpy.data.objects):
-        bpy.data.objects.remove(ob, do_unlink=True)
-    for block in (bpy.data.meshes, bpy.data.cameras, bpy.data.lights):
-        for item in list(block):
-            if item.users == 0:
-                block.remove(item)
-
-
 def load_build(name: str):
     return entities.load(name, reload=True)
 
@@ -189,10 +189,11 @@ def _prepare(mod, spec, view=None) -> None:
 
 
 def _check_library_reads(mod, spec) -> None:
-    """Stop when the prepared scene read a library file that the render fingerprint misses.
+    """Stop when the prepared scene read any file that the render fingerprint misses.
 
     A receipt reuses raw frames whose fingerprint matches, so a texture outside it could
-    change without a re-render. `forge.inputs.texture_inputs` says how a build names one."""
+    change without a re-render. `forge.inputs.texture_inputs` says how a build names one, and
+    `forge validate` records what a saved `.blend` reads."""
     from forge import inputs
     from forge.bl.sources import linked_libraries
 
@@ -201,14 +202,17 @@ def _check_library_reads(mod, spec) -> None:
     if build is None:
         return
     reads = inputs.scene_reads(bpy.data.images, linked_libraries(), bpy.path.abspath)
-    library = paths.library_dir().resolve()
-    if not any(p.resolve().is_relative_to(library) for p in reads):
-        return
-    missing = inputs.unfingerprinted(build, spec, reads)
+    try:
+        missing = inputs.unfingerprinted(build, spec, reads)
+    except inputs.DepsMismatch as exc:
+        raise SystemExit(f"[forge] {exc}") from exc
     if missing:
-        raise SystemExit("[forge] the render fingerprint misses library files this build "
-                         "read; name each texture set by a string literal in the module "
-                         "that loads it:\n  " + "\n  ".join(paths.display(p) for p in missing))
+        raise SystemExit(
+            "[forge] the render fingerprint misses files this build read:\n  "
+            + "\n  ".join(paths.display(p) for p in missing)
+            + f"\nA saved .blend records what it reads: run `python scripts/forge.py validate "
+              f"{build}`. A module that loads a texture set names it by a string literal; any "
+              "other file goes in SPEC.external_inputs.")
 
 
 def _view_spec(spec, view):
@@ -346,6 +350,55 @@ def _item_spec(mod, a: argparse.Namespace):
     return ispec, root
 
 
+def _resource_spec(mod, a: argparse.Namespace):
+    """The build's RESOURCE, checked, and the root its source paths are relative to."""
+    from forge import resource
+
+    rspec = getattr(mod, "RESOURCE", None)
+    if not isinstance(rspec, resource.ResourceSpec):
+        raise SystemExit(f"[resource] {a.build} declares no RESOURCE = ResourceSpec(...)")
+    problems = resource.problems(rspec)
+    if problems:
+        raise SystemExit("[resource] spec rejected:\n  " + "\n  ".join(problems))
+    root = entities.source_root(mod)
+    problems = validate_source(rspec.source, root)
+    if problems:
+        raise SystemExit("[resource] source rejected:\n  " + "\n  ".join(problems))
+    return rspec, root
+
+
+def _resource_rows(a: argparse.Namespace) -> tuple[int, ...] | None:
+    if not a.resource_rows:
+        return None
+    try:
+        rows = tuple(sorted({int(r) for r in a.resource_rows.split(",") if r.strip()}))
+    except ValueError:
+        raise SystemExit(f"[resource] --resource-rows {a.resource_rows!r} is not row numbers")
+    if not rows or not all(0 <= r < 8 for r in rows):
+        raise SystemExit("[resource] --resource-rows names rows from 0 to 7")
+    return rows
+
+
+def _resource_only(mod, a: argparse.Namespace) -> None:
+    """The stages a RESOURCE-only build has besides its own: source, as for a building."""
+    from forge.bl import resource_render
+
+    rspec, root = _resource_spec(mod, a)
+    if a.stage == "source":
+        for path in source_paths(rspec.source, root):
+            print(f"[forge] source {paths.display(path)}")
+        if isinstance(rspec.source, ProceduralSource):
+            print(f"[forge] procedural builder {rspec.source.builder}")
+        from forge.bl.sources import dependency_problems
+        resource_render.prepare(mod, rspec, root)
+        problems = dependency_problems()
+        if problems:
+            raise SystemExit("[forge] source rejected:\n  " + "\n  ".join(problems))
+        return
+    raise SystemExit(f"[resource] {a.build} declares only RESOURCE: its stages are resource, "
+                     "resource-geometry and source, not " + a.stage)
+
+
 def _item_only(mod, a: argparse.Namespace) -> None:
     """The stages an ITEM-only build has: source and digest as for a building, through its
     item path, and the item stages."""
@@ -385,7 +438,7 @@ def main() -> None:
         return
     if a.stage == "item":
         # The item path: one still per pose and the review orbit, from `forge.item` and the
-        # `item` camera profile; scripts/pack_item.py frames and strips them.
+        # `item` camera profile; scripts/pack_item.py frames them into icons.
         from forge import item as itemmod
         from forge.bl import item_render
 
@@ -394,7 +447,29 @@ def main() -> None:
         itemmod.mod_folder(ispec)  # refuse before rendering, not after
         item_render.render_set(mod, ispec, root, a.out, samples=a.samples)
         return
+    if a.stage == "resource-geometry":
+        # Check the 8x8 layout and render the Clusters proof (`forge.resource`).
+        from forge.bl import resource_render
+
+        clean_scene()
+        rspec, root = _resource_spec(mod, a)
+        resource_render.geometry_set(mod, rspec, root, a.out, samples=a.samples)
+        return
+    if a.stage == "resource":
+        # Each of the 64 cells alone at 256 px; scripts/pack_resource.py packs the sheet.
+        from forge import resource
+        from forge.bl import resource_render
+
+        clean_scene()
+        rspec, root = _resource_spec(mod, a)
+        resource.mod_folder(rspec)  # refuse before rendering, not after
+        resource_render.render_set(mod, rspec, root, a.out, samples=a.samples,
+                                   rows=_resource_rows(a))
+        return
     if not hasattr(mod, "SPEC"):
+        if hasattr(mod, "RESOURCE") and not hasattr(mod, "ITEM"):
+            _resource_only(mod, a)
+            return
         _item_only(mod, a)
         return
     spec = mod.SPEC
@@ -610,12 +685,16 @@ def main() -> None:
         # render. Run it before every belt render.
         from forge import belt as beltmod
 
-        for row, direction in enumerate(beltmod.BELT_DIRECTIONS):
+        structure = beltmod.structure_spec(mod.BELT)
+        jobs = [(mod.BELT, d, d) for d in beltmod.BELT_DIRECTIONS]
+        if structure is not None:
+            jobs += [(structure, d, f"belt-structure/{d}") for d in beltmod.STRUCTURE_STARTS]
+        for row, (row_spec, direction, label) in enumerate(jobs):
             clean_scene()
-            mod.build_belt(mod.BELT, direction)
+            mod.build_belt(row_spec, direction)
             n = sum(len(o.data.vertices) for o in bpy.data.objects
                     if o.type == "MESH")
-            print(f"[forge] row {row:>2} {direction:<16} ok, {n:>5} verts")
+            print(f"[forge] row {row:>2} {label:<16} ok, {n:>5} verts")
         print(f"[forge] all {beltmod.DIRECTION_COUNT} rows present the "
               f"frozen section at every boundary they join")
         return
@@ -782,7 +861,7 @@ def main() -> None:
         os.makedirs(os.path.dirname(a.save_blend) or ".", exist_ok=True)
         from forge.bl import rig
         rig.apply(spec, samples=a.samples)
-        bpy.ops.wm.save_as_mainfile(filepath=a.save_blend)
+        bpy.ops.wm.save_as_mainfile(filepath=a.save_blend, compress=True)
         print(f"[forge] saved {a.save_blend}")
 
     if a.stage == "preview":

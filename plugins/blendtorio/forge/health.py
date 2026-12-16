@@ -10,14 +10,19 @@ way the architecture rots quietly rather than loudly. A route that points at a
 moved file still *reads* as checked. A number copied out of the style owner
 still *renders*. A superseded entry presented as current is worse than no entry.
 
-## Severity is honest, not decorative
+## Severity
 
-`ERROR` is something that is simply wrong: a route to a file that is not there,
-an entry claiming a state whose promise it does not keep. `WARN` is a policy
-the repo has stated and not yet met — the ~12k reference ceiling, chiefly —
-where reporting it every time is the point and failing on it would block work
-that Phase 7 has not finished. `scripts/health.py` exits non-zero on ERROR only,
-and prints the warnings either way.
+`ERROR` is something simply wrong: a route to a file that is not there, an anchor naming no
+heading, a skill file over the size lock. `WARN` is reserved for a reference restating what an
+owner holds (gate lists, the style band in prose). `scripts/health.py` exits non-zero on ERROR
+only, and `scripts/publish_plugin.py` refuses on any ERROR.
+
+## Growth controls (forge-guidance-architecture § 6)
+
+C1 (`size_lock`) refuses any skill file over `SIZE_LOCK` characters. C3 (`one_hop`) refuses a
+reference that links another reference, or that neither a job core links nor engine code names.
+Neither grandfathers anything: the 50 -> 15 reference consolidation cleared every recorded
+violation.
 """
 
 from __future__ import annotations
@@ -32,13 +37,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 CORPUS = SKILLS / "forge"
 JOBS = ("forge-model", "forge-render", "forge-verify")
-
-REFERENCE_CEILING = 12_000
-"""Characters. Stated by the corpus itself in `CORPUS.md § How a reference is
-allowed to grow`, and not yet met by six files."""
-
-CORE_CEILING = 12_000
-"""A job core is paid for the rest of the session once it loads."""
 
 ERROR = "ERROR"
 WARN = "WARN"
@@ -111,10 +109,10 @@ flagging that as a broken route would be the checker misreading a correct
 statement -- the same class of error as every scorer bug in this refactor.
 """
 
-FOREIGN_SCRIPTS = {"mod-handoff.md"}
+FOREIGN_SCRIPTS = {"render-output.md"}
 """Files that name ANOTHER repository's scripts.
 
-`mod-handoff.md` documents the consumer mod's own tooling. Those paths are real
+`render-output.md` documents the consumer mod's own tooling. Those paths are real
 where they live, and resolving them here would require this repo to contain the
 consumer, which the workspace boundary forbids.
 
@@ -240,25 +238,6 @@ def normal_routes_loading_evidence() -> list[Finding]:
     return out
 
 
-def oversized(paths: list[Path], ceiling: int, check: str) -> list[Finding]:
-    return [Finding(WARN, check, p.relative_to(ROOT).as_posix(),
-                    f"{len(p.read_text(encoding='utf-8')):,} chars against a "
-                    f"{ceiling:,} ceiling")
-            for p in paths
-            if len(p.read_text(encoding="utf-8")) > ceiling]
-
-
-def oversized_references() -> list[Finding]:
-    return oversized(sorted((CORPUS / "references").glob("*.md")),
-                     REFERENCE_CEILING, "oversized-reference")
-
-
-def oversized_cores() -> list[Finding]:
-    return oversized([SKILLS / n / "SKILL.md" for n in JOBS
-                      if (SKILLS / n / "SKILL.md").exists()],
-                     CORE_CEILING, "oversized-core")
-
-
 def _closed(row) -> bool:
     """A band row with both ends measured; an open end (a ceiling) has no range to restate."""
     return isinstance(row, (list, tuple)) and len(row) == 2 and None not in row
@@ -300,7 +279,7 @@ def duplicated_style_numbers() -> list[Finding]:
     signatures = [[bounds(band, "p95"), bounds(band, "saturation")] for band in bands]
 
     out = []
-    # Markdown too. `references/modelling-materials-tone.md` restates the band in prose, and a
+    # Markdown too. `references/model-materials.md` restates the band in prose, and a
     # .py-only scan could not see the one real duplication in the corpus.
     candidates = (list((ROOT / "scripts").glob("*.py"))
                   + list((ROOT / "forge").rglob("*.py"))
@@ -405,6 +384,78 @@ def gate_lists_in_prose() -> list[Finding]:
     return out
 
 
+SIZE_LOCK = 12_000
+"""Characters. A skill file over this is refused (C1); a job core or reference is paid for the
+rest of the session once it loads."""
+
+
+def _rel(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
+
+
+def size_lock() -> list[Finding]:
+    """C1. A skill file over `SIZE_LOCK` characters is an error. Split it or cut it."""
+    out = []
+    for path in _markdown_files():
+        size = len(path.read_text(encoding="utf-8"))
+        if size > SIZE_LOCK:
+            out.append(Finding(ERROR, "size-lock", _rel(path),
+                               f"{size:,} chars against the {SIZE_LOCK:,} lock; split it or "
+                               f"move {size - SIZE_LOCK:,} chars out"))
+    return out
+
+
+_MD_LINK = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
+"""A Markdown link to a page, anchor dropped."""
+
+
+def _job_cores() -> list[Path]:
+    return sorted(SKILLS.glob("forge-*/SKILL.md"))
+
+
+def _references() -> list[Path]:
+    return sorted((CORPUS / "references").glob("*.md"))
+
+
+def _links(path: Path) -> set[Path]:
+    """The existing skill pages `path` links, by Markdown link or backticked route."""
+    text = path.read_text(encoding="utf-8")
+    out = set()
+    for raw in _MD_LINK.findall(text) + _LINK.findall(text):
+        if raw.startswith(CONTENT):
+            continue
+        target = path.parent / raw
+        target = target if target.is_file() else _resolve(path, raw)
+        if target is not None and target.is_file() and target.suffix == ".md":
+            out.add(target.resolve())
+    return out
+
+
+def reference_links() -> list[str]:
+    """Each `a.md -> b.md` link from one reference to another."""
+    refs = {p.resolve(): p.name for p in _references()}
+    return sorted(f"{p.name} -> {refs[t]}" for p in _references()
+                  for t in _links(p) if t in refs and t != p.resolve())
+
+
+def unlinked_references() -> list[str]:
+    """References no job core links and no engine code names (`references/<name>`)."""
+    linked = set().union(*(_links(core) for core in _job_cores()))
+    code = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in _code_files())
+    return [p.name for p in _references()
+            if p.resolve() not in linked and f"references/{p.name}" not in code]
+
+
+def one_hop() -> list[Finding]:
+    """C3. A reference is one hop from a job core or a check message, and links no reference."""
+    return ([Finding(ERROR, "reference-link", entry,
+                     "a reference may not link another reference; link both from the job "
+                     "core's table") for entry in reference_links()]
+            + [Finding(ERROR, "unlinked-reference", entry,
+                       "no job core links it and no check message names it")
+               for entry in unlinked_references()])
+
+
 CHECKS = (
     ("broken routes", broken_routes),
     ("dangling anchors", dangling_anchors),
@@ -412,8 +463,8 @@ CHECKS = (
     ("evidence on a normal route", normal_routes_loading_evidence),
     ("gate lists in prose", gate_lists_in_prose),
     ("style numbers outside their owner", duplicated_style_numbers),
-    ("oversized job cores", oversized_cores),
-    ("oversized references", oversized_references),
+    ("size lock (C1)", size_lock),
+    ("one hop (C3)", one_hop),
 )
 
 

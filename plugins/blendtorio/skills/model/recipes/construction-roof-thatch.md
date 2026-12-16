@@ -83,7 +83,7 @@ VERIFY
   count; it would have caught revisions 1 to 3: *a single shell is a slab with a texture
   on it.* No live build carries that assert, so add it when
   building a lapped roof; it is the one that distinguishes the failure from the fix.
-: Select affected tests through [verification](../../forge/references/checks.md).
+: Select affected tests through [verification](../../forge/references/render-output.md#checks).
   Add a focused build test when changing the proud/band numbers or
   the section crest position; the historical asset-specific test was retired.
 : Judge at **game size** with `forge diag context <build>`, never at 4x —

@@ -1,6 +1,6 @@
 """Ground: what lies loose on the ground beside a building.
 
-A deposit is a **detachable object** in `asset-library-growth.md`'s sense: a smear of fines
+A deposit is a **detachable object** in `model-workflow.md`'s sense: a smear of fines
 under a ladder or a mound of spill at a bin's foot reads no datum of the building beside it,
 only where it lies. Its first consumer is a stone crusher's pass 06, whose ladder smear and
 bay-foot mound are both `deposit`.

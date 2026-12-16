@@ -59,7 +59,7 @@ from .. import cameras, structure as structmod
 from .. import sun as sunmod
 from ..contract import EntitySpec
 from . import rig
-from .render import _pass, turned
+from .render import _entity_pass, turned
 
 
 def camera(sspec: structmod.StructureSpec, cell: structmod.Cell) -> bpy.types.Object:
@@ -159,7 +159,7 @@ def render_set(
             paths, observed = [], None
             # The cell is authored already turned, so this is a no-op turn; it
             # stays for the one place a facing is applied.
-            with _pass(name, spec), turned(0.0):
+            with _entity_pass(name, spec), turned(0.0):
                 for i in range(count):
                     scene.frame_set(i)
                     path = os.path.join(pdir, f"{i:04d}.png")

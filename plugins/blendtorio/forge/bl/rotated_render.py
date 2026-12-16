@@ -54,7 +54,7 @@ import numpy as np
 from .. import cameras, rotated as rotmod, sun as sunmod
 from ..contract import EntitySpec
 from . import rig
-from .render import _kept_between_frames, _pass, turned
+from .render import _entity_pass, _kept_between_frames, turned
 
 
 def camera(rspec: rotmod.RotatedSpec,
@@ -138,8 +138,8 @@ def render_set(
     mod.build_rotated(rspec)
 
     times: tuple[float | None, ...] = (None,)
+    pivot = _pivot() if (rspec.is_animated() or rspec.couples) else None
     if rspec.is_animated():
-        _pivot()
         motion = measure(rspec)
         _report(rspec, motion)
         refuse_open_loop(rspec, motion)
@@ -169,7 +169,7 @@ def render_set(
         only = rspec.cells_for(name)
         paths: list[str] = []
         # Each cell syncs only what changed since the last: the pose and the pivot's turn.
-        with _pass(name, spec), _kept_between_frames(bpy.context.scene):
+        with _entity_pass(name, spec), _kept_between_frames(bpy.context.scene):
             for t, when in enumerate(times):
                 cells = [i for i in todo if only is None or (i, t) in only]
                 if not cells:
@@ -177,11 +177,17 @@ def render_set(
                 if when is not None:
                     set_time(when)
                 for i in cells:
+                    if rspec.couples:
+                        pivot.scale = (1.0, rspec.length_stretch(rspec.yaw_for_index(i)), 1.0)
+                        bpy.context.view_layer.update()
                     with turned(rspec.yaw_for_index(i)):
                         path = os.path.join(pdir, rspec.cell_filename(i, t))
                         bpy.context.scene.render.filepath = path
                         bpy.ops.render.render(write_still=True)
                         paths.append(path)
+        if rspec.couples:
+            pivot.scale = (1.0, 1.0, 1.0)
+            bpy.context.view_layer.update()
         if only is not None and indices is None:
             # Cells an earlier render left that this pass no longer renders.
             keep = {os.path.basename(p) for p in paths}
@@ -248,6 +254,8 @@ def geometry_set(rspec: rotmod.RotatedSpec, mod) -> None:
         x0, x1, y0, y1, z0, z1 = model_bounds()
         radius = model_radius()
     over = rotmod.envelope_overruns(radius, z0, z1, rspec)
+    if rspec.couples:
+        over += rotmod.coupled_overruns(model_plan_points(), rspec)
     if over:
         raise SystemExit(
             "[forge] the built art escapes the frame the declared box "
@@ -450,6 +458,25 @@ def model_radius() -> float:
             p = m @ v.co
             worst = max(worst, (p.x * p.x + p.y * p.y) ** 0.5)
     return worst
+
+
+def model_plan_points() -> list[tuple[float, float]]:
+    """The convex hull of the built art's vertices in plan (x, y), in tiles. Rig objects
+    excluded, as `model_radius` excludes them."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = set()
+    for ob in bpy.data.objects:
+        if ob.type != "MESH" or ob.name.startswith(rig.PREFIX):
+            continue
+        try:
+            ev = ob.evaluated_get(dg)
+        except Exception:
+            ev = ob
+        m = ev.matrix_world
+        for v in ev.data.vertices:
+            p = m @ v.co
+            pts.add((round(p.x, 6), round(p.y, 6)))
+    return rotmod.convex_hull(sorted(pts))
 
 
 def model_bounds() -> tuple[float, float, float, float, float, float]:

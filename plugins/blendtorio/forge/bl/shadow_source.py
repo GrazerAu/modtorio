@@ -7,7 +7,7 @@ geometry, whatever the viewport shows, and the frame is `contract.geometry(spec,
 sized from `model_height`, the footprint, the penumbra, one tile of pad and `shadow_margins`.
 
 `source_problems` names what the source must not carry
-(`projection-sun.md § What the source casts`). `reach` measures how far the cast shadow and its soft edge actually reach on each side,
+(`render-projection.md § What the source casts`). `reach` measures how far the cast shadow and its soft edge actually reach on each side,
 against that frame, over every frame the shadow pass ships.
 """
 

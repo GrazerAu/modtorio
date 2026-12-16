@@ -10,7 +10,8 @@ runs through one of these.
   export        render (one stage), run (the full pipeline and the production profile)
   check         verify --profile, verify --list
   diagnose      diag <tool>, diag --list
-  accept        review, promote, status
+  in game       ingame <loop|batch|connections|heat|inserter>
+  accept        review, promote, status, next
 
 Root flags (--content, --output, --store, --blender, --factorio-data, --mcp-config) go before
 the verb and override the environment and the user config for this command.
@@ -38,10 +39,19 @@ BLENDER = Path(blender())
 RUN_STAGES = ("source", "render", "review-render", "preview", "turntable", "lua", "geometry",
               "clearance", "occlusion", "efficiency", "digest", "belt", "belt-geometry",
               "structure", "structure-geometry", "rotated", "rotated-geometry", "item",
-              "item-geometry")
+              "item-geometry", "resource", "resource-geometry")
 """`run.py --stage` choices; `tests/test_forge_cli.py` holds them equal to run.py's."""
 
-PASSTHROUGH = ("render", "find", "diag", "scene")
+NEW_CLASSES = ("building", "item", "resource", "belt", "flora", "robot")
+"""`forge new --class` templates (`scripts/standard_scene.py` TEMPLATES). building, belt, flora
+and robot are footprints with a pinned `EntitySpec`; item an `ItemSpec`, resource a
+`ResourceSpec`."""
+
+INGAME = {"loop": "loop_shot.py", "batch": "batch_shot.py", "connections": "connection_shot.py",
+          "heat": "heat_pipe_shot.py", "inserter": "inserter_shot.py"}
+"""`forge ingame <tool>`: the in-game capture scripts under `scripts/ingame/`."""
+
+PASSTHROUGH = ("render", "find", "diag", "scene", "ingame", "library")
 """Verbs whose unrecognised options go on to the internal tool they run."""
 
 
@@ -94,37 +104,91 @@ BRIEF = """# {id}
 
 **Status: DRAFT v1, awaiting approval. No modelling until this is signed off.**
 
+This brief holds current decisions only. Revisions, critique rounds and superseded measurements
+go in `log.md`. Tag each decision `[owner YYYY-MM-DD]`, `[project: <source>]` or
+`[agent proposal]`; an untagged item is never owner authority.
+
+<!-- plugin-only
+Stage 0, before this brief is approved: brainstorm two or three process options and pick the one
+whose silhouette no other building in the roster shares. Trace the internal material flow from
+input to output. Decide what the body hides and how each moving part loops behind an occluder.
+Draw no miniature conveyors around the perimeter; the game's belts and inserters do that job.
+-->
+
 ## Role
 
 What the building does in the game, from its prototype, recipe and locale text.
 
-## Footprint and form
+## Footprint and massing
 
-{width} x {depth} tiles, about {height} tiles tall. The form its job dictates.
+{width} x {depth} tiles, about {height} tiles tall. The two or three masses its job dictates, and
+the visual overhang permitted per side.
 
-## Materials
+## Three reads
 
-The primary ingredient and the surface share it sets; each part's material and form.
+1. Silhouette: what a player names from its outline alone at game size.
+2. Working state: what changes between idle and working.
+3. Material: the primary material and the surface share it sets.
 
-## Working state
+## Working cycle
 
-Describe how the complete building looks idle and working. For layers outside the Forge passes,
-add a Shipping composites section to this brief and name the bundle compositor in review.json.
+Flow in, process, flow out; each moving part, its job and the opening it works in; loop or
+stroke cycle and frame count. A building with no animated or working layer writes "none".
 
-## Neighbours and confusion risks
+<!-- ## Shipping composites
+Only when the building ships a runtime layer outside the Forge passes (smoke, fire, an overlay):
+remove this comment's markers, list every shipping state (idle beside working) and name the
+bundle compositor in review.json runtime_composite.
 
-The two to five vanilla buildings it stands beside (`review.json` vanilla_peers): one for its
-height over footprint, one for its dominant surface, and one for each liquid or pipe surface.
-Name what each peer demonstrates, including how comparable parts are made and joined.
-Name approved mod peers and what the candidate shares with them.
+| State | Runtime layers | Motion |
+|---|---|---|
+| idle | none | still |
+| working | smoke | loop |
+-->
 
-## Detail budget
+## Detail allow-list
 
-The details that are modelled. Anything not listed is not.
+Every visible component; anything not listed is not modelled.
+
+| Component | Job or connection | Game-size read |
+|---|---|---|
+| Body | replace with its job | replace with what reads at 64 px |
+
+## Technique plan
+
+One row per visible part, named as its objects are named, and one per material role.
+
+| Element | Target | Candidates | Choice | Finish | Proof |
+|---|---|---|---|---|---|
+| Body | peer feature it must match | two ways to build it | the one that reads closest | profile, material, wear, detail | close-up and game-size crop |
+
+## Neighbours
+
+The two to five vanilla peers in `review.json` vanilla_peers, what each demonstrates, and any
+approved mod peers.
 
 ## References
 
 Files under `references/`, each listed in `review.json` design_references.
+"""
+
+LOG = """# {id} log
+
+History for `brief.md`, which keeps only current decisions. Newest entry first.
+
+## Revisions
+
+| Date | Change | By |
+|---|---|---|
+
+## Critique rounds
+
+| Date | Stage | Round | Verdict | Findings acted on |
+|---|---|---|---|---|
+
+## Superseded measurements
+
+Measurements and decisions the brief no longer holds, each with its date and what replaced it.
 """
 
 REVIEW_EVIDENCE = '''
@@ -254,8 +318,10 @@ def _new_bundle(args: argparse.Namespace) -> int:
     master = bundle / f"{args.build}.blend"
     (bundle / "builds").mkdir(parents=True)
     (bundle / "references").mkdir()
+    kind = getattr(args, "render_class", "building") or "building"
     code = _blender_script(ROOT / "scripts" / "standard_scene.py",
-                           ["--empty", "--build", args.build, "--tiles", str(width), str(depth),
+                           ["--empty", "--build", args.build, "--class", kind,
+                            "--tiles", str(width), str(depth),
                             "--height", str(args.height), "--out", str(master)])
     if code or not master.is_file():
         shutil.rmtree(bundle, ignore_errors=True)
@@ -264,8 +330,9 @@ def _new_bundle(args: argparse.Namespace) -> int:
         return code or 2
     (bundle / "brief.md").write_text(BRIEF.format(id=args.build, width=width, depth=depth,
                                                   height=args.height), encoding="utf-8")
+    (bundle / "log.md").write_text(LOG.format(id=args.build), encoding="utf-8")
     review = {
-        "asset_class": "building",
+        "asset_class": kind,
         "brief": "brief.md",
         "design_references": [],
         "runtime_composite": "none",
@@ -280,14 +347,10 @@ def _new_bundle(args: argparse.Namespace) -> int:
              "frame": [198, 184], "scale": 0.5, "tiles": [3, 3]},
         ],
         "construction_evidence": ["close.png", "wireframe.png"],
-        "construction_parts": [
-            {"id": "body", "kind": "solid", "manufacture": "replace with how this part is made",
-             "objects": ["Body"]},
-        ],
     }
     (bundle / "review.json").write_text(json.dumps(review, indent=2) + "\n", encoding="utf-8")
     style_path, style_note = _claim_style(content / args.project, args.project, args.build)
-    doc = (f"{args.build}: a {width}x{depth} building rendered from its saved master, "
+    doc = (f"{args.build}: a {width}x{depth} {kind} rendered from its saved master, "
            f"{master.name}.\n\nWritten by `forge new`. The master starts as the standard scene "
            "with no model; author a candidate,\nreview it with `forge review`, and `forge "
            "promote` replaces the master and this pin.")
@@ -296,7 +359,8 @@ def _new_bundle(args: argparse.Namespace) -> int:
     adapter = bundle / "builds" / f"{args.build}.py"
     adapter.write_text(text, encoding="utf-8")
     print(json.dumps({"bundle": str(bundle), "adapter": str(adapter), "master": str(master),
-                      "brief": str(bundle / "brief.md"), "review": str(bundle / "review.json"),
+                      "brief": str(bundle / "brief.md"), "log": str(bundle / "log.md"),
+                      "review": str(bundle / "review.json"),
                       "style": str(style_path), "style_change": style_note},
                      indent=2))
     return 0
@@ -343,12 +407,12 @@ def _item_adapter(build: str, relative: str, sha: str, mod: str | None, doc: str
             f"        expected_sha256={sha!r},\n    ),\n)\n")
 
 
-def _new_item(args: argparse.Namespace) -> int:
-    """A new item bundle in the content root: brief, item review data, an empty item master
-    and an adapter declaring ITEM pinned to it (`forge.item`)."""
+def _footprintless_bundle(args: argparse.Namespace, why: str) -> tuple[Path, Path] | int:
+    """The content root and the new bundle folder for an item or resource, or the exit code
+    after saying why there is none: such a class takes no --source, --tiles or --views."""
     if args.source or args.tiles is not None or args.views != "fixed":
-        print("forge new --class item takes no --source, --tiles or --views: an item has no "
-              "footprint and one camera", file=sys.stderr)
+        print(f"forge new --class {args.render_class} takes no --source, --tiles or --views: "
+              f"{why}", file=sys.stderr)
         return 2
     content = paths.content_root()
     if content is None:
@@ -372,17 +436,29 @@ def _new_item(args: argparse.Namespace) -> int:
         return 2
     if not _blender_ok():
         return 2
+    return content, bundle
+
+
+def _new_item(args: argparse.Namespace) -> int:
+    """A new item bundle in the content root: brief, item review data, an empty item master
+    and an adapter declaring ITEM pinned to it (`forge.item`)."""
+    found = _footprintless_bundle(args, "an item has no footprint and one camera")
+    if isinstance(found, int):
+        return found
+    content, bundle = found
     master = bundle / f"{args.build}.blend"
     (bundle / "builds").mkdir(parents=True)
     (bundle / "references").mkdir()
     code = _blender_script(ROOT / "scripts" / "standard_scene.py",
-                           ["--empty", "--item", "--build", args.build, "--out", str(master)])
+                           ["--empty", "--class", "item", "--build", args.build,
+                            "--out", str(master)])
     if code or not master.is_file():
         shutil.rmtree(bundle, ignore_errors=True)
         print(f"Blender could not write the master {master}; nothing was created",
               file=sys.stderr)
         return code or 2
     (bundle / "brief.md").write_text(ITEM_BRIEF.format(id=args.build), encoding="utf-8")
+    (bundle / "log.md").write_text(LOG.format(id=args.build), encoding="utf-8")
     review = {"class": "item", "brief": "brief.md", "design_references": []}
     (bundle / "review.json").write_text(json.dumps(review, indent=2) + "\n", encoding="utf-8")
     style_path, style_note = _claim_style(content / args.project, args.project, args.build)
@@ -394,7 +470,82 @@ def _new_item(args: argparse.Namespace) -> int:
     adapter.write_text(_item_adapter(args.build, master.name, _sha(master), args.mod, doc),
                        encoding="utf-8")
     print(json.dumps({"bundle": str(bundle), "adapter": str(adapter), "master": str(master),
-                      "brief": str(bundle / "brief.md"), "review": str(bundle / "review.json"),
+                      "brief": str(bundle / "brief.md"), "log": str(bundle / "log.md"),
+                      "review": str(bundle / "review.json"),
+                      "style": str(style_path), "style_change": style_note}, indent=2))
+    return 0
+
+
+RESOURCE_BRIEF = """# {id}
+
+**Status: DRAFT v1, awaiting approval. No modelling until this is signed off.**
+
+## Role
+
+The resource: its prototype, what mines it, the ground it is placed on and `stage_counts`.
+
+## Minerals
+
+The host mineral and any accent, their forms at 32 px and how they read on the ground.
+
+## Stages
+
+How the richest row (0) thins to the poorest (7): coverage per row and the depleted fragments.
+
+## Packing
+
+The ground colour, the shadow umber, the grit palette and the accent band (`RESOURCE` in
+`builds/{id}.py`).
+
+## References
+
+Files under `references/`, each listed in `review.json` design_references.
+"""
+
+
+def _resource_adapter(build: str, relative: str, sha: str, mod: str | None, doc: str) -> str:
+    mod_line = f"\n    mod={mod.strip('_')!r}," if mod else ""
+    return (f'"""{doc}"""\n\n'
+            "from forge.resource import ResourceSpec\nfrom forge.sources import BlendSource\n\n"
+            f"RESOURCE = ResourceSpec(\n    id={build!r},{mod_line}\n"
+            f"    source=BlendSource(\n        path={relative!r},\n"
+            f"        expected_sha256={sha!r},\n    ),\n)\n")
+
+
+def _new_resource(args: argparse.Namespace) -> int:
+    """A new resource bundle in the content root: brief, review data, the 8x8 template master
+    (`Clusters` and 64 `Grid/Cell_s<st>v<vr>` cells) and an adapter declaring RESOURCE pinned to
+    it (`forge.resource`)."""
+    found = _footprintless_bundle(args, "a resource sheet's cells are 2x2 tiles under one camera")
+    if isinstance(found, int):
+        return found
+    content, bundle = found
+    master = bundle / f"{args.build}.blend"
+    (bundle / "builds").mkdir(parents=True)
+    (bundle / "references").mkdir()
+    code = _blender_script(ROOT / "scripts" / "standard_scene.py",
+                           ["--empty", "--build", args.build, "--class", "resource",
+                            "--out", str(master)])
+    if code or not master.is_file():
+        shutil.rmtree(bundle, ignore_errors=True)
+        print(f"Blender could not write the master {master}; nothing was created",
+              file=sys.stderr)
+        return code or 2
+    (bundle / "brief.md").write_text(RESOURCE_BRIEF.format(id=args.build), encoding="utf-8")
+    (bundle / "log.md").write_text(LOG.format(id=args.build), encoding="utf-8")
+    review = {"asset_class": "resource", "brief": "brief.md", "design_references": []}
+    (bundle / "review.json").write_text(json.dumps(review, indent=2) + "\n", encoding="utf-8")
+    style_path, style_note = _claim_style(content / args.project, args.project, args.build)
+    doc = (f"{args.build}: an 8x8 resource sheet rendered cell by cell from its saved master, "
+           f"{master.name}.\n\nWritten by `forge new --class resource`. Prove the Clusters "
+           "pieces with `forge render <id> --stage\nresource-geometry`, fill the 64 cells, then "
+           "`forge render <id> --stage resource` packs the sheet.")
+    adapter = bundle / "builds" / f"{args.build}.py"
+    adapter.write_text(_resource_adapter(args.build, master.name, _sha(master), args.mod, doc),
+                       encoding="utf-8")
+    print(json.dumps({"bundle": str(bundle), "adapter": str(adapter), "master": str(master),
+                      "brief": str(bundle / "brief.md"), "log": str(bundle / "log.md"),
+                      "review": str(bundle / "review.json"),
                       "style": str(style_path), "style_change": style_note}, indent=2))
     return 0
 
@@ -424,10 +575,13 @@ def cmd_new(args: argparse.Namespace) -> int:
         print("a build id is lower-case words joined by hyphens, such as clay-kiln",
               file=sys.stderr)
         return 2
-    if getattr(args, "render_class", "building") == "item":
+    kind = getattr(args, "render_class", "building") or "building"
+    if kind == "item":
         return _new_item(args)
+    if kind == "resource":
+        return _new_resource(args)
     if args.tiles is None:
-        print("forge new: a building needs --tiles WxD, its footprint", file=sys.stderr)
+        print(f"forge new: a {kind} needs --tiles WxD, its footprint", file=sys.stderr)
         return 2
     return _new_for_source(args) if args.source else _new_bundle(args)
 
@@ -665,16 +819,24 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    return _blender(args.build, "source")
+    code = _blender(args.build, "source")
+    if code:
+        return code
+    from forge import library_assets
+    return library_assets.refresh_deps_for_validate(args.build)
 
 
 # ------------------------------------------------------------------------------- export
 
 PACKERS = {"render": "pack.py", "belt": "pack_belt.py", "structure": "pack_structure.py",
-           "rotated": "pack_rotated.py", "item": "pack_item.py"}
+           "rotated": "pack_rotated.py", "item": "pack_item.py", "resource": "pack_resource.py",
+           "resource-geometry": "pack_resource.py"}
 """The packer that turns each sheet-producing stage's passes into the shipped sheet."""
-PACKED = ("item",)
-"""Stages `forge render` always packs: the item stills are not an output on their own."""
+PACKED = ("item", "resource", "resource-geometry")
+"""Stages `forge render` always packs: the item stills, the resource cells and the resource
+proof pieces are not an output on their own."""
+PACKER_FLAGS = {"resource-geometry": ("--proof",)}
+"""Packer flags per stage: the resource proof board."""
 BAKED_SHADOW = ("belt", "structure")
 """Stages whose sheet has no shadow layer, so the packer bakes the shadow in at engine strength."""
 
@@ -693,9 +855,16 @@ def cmd_render(args: argparse.Namespace) -> int:
     out = list(args.extra)
     out = out[out.index("--out"):out.index("--out") + 2] if "--out" in out else []
     if args.stage in BAKED_SHADOW or args.stage in PACKED:
-        return _run(_python(PACKERS[args.stage], args.build, *out))
+        return _run(_python(PACKERS[args.stage], args.build,
+                            *PACKER_FLAGS.get(args.stage, ()), *out))
     opacity = _shadow_opacity(args.build, args.shadow_opacity)
     return _run(_python(PACKERS[args.stage], args.build, "--shadow-opacity", str(opacity), *out))
+
+
+def cmd_ingame(args: argparse.Namespace) -> int:
+    """Run one in-game capture script under `scripts/ingame/` (`INGAME`) with the rest of the
+    command line: its own subcommand and flags, such as `run --project <id> --entity <name>`."""
+    return _run(_python(str(Path("ingame") / INGAME[args.tool]), *args.rest, *args.extra))
 
 
 def _shadow_opacity(build: str, given: float | None) -> float:
@@ -838,17 +1007,235 @@ def _richness_table(packet: Path | None) -> None:
         print(richness.table(json.loads(path.read_text(encoding="utf-8"))), file=sys.stderr)
 
 
+def _review_stage(build: str) -> dict:
+    """The build's review stage and critique rounds per stage from `review-state.json`, schema 1
+    read as schema 2. Stage `new` when the build has no review state yet."""
+    from forge.review_flow import MAX_CRITIQUE_ROUNDS
+    from forge.review_gate import read_state, upgrade_state
+    stored = read_state(build)
+    state = upgrade_state(stored) if stored else {}
+    return {"stage": state.get("stage", "new"), "critique_rounds": state.get("critique_rounds"),
+            "failures": state.get("failures", 0), "accepted": state.get("accepted"),
+            "last_failed": state.get("last_failed"), "cap": MAX_CRITIQUE_ROUNDS}
+
+
+def _stage_line(row: dict) -> str:
+    if row["stage"] == "new":
+        return "stage: new (no reviews yet)"
+    rounds = ", ".join(f"{name}: {count}/{row['cap']}"
+                       for name, count in row["critique_rounds"].items())
+    return f"stage: {row['stage']}; critique rounds {rounds}"
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from forge.review_flow import status
+    from forge.promote import preview_current
     consumer = Path(args.consumer) if args.consumer else None
-    print(json.dumps(status(args.build, consumer), indent=2))
+    result = status(args.build, consumer)
+    result["preview_current"] = preview_current(args.build)
+    try:
+        row = _review_stage(args.build)
+    except (ValueError, paths.NoBundle) as exc:
+        print(f"stage: unavailable ({exc})", file=sys.stderr)
+    else:
+        result["stage"] = row["stage"]
+        result["critique_rounds"] = row["critique_rounds"]
+        # On stderr, so stdout stays one JSON document.
+        print(_stage_line(row), file=sys.stderr)
+    print(json.dumps(result, indent=2))
     return 0
+
+
+def _latest_candidate(bundle: Path) -> Path | None:
+    """The most recently saved `.blend` under the bundle's `candidate/` folder."""
+    folder = bundle / "candidate"
+    found = [p for p in folder.rglob("*.blend") if p.is_file()] if folder.is_dir() else []
+    return max(found, key=lambda p: p.stat().st_mtime_ns) if found else None
+
+
+def _packet_for(review_root: Path, build: str, stage: str, source_sha: str) -> Path | None:
+    """The newest prepared `stage` packet of `build`, when it was made from `source_sha`."""
+    from forge.review_flow import _latest_packet
+    try:
+        packet = _latest_packet(review_root, build, stage)
+        manifest = json.loads((packet / "manifest.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    return packet if (manifest.get("source_sha256") or "").upper() == source_sha else None
+
+
+def _packet_verdict(packet: Path, stage: str) -> str | None:
+    """The verdict of the critique recorded against the packet as it stands, if any."""
+    from forge.review_flow import _critique_name
+    from forge.review_gate import digest
+    try:
+        record = json.loads((packet / _critique_name(stage)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    current = record.get("manifest_sha256") == digest(packet / "manifest.json")
+    return record.get("verdict") if current else None
+
+
+def _receipt(build: str, spec, item: bool, accepted: str | None) -> tuple[bool, str, str]:
+    """Whether the build's output receipt is current, why not, and the command that renews it."""
+    if item:
+        from forge import item_review
+        result = item_review.receipt_status(build, spec, paths.out_dir())
+        command = f"forge render {build} --stage item"
+    else:
+        from forge.workflow import handoff
+        result = handoff(build, spec, paths.out_dir(), accepted)
+        command = f"forge run {build}"
+    reason = result.get("reason") or "the receipt no longer matches its sources or outputs"
+    return bool(result.get("current")), str(reason), command
+
+
+def next_step(build: str) -> dict:
+    """The next action for `build` and its command, read from state on disk only: the bundle's
+    brief and newest candidate, `review-state.json`, prepared review packets and the output
+    receipt. Writes nothing.
+
+    Order: escalation (six failed reviews or a spent critique cap), promotion of an accepted
+    candidate, a stale receipt of a promoted master, then the newest candidate's form review,
+    critique, revision, full review and owner acceptance."""
+    from forge import entities
+    from forge.review_flow import CRITIQUE_PASSES
+    from forge.sources import blend_sources, sha256
+    found = entities.find(build)
+    spec = getattr(entities.load(build), "SPEC", None)
+    item = spec is None
+    if item:
+        from forge import item_review
+        spec = item_review._spec(build)
+    bundle = found.bundle
+    row = _review_stage(build)
+    stage, rounds, cap = row["stage"], row["critique_rounds"] or {}, row["cap"]
+    result = {"build": found.id, "bundle": paths.display(bundle) if bundle else None,
+              "stage": stage, "critique_rounds": row["critique_rounds"], "cap": cap,
+              "failures": row["failures"], "candidate": None}
+
+    def step(action: str, reason: str, command: str | None = None) -> dict:
+        return {**result, "action": action, "reason": reason, "command": command}
+
+    if bundle is None:
+        return step("bundle", f"{build} is in no bundle; review and promotion need one")
+    if not (bundle / "brief.md").is_file():
+        return step("brief", f"write {paths.display(bundle / 'brief.md')} and have it approved "
+                    "before modelling")
+    if row["failures"] >= 6:
+        return step("escalate", f"{row['failures']} failed reviews recorded; stop and revisit "
+                    "the brief with the owner")
+    if rounds.get(stage, 0) >= cap:
+        return step("escalate", f"{stage} critique cap reached ({rounds[stage]}/{cap}) without "
+                    "present or approve with fixes; take the open findings to the owner, whose "
+                    "acceptance or recorded reset clears the cap")
+    pins = {source.expected_sha256.upper() for source in blend_sources(spec.source)}
+    accepted = (row["accepted"] or {}).get("source_sha256")
+    accepted = accepted.upper() if accepted else None
+    promoted = bool(accepted) and (stage == "promoted" or accepted in pins)
+    if accepted and not promoted:
+        return step("promote", "the accepted candidate has not replaced the master yet",
+                    f"forge promote {build}")
+    candidate = _latest_candidate(bundle)
+    source_sha = sha256(candidate).upper() if candidate else None
+    result["candidate"] = paths.display(candidate) if candidate else None
+    if promoted:
+        current, why, command = _receipt(build, spec, item, accepted)
+        if not current:
+            return step("run", f"the promoted master's outputs are stale: {why}", command)
+        if candidate is None or source_sha in pins:
+            return step("up-to-date", "promoted, and its receipt is current")
+    if candidate is None:
+        return step("author", f"save a candidate .blend in "
+                    f"{paths.display(bundle / 'candidate')} (a copy of the master for a "
+                    "revision), then run its form review")
+    if source_sha in pins:
+        return step("author", "the newest candidate is the pinned master; save the revision "
+                    "as a new candidate .blend in the candidate folder, then run its form review")
+    review_stage = "full" if stage == "full" else "form"
+    review = (f'forge review {build} --source "{candidate}"'
+              + (" --form" if review_stage == "form" else ""))
+    if ((row["last_failed"] or {}).get("source") or "").upper() == source_sha:
+        return step("revise", "the last review of this candidate failed its checks; fix the "
+                    "findings, save the candidate and review it again", review)
+    root = (paths.out_dir(build if item else spec.id) / "review").resolve()
+    packet = _packet_for(root, build, review_stage, source_sha)
+    if packet is None:
+        return step(f"{review_stage}-review",
+                    f"the newest candidate has no prepared {review_stage} review packet", review)
+    verdict = _packet_verdict(packet, review_stage)
+    if verdict is None:
+        return step("critique", f"an independent critic reviews the {review_stage} packet "
+                    f"{paths.display(packet)}; record its critique against that packet",
+                    f'forge review {build} --critique <critique.json> --packet "{packet}"')
+    if verdict in CRITIQUE_PASSES:
+        return step("owner-acceptance", f"critique verdict {verdict}; the owner looks at the "
+                    "packet's board and accepts it",
+                    f'forge review {build} --accept-owner --packet "{packet}"')
+    return step("revise", f"{review_stage} critique verdict {verdict} (round "
+                f"{rounds.get(review_stage, 0)}/{cap}); revise the candidate, save it and "
+                "review it again", review)
+
+
+def cmd_next(args: argparse.Namespace) -> int:
+    from forge import entities
+    try:
+        result = next_step(args.build)
+    except (entities.UnknownBuild, ValueError, paths.NoBundle) as exc:
+        print(f"forge next: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0
+    print(f"build: {result['build']}")
+    print(_stage_line(result))
+    print(f"next: {result['action']}: {result['reason']}")
+    if result["command"]:
+        print(f"  {result['command']}")
+    return 0
+
+
+def cmd_capture(args: argparse.Namespace) -> int:
+    from forge.promote import cmd_capture as run
+    return run(args)
+
+
+def cmd_library(args: argparse.Namespace) -> int:
+    from forge import library_assets
+    return library_assets.cmd_library(args)
 
 
 def cmd_promote(args: argparse.Namespace) -> int:
     from forge.review_flow import promote
     print(json.dumps(promote(args.build), indent=2))
     return 0
+
+
+def _migrate_module():
+    import importlib.util
+    cached = sys.modules.get("migrate_v3")
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(
+        "migrate_v3", Path(__file__).resolve().with_name("migrate_v3.py"))
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["migrate_v3"] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop("migrate_v3", None)
+        raise
+    return module
+
+
+def cmd_convert_to_blend(args: argparse.Namespace) -> int:
+    from forge import convert
+    return convert.cmd_convert_to_blend(args)
+
+
+def cmd_migrate(args: argparse.Namespace) -> int:
+    return _migrate_module().cmd_migrate(args)
 
 
 # --------------------------------------------------------------------------------- main
@@ -878,10 +1265,14 @@ def parser() -> argparse.ArgumentParser:
                "review data, a standard-scene master and a pinned declaration")
     new.add_argument("build", help="the build id, such as clay-kiln")
     new.add_argument("--project", help="the content project folder the bundle goes in")
-    new.add_argument("--class", dest="render_class", choices=("building", "item"),
-                     default="building", help="building, the default, or item: an item icon "
-                     "and its belt pictures (forge.item); an item takes no footprint")
-    new.add_argument("--tiles", type=_tiles, help="footprint, WxD tiles; required for a building")
+    new.add_argument("--class", dest="render_class", choices=NEW_CLASSES,
+                     default="building", help="the template: building, the default, viewed "
+                     "through Khronos PBR Neutral; item, an item icon and its belt pictures in "
+                     "the item studio (forge.item); resource, an 8x8 ore sheet's Clusters and 64 "
+                     "cells (forge.resource); belt, flora or robot on the standard rig. item and "
+                     "resource take no footprint")
+    new.add_argument("--tiles", type=_tiles, help="footprint, WxD tiles; required for a building, "
+                     "belt, flora or robot")
     new.add_argument("--height", type=float, default=1.0, help="model height in tiles")
     new.add_argument("--views", choices=("fixed", "cardinal"), default="fixed")
     new.add_argument("--authorization", help="who approved cardinal views or replace mode")
@@ -897,7 +1288,8 @@ def parser() -> argparse.ArgumentParser:
     find = verb("find", cmd_find, "find an existing recipe, part, material or build to start "
                 "from, ranked by applicability; --assets searches parts and materials only; "
                 "--recipes search|show|list|check works on the recipe corpus; --materials lists "
-                "the material library")
+                "the material library; --project <id> or --build <id> lists that project's "
+                "material library classes first, with the call a build writes")
     find.add_argument("query", nargs="*")
 
     scene = verb("scene", cmd_scene, "the standard scene and the live Blender session: "
@@ -905,12 +1297,16 @@ def parser() -> argparse.ArgumentParser:
                  "check <build> compares each view's rigged scene with the scene standard; "
                  "gui starts a visible Blender with the MCP add-on; health [--source <file>], "
                  "reload <build>, code <file> and shot <png> act on the live session; "
+                 "swap <object> --from <file.blend|mesh> replaces an object's mesh in place, "
+                 "keeping its transform, modifiers and materials; import-mesh <glb|obj|fbx> "
+                 "--tiles W [--decimate N] [--fill-holes] imports, normalizes and inspects a mesh; "
                  "lease [--label <name>] prints another port for an agent's own Blender "
                  "(FORGE_MCP_PORT), release <port> [--discard] closes its Blender and frees it, "
                  "and reap ends Forge-started Blenders that have hung for an hour",
                  content=False)
     scene.add_argument("action", choices=("standard", "check", "gui", "health", "reload", "code",
-                                          "shot", "lease", "release", "reap"))
+                                          "shot", "swap", "import-mesh", "lease", "release",
+                                          "reap"))
     scene.add_argument("rest", nargs=argparse.REMAINDER)
 
     inspect = verb("inspect", cmd_inspect, "summarize a saved .blend: objects, materials, "
@@ -993,8 +1389,22 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument("--form", action="store_true",
                         help="with --source: prepare an independent form critique packet")
 
+    capture = verb("capture", cmd_capture,
+                   "capture the latest review packet's approval preview: in-game day/night GIFs, "
+                   "or mode blender")
+    from forge.promote import capture_arguments
+    capture_arguments(capture)
+
     promote = verb("promote", cmd_promote, "replace the master with the accepted candidate")
     promote.add_argument("build")
+
+    from forge import convert
+    convert.convert_arguments(verb(
+        "convert-to-blend", cmd_convert_to_blend,
+        "convert a procedural build to a pinned .blend master on exact render parity"))
+    _migrate_module().migrate_arguments(verb(
+        "migrate", cmd_migrate,
+        "bundle migration; --wave 1 cleans promoted bundles (dry run unless --apply)"))
 
     status = verb("status", cmd_status, "source pins, accepted review, location and handoff freshness")
     status.add_argument("build")
@@ -1015,6 +1425,25 @@ def parser() -> argparse.ArgumentParser:
                         help="with new: read the tilt from this .blend's active scene camera, "
                              "which must be orthographic with no yaw or roll")
     camera.add_argument("--note", help="with new: the profile's note")
+
+    step = verb("next", cmd_next, "the next action for a build and its command, read from its "
+                "brief, newest candidate, review state, review packets and receipt; writes "
+                "nothing")
+    step.add_argument("build")
+    step.add_argument("--json", action="store_true", help="print the result as JSON")
+
+    ingame = verb("ingame", cmd_ingame, "capture a project's runtime in an isolated Factorio: "
+                  "loop (a machine's animation loop by day and night as a GIF), batch (several "
+                  "entities or states in one launch), connections (fluid connections in every "
+                  "facing), heat (heat pipes against vanilla's) or inserter (an inserter chain "
+                  "as a GIF); the rest of the line goes to that tool, such as run --project <id> "
+                  "--entity <name>", content=False)
+    ingame.add_argument("tool", choices=tuple(INGAME))
+    ingame.add_argument("rest", nargs=argparse.REMAINDER)
+
+    library = verb("library", cmd_library, "the .blend model and material libraries: list, index, "
+                   "append, build-materials")
+    library.add_argument("rest", nargs=argparse.REMAINDER)
     return top
 
 

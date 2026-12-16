@@ -335,7 +335,7 @@ def metal(
     # that is why it is a parameter now. A cavity is AO-driven, so an explicit
     # colour here lands only on genuinely occluded pixels -- it moves the
     # sprite's hue distribution and its p5 without touching a crest, an area
-    # share or a silhouette. `skills/forge/references/building-doctrine.md`
+    # share or a silhouette. `skills/forge/references/model-buildings.md`
     # § Lighting asks for "ambient with colour in it"; before this the shadows
     # could only ever be the base hue
     # multiplied down, so every material in a building came out the same hue by
@@ -477,7 +477,7 @@ def matte(m, level: float = 0.06):
     """Set a material's specular reflectance. Returns the material.
 
     **On a matte tier the SHEEN is the midtone, not the albedo** — the rule and
-    its measurement are `references/modelling-materials-tone.md § On a matte tier`. Principled
+    its measurement are `references/model-materials.md § Tone and albedo`. Principled
     defaults `Specular IOR Level` to 0.5, a 4% white reflection sitting on top
     of whatever base colour is set, and a big dielectric plane facing the key is
     mostly that. Measured on a covered canal: albedo scaled to 0.03 of the
@@ -1002,7 +1002,7 @@ def palm_boards(name: str, base_color, *, board: float = 0.158,
 
     **Written to replace `mat.timber` on a set of mud-brick gatehouses**, whose wood
     the user rejected outright on 2026-08-06 ("the wood texture is disgusting").
-    The diagnosis is `references/modelling-materials.md § Texture has a frequency ceiling`
+    The diagnosis is `references/model-materials.md § Frequency ceiling`
     and it is not a matter of taste: `timber` was called at `grain=38` and
     `saw=8` on sheets that ship at 32 px/tile, so the grain ran at **0.84
     shipped pixels** and the saw marks at 4. Everything below a pixel averages
@@ -1715,7 +1715,7 @@ def mud_plaster(name: str, base_color, silt_color, *, scale: float = 3.4,
     offers the light two orientations — a +Z roof and a set of −Y walls — and
     the fill closes most of the gap between them, so the render alone gives one
     flat mass (42/104/118 measured on the culvert's first cut). So the range
-    that `skills/forge/references/building-doctrine.md` § What the band teaches
+    that `skills/forge/references/model-buildings.md` § What the band teaches
     asks for lives in the material: a bleached patch well above the body, a
     wet-silt cavity well below it, and relief coarse enough (`meso`, never
     `micro`) to survive the downsample.
@@ -2256,13 +2256,13 @@ def sector_swap(m, *, axis: str = "y", angle_deg: float = 0.0,
 #
 # Promoted from an overseer's post build (revs 3.4-3.5, the user-approved
 # exemplar) on its SECOND consumer, a reed boat build, per
-# `references/reuse-workflow.md`. The two build-local bodies were 90% identical
+# `references/model-workflow.md`. The two build-local bodies were 90% identical
 # -- one read `TexCoord.Object -> Mapping` with BOX projection, the other
 # `TexCoord.UV` flat -- so they promote as ONE private builder with two public
 # faces rather than as two copies moved sideways.
 #
 # When to reach for a photo at all, the licence rules and the palette-retarget
-# discipline are `references/image-textures.md`; this module owns only the node
+# discipline are `references/model-materials.md`; this module owns only the node
 # graph it describes.
 # --------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ test suite, and a UV rule nobody can test is a rule that drifts. `forge/bl/bm.py
 holds the bmesh plumbing and calls in here for every number.
 
 Two parameterisations live here, one per mechanism in
-`skills/forge/references/image-textures.md`:
+`skills/forge/references/model-materials.md`:
 
 * `sweep_uvs` + `ring_cap_uv` -- a lofted tube on a **curving** path
   (`bm.loft_shells(uv_scale=...)`);

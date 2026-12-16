@@ -9,7 +9,7 @@ invisible to the camera, yet still rendering. `reach` refuses a cast shadow whos
 passes the derived shadow frame on any side, and notes a caster taller than `model_height`.
 Both run on every view and, for `reach`, on every frame the shadow pass ships. A build with no shadow pass prints
 NO_SHADOW_PASS and exits 0. Method and tolerances are in `forge/shadow_source.py`; the
-rules are `projection-sun.md § What the source casts`.
+rules are `render-projection.md § What the source casts`.
 
 Geometry only: no render, no GPU and no rig, so this runs before the first render.
 """

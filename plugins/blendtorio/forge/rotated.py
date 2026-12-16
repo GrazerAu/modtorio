@@ -450,6 +450,14 @@ class RotatedSpec:
                    the game reads whole. The packer leaves the others empty, so
                    the layout holds. A pass it does not name renders every
                    cell. Stored as sorted pairs, so the spec stays hashable.
+    couples        rolling stock. The engine spaces coupled wagons a full screen
+                   tile per tile of track at every heading, while the camera
+                   foreshortens the model's length by `length_stretch`'s
+                   inverse, so north-south stock draws short with gaps
+                   between wagons. Each yaw renders the art stretched along
+                   its own length by `length_stretch(yaw)`, under the pivot,
+                   so the cross-section stays rigid and the default
+                   `apply_projection` still turns each frame onto the track.
     """
 
     id: str
@@ -469,6 +477,7 @@ class RotatedSpec:
     source_frame_range: tuple[int, int] | None = None
     cycle_travel_tiles: float | None = None
     cells: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] | None = None
+    couples: bool = False
     # The build's camera profile, which `forge.entities.load` stores here from the build id
     # (`forge.cameras`); None for a spec made outside a build module, which renders as vanilla-45.
     camera: Camera | None = field(default=None, kw_only=True)
@@ -487,6 +496,14 @@ class RotatedSpec:
 
     def is_animated(self) -> bool:
         return self.time_frames > 1
+
+    def length_stretch(self, yaw_deg: float) -> float:
+        """Scale along the model's own y at `yaw_deg` that draws its length one screen tile
+        per tile: 1 / |(sin yaw, ground_squash * cos yaw)|. 1 unless `couples`."""
+        if not self.couples:
+            return 1.0
+        t = radians(yaw_deg)
+        return 1.0 / hypot(sin(t), self.projection.ground_squash * cos(t))
 
     def yaws(self) -> tuple[float, ...]:
         return yaws(self.directions, self.counterclockwise)
@@ -554,7 +571,8 @@ def _half_extents(spec: RotatedSpec, yaw_deg: float) -> tuple[float, float]:
     envelope below is the exact envelope of the sampled yaws rather than a
     bound on it.
     """
-    a, b = spec.hull_tiles[0] / 2.0, spec.hull_tiles[1] / 2.0
+    a = spec.hull_tiles[0] / 2.0
+    b = spec.hull_tiles[1] / 2.0 * spec.length_stretch(yaw_deg)
     t = radians(yaw_deg)
     c, s = abs(cos(t)), abs(sin(t))
     return (a * c + b * s, a * s + b * c)
@@ -686,6 +704,8 @@ def frame_stamp(frame: RotatedFrame, spec: RotatedSpec | None = None) -> dict:
         "centre": [frame.u_centre, frame.v_centre],
         "sun": sunmod.pass_sun(frame.pass_name, sun=sunmod.of(spec)),
     }
+    if spec is not None and spec.couples:
+        stamp["couples"] = True
     if spec is not None and spec.is_animated():
         stamp["time"] = {
             "frames": spec.time_frames,
@@ -1079,11 +1099,15 @@ def envelope_overruns(radius: float, z0: float, z1: float, spec: RotatedSpec,
     it occupy three tiles of beam is a gameplay change smuggled in as a render
     fix.
 
+    A `couples` spec stretches the art along its length per yaw, so the radius
+    no longer bounds it; `coupled_overruns` checks its plan points instead and
+    this function keeps only the z checks for it.
+
     Returns a list of human-readable overruns, empty when the art fits.
     """
     box_r = hypot(spec.hull_tiles[0] / 2.0, spec.hull_tiles[1] / 2.0)
     over = []
-    if radius > box_r + tol:
+    if radius > box_r + tol and not spec.couples:
         over.append(f"circumscribing radius {radius:.4f} against the declared "
                     f"box's {box_r:.4f} tiles")
     if z1 > spec.model_height + tol:
@@ -1093,3 +1117,53 @@ def envelope_overruns(radius: float, z0: float, z1: float, spec: RotatedSpec,
         over.append(f"z min {z0:+.4f} against model_floor "
                     f"{spec.model_floor:+.4f}")
     return over
+
+
+def coupled_overruns(points: list[tuple[float, float]], spec: RotatedSpec,
+                     *, tol: float = 1e-6) -> list[str]:
+    """Does a `couples` spec's art, stretched along its length at each yaw, escape the envelope?
+
+    `points` are the art's plan (x, y) points in canonical tiles; their convex hull is enough.
+    Each yaw stretches y by `length_stretch`, turns the points, and compares their ground
+    extents with the hull envelope's ground extents (its v range less the declared height and
+    floor terms), so overhanging art is judged where it actually draws.
+    """
+    env = hull_envelope(spec)
+    p = spec.projection
+    g_lo = env.v_min - spec.model_floor * p.height_squash
+    g_hi = env.v_max - spec.model_height * p.height_squash
+    worst = {}
+    for yaw in spec.yaws():
+        k = spec.length_stretch(yaw)
+        t = radians(yaw)
+        c, s_ = cos(t), sin(t)
+        for x, y in points:
+            yy = y * k
+            u = x * c - yy * s_
+            v = (x * s_ + yy * c) * p.ground_squash
+            for name, amount in (("u min", env.u_min - u), ("u max", u - env.u_max),
+                                 ("ground v min", g_lo - v), ("ground v max", v - g_hi)):
+                if amount > tol and amount > worst.get(name, (0.0,))[0]:
+                    worst[name] = (amount, yaw)
+    return [f"{name} overruns by {amount:.4f} tiles at yaw {yaw:+.2f}"
+            for name, (amount, yaw) in sorted(worst.items())]
+
+
+def convex_hull(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Andrew's monotone chain over sorted, distinct (x, y) points; counter-clockwise."""
+    if len(points) <= 2:
+        return list(points)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in points:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(points):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]

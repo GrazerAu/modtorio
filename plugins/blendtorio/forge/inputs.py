@@ -1,7 +1,7 @@
 """Render inputs: the files a build's render reads, found statically.
 
 `forge.workflow` hashes these into the render fingerprint, and `run.py` checks inside Blender
-that the prepared scene read no library file outside them. This module imports nothing that
+that the prepared scene read no file outside them. This module imports nothing that
 Blender's Python lacks (no Pillow), so both can use it.
 """
 
@@ -13,7 +13,7 @@ import re
 
 from . import entities, paths
 from .contract import EntitySpec
-from .sources import paths as source_paths, validate as validate_source
+from .sources import paths as source_paths, sha256, validate as validate_source
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL_LITERAL = re.compile(r"['\"]([^'\"]+\.(?:blend|png|jpg|jpeg|tif|tiff|exr|hdr|ttf|otf))['\"]", re.I)
@@ -297,9 +297,73 @@ def evidence_names(build: str) -> tuple[str, ...]:
     return tuple(n for n in names if isinstance(n, str)) if isinstance(names, list) else ()
 
 
+DEPS_SUFFIX = ".deps.json"
+DEPS_SCHEMA = 1
+"""`<stem>.deps.json` beside a `.blend`: the files the saved file reads from outside itself, as
+`forge validate` found them in Blender (`forge.library_assets.write_blend_deps`):
+`{"schema", "blend", "blend_sha256", "images": [...], "libraries": [...]}`, each path relative
+to the `.blend`'s folder. System Python cannot open a `.blend`, so this record is how the render
+fingerprint learns of an unpacked texture a master reads."""
+
+
+class DepsMismatch(RuntimeError):
+    """A `<stem>.deps.json` that no longer describes its `.blend`: the file changed after
+    `forge validate` recorded what it reads, so the fingerprint would miss a texture it adds."""
+
+
+def deps_path(blend: Path) -> Path:
+    """Where `blend`'s dependency record lives: `<stem>.deps.json` beside it."""
+    blend = Path(blend)
+    return blend.with_name(blend.stem + DEPS_SUFFIX)
+
+
+def blend_deps(blend: Path, *, build: str | None = None) -> tuple[list[Path], list[str]]:
+    """`(files, problems)` from `blend`'s `<stem>.deps.json`: every image and linked library it
+    records, resolved against the `.blend`'s folder. No record is no files and no problem (a
+    master with packed or no textures, or one `forge validate` has not inspected yet).
+
+    Raises `DepsMismatch` when the record's `blend_sha256` is not the `.blend`'s current digest,
+    or the record cannot be read: a saved file that gained a texture after the record was
+    written would otherwise render from a file the fingerprint does not hash."""
+    blend = Path(blend)
+    record = deps_path(blend)
+    if not record.is_file() or not blend.is_file():
+        return [], []
+    refresh = (f"run `python scripts/forge.py validate {build}`" if build
+               else "run `forge validate` on the build") + " to record it again"
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DepsMismatch(f"{paths.display(record)} is unreadable ({exc}); {refresh}") from exc
+    if not isinstance(data, dict) or data.get("schema") != DEPS_SCHEMA:
+        raise DepsMismatch(f"{paths.display(record)} is not a schema-{DEPS_SCHEMA} dependency "
+                           f"record; {refresh}")
+    recorded = str(data.get("blend_sha256") or "").upper()
+    actual = sha256(blend)
+    if recorded != actual:
+        raise DepsMismatch(
+            f"{paths.display(record)} was recorded for {blend.name} at {recorded[:12] or '?'}, "
+            f"but the file is now {actual[:12]}: it changed after its texture dependencies were "
+            f"recorded, so the render fingerprint could miss a texture it reads; {refresh}")
+    files: list[Path] = []
+    problems: list[str] = []
+    for key in ("images", "libraries"):
+        listed = data.get(key, [])
+        if not isinstance(listed, list) or not all(isinstance(p, str) and p for p in listed):
+            raise DepsMismatch(f"{paths.display(record)} {key} must be a list of paths; {refresh}")
+        for item in listed:
+            path = (blend.parent / item).resolve()
+            if not path.is_file():
+                problems.append(f"{paths.display(record)}: recorded {key[:-1]} missing: {item}")
+            files.append(path)
+    return files, problems
+
+
 def render_inputs(build: str, spec: EntitySpec) -> tuple[list[Path], list[str]]:
     """`(files, problems)`: every file the render fingerprint hashes, and input warnings. The
-    stills the review writes (`evidence_names`) are outputs, not untracked inputs."""
+    stills the review writes (`evidence_names`) are outputs, not untracked inputs. Each saved
+    `.blend` source adds the images and libraries its `<stem>.deps.json` records (`blend_deps`,
+    which raises `DepsMismatch` for a record of another version of the file)."""
     sources = build_sources(build)
     root = entities.source_root(build)
     core = [ROOT.joinpath(*name.split("/")) for name in CORE]
@@ -307,9 +371,14 @@ def render_inputs(build: str, spec: EntitySpec) -> tuple[list[Path], list[str]]:
     textures = texture_inputs(sources + modules)
     externals, problems = external_inputs(spec, sources, root, known=textures,
                                           generated=evidence_names(build))
+    recorded: list[Path] = []
+    for blend in source_paths(spec.source, root):
+        files, missing = blend_deps(blend, build=build)
+        recorded += files
+        problems += missing
     files = list(dict.fromkeys(p.resolve() for p in sources + core + modules
                                + library_inputs(modules, root) + material_inputs(modules)
-                               + textures + externals))
+                               + textures + externals + recorded))
     return files, problems
 
 
@@ -324,16 +393,18 @@ def scene_reads(images, libraries, abspath) -> list[Path]:
     return reads + [Path(abspath(library.filepath)) for library in libraries]
 
 
+LIBRARY_DIR = "_library"
+"""A content root's asset library folder: `<content>/_library/` and `<content>/<project>/_library/`
+(`forge.library_assets`). The leading underscore keeps it from reading as a project."""
+
+
 def unfingerprinted(build: str, spec: EntitySpec, reads: list[Path]) -> list[Path]:
-    """Library and texture-set files among `reads` (what a prepared scene loaded) that the
-    fingerprint misses."""
-    bases = [paths.library_dir().resolve()]
-    try:
-        bases.append(paths.textures_dir().resolve())
-    except paths.ContentRootError:
-        pass
-    files = set(render_inputs(build, spec)[0])
-    missing = {p.resolve() for p in reads
-               if any(p.resolve().is_relative_to(base) for base in bases)
-               and p.resolve() not in files}
-    return sorted(missing)
+    """The files among `reads` (what a prepared scene loaded) that the fingerprint misses,
+    wherever they are: a library or texture-set file, and as much a texture beside the master,
+    which only its `<stem>.deps.json` (`forge validate`) or a declared external input puts in the
+    fingerprint. A read whose file is missing counts too: the file could appear later and change
+    the render without changing the fingerprint. Raises `DepsMismatch` as `render_inputs` does."""
+    loaded = {p.resolve() for p in reads}
+    if not loaded:
+        return []
+    return sorted(loaded - set(render_inputs(build, spec)[0]))

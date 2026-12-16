@@ -26,22 +26,28 @@ sys.path.insert(0, str(ROOT))
 from forge import style  # noqa: E402
 
 
-def _print_band(name: str, asset_class: str) -> None:
-    band = style.band(name, asset_class)
-    print(f"  band [{asset_class}]")
-    for key in ("median", "p5", "p95", "saturation", "hot_saturated",
-                "height_over_footprint", "overhang_tile_rows", "overhang_span"):
+def _print_rows(band: dict, indent: str) -> None:
+    for key in style.BAND_VALUES:
         if key not in band:
             continue
         bounds = band[key]
         if bounds is None:
             note = band.get(f"{key}_note", "not measured")
-            print(f"    {key:22s} -- {note}")
+            print(f"{indent}{key:22s} -- {note}")
             continue
         lo, hi = bounds
         lo_s = "-inf" if lo is None else f"{lo:g}"
         hi_s = "+inf" if hi is None else f"{hi:g}"
-        print(f"    {key:22s} {lo_s} .. {hi_s}")
+        print(f"{indent}{key:22s} {lo_s} .. {hi_s}")
+
+
+def _print_band(name: str, asset_class: str) -> None:
+    band = style.band(name, asset_class)
+    print(f"  band [{asset_class}]")
+    _print_rows(band, "    ")
+    for part, rows in style.entries(band.get("parts", {})).items():
+        print(f"    part {part}, on the {rows['pass']} pass")
+        _print_rows(rows, "      ")
     if band.get("note"):
         print(f"    note: {band['note']}")
     print(f"    source: {band.get('source', '?')}")
@@ -89,7 +95,8 @@ def cmd_band(args: argparse.Namespace) -> int:
     _print_band(args.consumer, args.asset_class)
     for row in style.vanilla_reference(args.consumer, args.asset_class):
         hot = row.get("hot_saturated")
-        print(f"    vanilla  {row['entity']:22s} {row['median']:6.1f} "
+        label = f"{row['entity']} {row['part']}" if "part" in row else row["entity"]
+        print(f"    vanilla  {label:22s} {row['median']:6.1f} "
               f"{row['p5']:5.1f} {row['p95']:6.1f} {row['saturation']:7.3f} "
               f"{'--' if hot is None else f'{hot:.4f}':>7s}")
     return 0

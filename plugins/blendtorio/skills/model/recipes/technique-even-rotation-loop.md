@@ -19,7 +19,7 @@ APPLIES WHEN
 
 DO NOT APPLY
 : To a machine that gathers speed between bites. `bm.spin_driver(bites=, amp=)` keys that surge;
-  [gearing drive](../../forge/references/gearing-drive.md) says when a train needs it.
+  [gearing drive](../../forge/references/model-mechanisms.md) says when a train needs it.
 : To a part that starts, stops or reverses inside the loop. Key it with `bm.key_channel`, one
   value a frame.
 
@@ -34,7 +34,7 @@ DO NOT APPLY
 3. In the prototype, choose `animation_speed` so that each frame shows for a whole number of
    ticks. A crafting machine draws `animation_speed` times `animation_progress` (default 0.5)
    times its crafting speed frames a tick
-   ([loop length](../../forge/references/machine-anatomy.md#loop-length)); other entity types
+   ([loop length](../../forge/references/model-mechanisms.md#loop-length)); other entity types
    draw `animation_speed` frames a tick. That rate must be 1 divided by a whole number.
 
 ## FAILURE MODES

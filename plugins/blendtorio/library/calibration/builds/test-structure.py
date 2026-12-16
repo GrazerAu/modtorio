@@ -10,7 +10,7 @@ a model that overruns its fixed frame, an entry piece packed into the exit row.
 **It must never ship.** Real structure art needs an approved
 brief first (`skills/forge/CORPUS.md § Stage 0`), and the contract facts an
 underground-belt or splitter brief carries live in
-`skills/forge/references/structures-frame.md`.
+`skills/forge/references/class-belts-structures.md`.
 
 What it demonstrates, and each is a rule a real build inherits
 --------------------------------------------------------------
@@ -53,7 +53,7 @@ from forge.structure import (
 # Vanilla's underground-belt structure cell is 192x192 px at scale 0.5, which is
 # 192/64 = 3.0 tiles of camera plane; at the standard 64 px/tile the cell is the
 # same 192 px and the sheet 768x768. Derivation and evidence:
-# `references/structures-frame.md`. Nothing here is measured off a render.
+# `references/class-belts-structures.md`. Nothing here is measured off a render.
 FRAME_TILES = (3.0, 3.0)
 
 STRUCTURE = StructureSpec(

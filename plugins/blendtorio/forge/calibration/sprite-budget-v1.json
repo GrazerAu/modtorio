@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "status": "provisional",
-  "factorio_version": "2.1",
+  "status": "Rates and the per-frame trim and padding measured on Factorio 2.1.25 at high-quality compression by a sprite VRAM probe; thresholds not enforced.",
+  "factorio_version": "2.1.25",
   "texture_compression": "high-quality",
   "metric": "estimated_hq_compressed_source_bytes",
   "bytes_per_pixel": {
@@ -16,5 +16,5 @@
     "redesign": 24
   },
   "enforced": false,
-  "uncertainty": "Factorio atlas diagnostics have not yet calibrated this source model."
+  "uncertainty": "Colour 1.5 and shadow 0.5 B/px, the 4 px edge trim and ceil4(w + 2) x ceil4(h + 2) padding are measured on 2.1.25 (sprite VRAM probe sections 1, 3 and 4). Atlas packing is not modelled: measured -8% to +14% of the padded figure. Texture streaming, other quality settings and mipmaps are not measured."
 }

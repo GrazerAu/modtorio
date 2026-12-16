@@ -83,12 +83,13 @@ LAYOUTS: dict[str, list[tuple[str, int, int]]] = {
     # There is no tee row. `belt_animation_set` is four straights, eight curves
     # and eight starts/ends, and none of them is a junction.
     #
-    # But a side-loading belt DOES draw its `ending_*` patch -- verified in game
-    # on 2026-08-05, two belts side-loading a main line from north and south,
-    # both patches plainly visible overlapping the main line. So the joining
-    # tile draws its straight AND an ending patch over the main line's flank,
-    # and that patch is the only art a tee will ever have. These layouts show
-    # the straights alone, which is the pessimistic case.
+    # But a side-loading belt DOES draw its `ending_*` patch, from a straight or
+    # a curve -- verified in game on 2026-08-05 (two straights, from north and
+    # south) and 2026-12-02 (a `west_to_north` curve), each patch plainly visible
+    # overlapping the main line. So the joining tile draws its own row AND an
+    # ending patch over the main line's flank, and that patch is the only art a
+    # tee will ever have. Every layout here draws it; without it the tee shows
+    # the strip of ground the patch covers and no mouth.
     #
     # There are FOUR of these and they are not the same picture. The joining
     # tile is nearer than the main line when the side line arrives from the
@@ -102,15 +103,18 @@ LAYOUTS: dict[str, list[tuple[str, int, int]]] = {
                        ("south", 0, 2), ("south", 0, 1),
                        ("ending_south", 0, 0, 1)],
     "tee_from_west": [("north", 0, -1), ("north", 0, 0), ("north", 0, 1),
-                      ("east", -2, 0), ("east", -1, 0)],
+                      ("east", -2, 0), ("east", -1, 0),
+                      ("ending_east", 0, 0, 1)],
     "tee_from_east": [("north", 0, -1), ("north", 0, 0), ("north", 0, 1),
-                      ("west", 2, 0), ("west", 1, 0)],
+                      ("west", 2, 0), ("west", 1, 0),
+                      ("ending_west", 0, 0, 1)],
     # The same merge arriving on a curve: the side line runs east one tile south
     # of the main line and turns north into it. The joining tile is a plain
     # `west_to_north` -- again, no junction art exists.
     "tee_curve": [("east", -1, 0), ("east", 0, 0), ("east", 1, 0),
                   ("east", -2, -1), ("east", -1, -1),
-                  ("west_to_north", 0, -1)],
+                  ("west_to_north", 0, -1),
+                  ("ending_north", 0, 0, 1)],
 }
 
 
@@ -190,11 +194,14 @@ def compose(bspec, outdir: Path, tiles, frame: int, shadow: bool = True):
             # it, because the raw frame carries the seam-edge extension.
             import numpy as np
 
-            from forge.sheet import clip_belt_to_band
-            raw = Image.open(outdir / bspec.id / "belt" / direction / "base"
-                             / f"{frame:04d}.png").convert("RGBA")
-            return Image.fromarray(
-                clip_belt_to_band(np.array(raw), bspec, direction), "RGBA")
+            from forge.sheet import clip_belt_frame
+
+            def raw(d: str):
+                return np.array(Image.open(outdir / bspec.id / "belt" / d / "base"
+                                           / f"{frame:04d}.png").convert("RGBA"))
+            run = direction[len("ending_"):] if direction.startswith("ending_") else None
+            return Image.fromarray(clip_belt_frame(
+                raw(direction), bspec, direction, raw(run) if run else None), "RGBA")
         row = beltmod.row_of(direction)
         return sheet.crop((frame * g.frame_px, row * g.frame_px,
                            (frame + 1) * g.frame_px, (row + 1) * g.frame_px))

@@ -11,4 +11,4 @@ Python interpreters:
 So this module imports nothing eagerly. Ask for what you need.
 """
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"

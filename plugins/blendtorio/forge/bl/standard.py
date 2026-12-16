@@ -3,7 +3,7 @@
 `setup(spec)` is the scene every pass renders from and every authoring session should see:
 `rig.apply` with the effective defaults, then `check`. `snapshot` records the evaluated scene
 in the form `forge.scene.problems` compares, so parents, constraints and drivers count, not the
-values a script asked for. `skills/forge/references/spec-scene.md` states the tiers.
+values a script asked for. `skills/forge/references/render-contract.md` states the tiers.
 """
 
 from __future__ import annotations

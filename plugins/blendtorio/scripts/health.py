@@ -10,10 +10,12 @@ anchor naming no heading, an evidence entry claiming a state whose promise it
 does not keep, a style number living outside its owner, a gate list restated in
 skill prose.
 
-**WARN** is a policy the repo has stated and not yet met. Today that is the ~12k
-reference ceiling, which six files exceed. Reporting it every run is the point;
-failing on it would block work Phase 7 has not finished, and pretending the
-ceiling does not exist would be worse than either.
+A skill file over 12,000 characters (C1), a reference-to-reference link, and a
+reference no job core links (C3) are errors too. Nothing is grandfathered.
+`scripts/publish_plugin.py` runs these checks and refuses on any error.
+
+**WARN** is a reference restating what an owner holds: a gate list or the style band
+in prose. It does not fail the run.
 """
 
 from __future__ import annotations
@@ -63,7 +65,7 @@ def main() -> int:
               "keep. A route that points nowhere still reads as checked.")
         return 1
     if warnings:
-        print("[health] warnings are stated policy not yet met, not defects. "
+        print("[health] warnings are references restating an owner's data. "
               "They do not fail the run.")
     return 0
 

@@ -18,7 +18,7 @@ APPLIES WHEN
 
 DO NOT APPLY
 : Smoke the engine draws from the prototype's own `smoke` sources. Fire and lamps: the glow pass
-  ([glow-and-emissive.md](../../forge/references/glow-and-emissive.md)).
+  ([model-glow.md](../../forge/references/model-glow.md)).
 
 ## PREFERRED METHOD
 
@@ -56,7 +56,7 @@ EXCEPTIONS
 VERIFY
 : The smoke frames at 4x: nothing clipped at the frame top, and frame N against frame 0. Then
   the building working in game at game speed, by day and by night
-  ([mod-handoff.md](../../forge/references/mod-handoff.md)).
+  ([render-output.md](../../forge/references/render-output.md)).
 
 PROMOTE
 : Move `steam()` into `forge/bl` when a second building renders steam.

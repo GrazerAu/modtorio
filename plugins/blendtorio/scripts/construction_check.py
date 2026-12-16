@@ -11,9 +11,10 @@ then the library) and judges the scene:
 * `construction`: every rendered part's `forge_part` tag (`forge.bl.parts.tags`) against the rules
   for its material and form: fastener kind, fastener count and spacing, sizes, and the contacts of
   straps, bands and bolts. Source integrity blocks the check whatever the overrides say: missing
-  or external dependencies, and the closed-solid topology of review.json `construction_parts` when
-  the build declares them. Untagged parts are unsupported coverage, printed with the
-  `UNSUPPORTED_COVERAGE` marker; the check then neither passes nor fails.
+  or external dependencies, and the closed-solid topology of review.json `construction_parts`, or
+  of the scene's default parts (`forge.construction.default_parts`) where the build declares none.
+  Untagged parts are unsupported coverage, printed with the `UNSUPPORTED_COVERAGE` marker; the
+  check then neither passes nor fails.
 * `mounting`: a low solid on the ground under most of the footprint or more than one tagged unit
   (`forge_unit`) fails under the default style and passes under a declared `mounting.bedplate`
   exception (`forge.mounting.check`). A low solid under at most one unit prints a `review:` line.
@@ -58,14 +59,15 @@ def integrity(build: str) -> dict:
         config = json.loads(paths.review_config(build).read_text(encoding="utf-8"))
     except (OSError, ValueError, entities.UnknownBuild, paths.NoBundle):
         config = {}
-    parts = config.get("construction_parts")
-    if parts:
-        try:
-            result = scene_construction.evaluate(parts)
-        except ValueError as e:
-            result = {"status": "FAIL", "measurements": {"failures": [str(e)]}}
-        out["construction_topology"] = {"status": result["status"],
-                                        "failures": result["measurements"].get("failures", [])}
+    # Always measured: without review.json `construction_parts` the scene's default parts
+    # (`forge.construction.default_parts`) are.
+    try:
+        result = scene_construction.evaluate(config.get("construction_parts"))
+    except ValueError as e:
+        result = {"status": "FAIL", "measurements": {"failures": [str(e)]}}
+    out["construction_topology"] = {"status": result["status"],
+                                    "failures": result["measurements"].get("failures", []),
+                                    "defaulted": result["measurements"].get("defaulted", False)}
     return out
 
 

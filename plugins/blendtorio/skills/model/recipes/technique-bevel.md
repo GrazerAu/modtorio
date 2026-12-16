@@ -71,7 +71,7 @@ AVOID BY DEFAULT
   context, selection and mode, which `blender -b` does not reliably supply.
 : A bevel wide enough to self-intersect on a thin member. **A thin member is all
   edge**, so an edge effect on one is a ratio, not an absolute — see
-  `../forge/references/modelling-materials-tone.md § An edge effect is a RATIO`.
+  `../forge/references/model-materials.md § An edge effect is a ratio`.
 
 EXCEPTIONS
 : A material whose real manufacturing leaves a sharp arris — a cut stone

@@ -9,7 +9,7 @@ five different ways in one session, four of them noisy. Correlation on raw
 strips locks onto geometry-pinned water (a meniscus against a dam is
 legitimately static) and reads a moving row as 0.00 px/frame; a mixed mask
 splits the difference and reads +1.96 against a true +4.0
-(`references/belts-surface.md § The two constraints buildings never have`). The method
+(`references/class-belts-structures.md § The two constraints buildings never have`). The method
 that settled it, checked in here so it is never re-derived inline:
 
 1. **Diff-image mask.** Mean |frame_{k+1} - frame_k| over the whole cycle picks

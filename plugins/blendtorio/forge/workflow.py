@@ -15,6 +15,7 @@ from .budget import absent, estimate, load_calibration
 from .contract import CONTRACT_VERSION, EntitySpec, geometry
 from .gates import blender
 from .hashing import content_bytes, file_sha256
+from .lights import RECEIVED
 from .sheet import filename_for, split_files
 from .sources import (
     blend_sources, paths as source_paths, select as select_source,
@@ -22,7 +23,8 @@ from .sources import (
 )
 from .views import output_names, resolve as resolve_views
 from .inputs import (  # noqa: F401  (re-exported: callers and tests use forge.workflow)
-    CORE, EXTERNAL_LITERAL, IMAGE_SUFFIXES, build_sources, external_inputs, import_closure,
+    CORE, EXTERNAL_LITERAL, IMAGE_SUFFIXES, DepsMismatch, build_sources, external_inputs,
+    import_closure,
     library_inputs, render_inputs, texture_inputs, unfingerprinted,
 )
 
@@ -86,6 +88,11 @@ def _source_manifest_valid(receipt: dict, spec: EntitySpec, root: Path | None = 
     )
 
 
+def _building_grade(build: str, spec: EntitySpec) -> dict | None:
+    from . import style
+    return style.building_grade_for_spec(spec, build=build)
+
+
 def render_fingerprint(build: str, spec: EntitySpec,
                        samples: int = 128) -> tuple[str, list[str]]:
     """The render inputs' identity: the build's own files, the engine and `_shared` modules it
@@ -105,6 +112,8 @@ def render_fingerprint(build: str, spec: EntitySpec,
             for p in files if p.is_file()
         },
     }
+    if (graded := _building_grade(build, spec)) is not None:
+        payload["building_grade"] = graded
     return _digest(payload), problems
 
 
@@ -119,6 +128,7 @@ def pack_fingerprint(render_hash: str, shadow_opacity: float,
         "sheet": _sha(ROOT / "forge" / "sheet.py"),
         "lua": _sha(ROOT / "forge" / "lua.py"),
         "split": _sha(ROOT / "forge" / "split.py"),
+        "carried_shadow": _sha(ROOT / "forge" / "carried_shadow.py"),
         "shipping_review": _sha(ROOT / "forge" / "composite.py"),
     })
 
@@ -132,6 +142,7 @@ def budget_fingerprint(calibration: dict) -> str:
         "metric": calibration["metric"],
         "thresholds": calibration["threshold_mib"],
         "implementation": _sha(ROOT / "forge" / "budget.py"),
+        "atlas": _sha(ROOT / "forge" / "atlas.py"),
     })
 
 
@@ -170,7 +181,7 @@ def icon_handoff_entry(spec: EntitySpec, sheets: list[Path]) -> dict:
 
     Forge renders an item icon only for a build that declares `ITEM`
     (`forge.item`), and does not know which consumer artifacts are bespoke or
-    exist at all (`skills/forge/references/mod-handoff.md`). Emitting an
+    exist at all (`skills/forge/references/render-output.md`). Emitting an
     icon-source view for every entity build would grow every build's contract
     with a camera and pass forge-render does not otherwise need, for a fact the
     consumer already computes from files on disk. Naming the two paths a
@@ -226,6 +237,10 @@ def raw_paths(spec: EntitySpec, out: Path) -> list[Path]:
                 continue
             paths.extend(base / name / f"{i:04d}.png"
                          for i in range(spec.frames_for(name)))
+        state = (metadata.get(direction, {}) if direction else metadata).get("mechanism", {})
+        if spec.carried_shadow is not None and (
+                not state.get("absent") or state.get("fully_transparent")):
+            paths.extend(base / RECEIVED / f"{i:04d}.png" for i in range(spec.frames_for(RECEIVED)))
     return paths
 
 
@@ -339,7 +354,13 @@ def plan(build: str, spec: EntitySpec, out: Path, shadow_opacity: float = 1.0,
          samples: int = 128) -> dict:
     calibration = load_calibration()
     budget = estimate(spec, calibration)
-    render_hash, input_problems = render_fingerprint(build, spec, samples)
+    errors = list(budget["errors"])
+    try:
+        render_hash, input_problems = render_fingerprint(build, spec, samples)
+    except DepsMismatch as exc:
+        # A dependency record of another version of the master: no fingerprint, nothing reused.
+        render_hash, input_problems = None, [str(exc)]
+        errors.append(str(exc))
     pack_hash = pack_fingerprint(
         render_hash, shadow_opacity, spec.lua_header_comments, spec.entity_id,
     )
@@ -359,7 +380,6 @@ def plan(build: str, spec: EntitySpec, out: Path, shadow_opacity: float = 1.0,
                         and placement.is_file()
                         and receipt.get("evidence", {}).get("placement_sha256") == _sha(placement))
     budget_ok = bool(receipt and receipt.get("budget_fingerprint") == budget_hash)
-    errors = list(budget["errors"])
     # Unknown external inputs disable reuse but do not block a clean render.
     directions = output_names(spec.views, spec.directions)
     return {
@@ -442,6 +462,8 @@ def write_receipt(build: str, spec: EntitySpec, out: Path,
     from .budget import cropped_estimate, inspect_sheet, read_sheet_metadata, shipped
 
     current = plan(build, spec, out, shadow_opacity, samples)
+    if current["render_fingerprint"] is None:
+        raise ValueError("cannot write receipt: " + "; ".join(current["errors"]))
     raw = raw_paths(spec, out)
     sheets = sheet_paths(spec, out)
     pack_artifacts = pack_artifact_paths(spec, out)
@@ -465,7 +487,7 @@ def write_receipt(build: str, spec: EntitySpec, out: Path,
     receipt_budget["alpha_cropped_estimate"] = cropped_estimate(spec, alpha, calibration)
     # `budget` is the plan's full-canvas forecast; `shipped` is what the packed audit judged.
     receipt_budget["shipped"] = shipped(spec, read_sheet_metadata(out / spec.id), calibration,
-                                        current["budget"])
+                                        current["budget"], out / spec.id)
     receipt = {
         "schema_version": RECEIPT_SCHEMA,
         "status": "success",
@@ -551,7 +573,7 @@ def handoff(build: str, spec: EntitySpec, out: Path, accepted_source: str | None
     `from_accepted`: the receipt rendered the accepted review's source, None without one.
     `outputs_intact`: every receipt-listed output has its recorded bytes.
     `consumer`: the folder the consumer owner copied the sheets into, unrenamed
-    (mod-handoff.md); each shipped sheet (`shipped_paths`) there must have the bytes the receipt
+    (render-output.md); each shipped sheet (`shipped_paths`) there must have the bytes the receipt
     recorded for it.
     Render-input freshness beyond the sources stays with `forge run`'s plan."""
     receipt = read_receipt(spec, out)

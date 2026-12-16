@@ -462,7 +462,7 @@ def loft_rings(rings, *, closed: bool = True, caps: bool = True,
     canal's frozen cross-section is fourteen stations; extruding it a short way
     is the only way a structure can continue the canal's own rim into its
     piers instead of stopping against a flat face
-    (`references/structures-geometry.md` -- the wing-wall stub).
+    (`references/class-belts-structures.md` -- the wing-wall stub).
 
     `rings` is a sequence of equal-length point sequences, given in order along
     the sweep. `closed` bridges the last point of a ring back to its first, so
@@ -507,7 +507,7 @@ def loft_shells(groups, *, closed: bool = True, caps: bool = True,
     are built: **`v` runs along the sweep and `u` around the circumference**,
     both in *world arclength* multiplied by the scale, so the number is
     "texture repeats per tile". This is the third mechanism in
-    `references/image-textures.md`, which is the ONE place that states what the
+    `references/model-materials.md`, which is the ONE place that states what the
     parameterisation does and does not promise -- exactly what is uniform,
     where the closing seam goes and what the fold costs. Do not restate it
     here or in the recipe; `forge/texturing.py` owns the arithmetic and its
@@ -576,7 +576,7 @@ def uv_member(ob, axis, *, scale: float = 1.0, grain: str = "v",
     """Write per-member UVs on a STRAIGHT member, from its own frame.
 
     Promoted from an overseer's post build (revs 3.4-3.5) on its second
-    consumer, per `references/reuse-workflow.md`.
+    consumer, per `references/model-workflow.md`.
 
     The mechanism for every direction-critical squared surface: squared timber,
     planking, anything with grain. Box projection cannot do this job -- it

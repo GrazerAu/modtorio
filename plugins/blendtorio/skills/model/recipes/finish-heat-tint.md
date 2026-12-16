@@ -20,7 +20,7 @@ APPLIES WHEN
 
 DO NOT APPLY
 : Non-metal families; they have no heat layer. A part that glows: that is
-  emission ([glow-and-emissive.md](../../forge/references/glow-and-emissive.md)).
+  emission ([model-glow.md](../../forge/references/model-glow.md)).
 
 ## PREFERRED METHOD
 

@@ -28,20 +28,28 @@ building's tubes (`forge.bl.heat_pipe`) already are the game's.
 
 The ao stage needs the world's occlusion distance at the size of the contacts it
 should darken, never Blender's default 10 m, at which the pass measures how
-enclosed a surface is (skills/forge/references/body-grade.md, step 5). `build`
+enclosed a surface is (skills/forge/references/render-compositing.md, step 5). `build`
 refuses a world still at that default unless the caller names a distance, and
 `require_occlusion` is the same check for a render.
+
+The D9: B standard (2026-12-15) adds a second, much smaller compositor beside the body grade:
+`linear` / `linear_graded`, about eighteen nodes on float scene-linear pixels (To Straight, the
+same 4-point AO curve multiplied in, a coverage-aware interior unsharp mask, Replace Alpha, To
+Premultiplied). Every item still renders through it under Khronos PBR Neutral, and so does a
+building's base pass under the `khronos_ao` preset (`forge.style.building_grade`). It reads the
+AO pass alone, so it has no fake lights to swing and no world-space masks to go stale.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 
 import bpy
 import mathutils
 
-from ..scene import GRADE_PARAMETERS
+from ..scene import AO_CURVE, GRADE_PARAMETERS, LINEAR_INTERIOR_ALPHA, LINEAR_MEAN_FLOOR
 
 GROUP = "FORGE_Grade"
 TREE = "FORGE_Compositor"
@@ -198,6 +206,11 @@ def _grey(v):
     return (v, v, v, 1.0)
 
 
+def _unit(v):
+    length = math.sqrt(sum(c * c for c in v))
+    return tuple(c / length for c in v) if length > 1e-9 else tuple(v)
+
+
 def build_group(geometry: dict, taps: dict | None = None) -> bpy.types.NodeTree:
     """(Re)build the grade group from mask geometry; tunables stay group inputs.
 
@@ -268,19 +281,31 @@ def build_group(geometry: dict, taps: dict | None = None) -> bpy.types.NodeTree:
     taps["edge"] = out
 
     # lights: A on the lower faces toward light_a, B a cool rim lower still.
+    smooth = bool(geometry.get("smooth_lights", False))
     low_a = g.ramp(height, ((0.0, WHITE), (0.647, BLACK)))
-    a = g.mix("MULTIPLY", g.dot(normal, geometry["light_a"]), low_a)
-    a = g.blur(g.threshold(g.denoise(a, normal)), (4.0, 4.0))
-    a = g.mix("MULTIPLY", g.mix("MULTIPLY", a, WHITE), low_a)
-    size = geometry["light_a_blur"]
-    a = g.curve(g.blur(a, (size, size)), c=((0, 0.51), (1, 1)))
+    if smooth:
+        a = g.math("MAXIMUM", g.dot(normal, _unit(geometry["light_a"])), 0.0)
+        a = g.mix("MULTIPLY", a, low_a, clamp_result=True)
+        a = g.curve(g.denoise(a, normal), c=((0, 0.51), (1, 1)))
+    else:
+        a = g.mix("MULTIPLY", g.dot(normal, geometry["light_a"]), low_a)
+        a = g.blur(g.threshold(g.denoise(a, normal)), (4.0, 4.0))
+        a = g.mix("MULTIPLY", g.mix("MULTIPLY", a, WHITE), low_a)
+        size = geometry["light_a_blur"]
+        a = g.curve(g.blur(a, (size, size)), c=((0, 0.51), (1, 1)))
     out = g.mix("OVERLAY", out, g.masked(a, alpha), p["Light A"])
     taps["light_a"] = out
     low_b = g.ramp(height, ((0.495, WHITE), (0.647, BLACK)))
-    b = g.mix("MULTIPLY", g.dot(normal, geometry["light_b"]), low_b)
-    b = g.blur(g.threshold(g.denoise(b)), (20.0, 20.0))
-    b = g.mix("MULTIPLY", g.mix("MULTIPLY", b, geometry["light_b_colour"]), low_b)
-    b = g.curve(g.blur(b, (1.0, 1.0)), c=((0, 0.505), (1, 1)))
+    if smooth:
+        b = g.math("MAXIMUM", g.dot(normal, _unit(geometry["light_b"])), 0.0)
+        b = g.mix("MULTIPLY", b, low_b, clamp_result=True)
+        b = g.mix("MULTIPLY", b, geometry["light_b_colour"])
+        b = g.curve(g.denoise(b, normal), c=((0, 0.505), (1, 1)))
+    else:
+        b = g.mix("MULTIPLY", g.dot(normal, geometry["light_b"]), low_b)
+        b = g.blur(g.threshold(g.denoise(b)), (20.0, 20.0))
+        b = g.mix("MULTIPLY", g.mix("MULTIPLY", b, geometry["light_b_colour"]), low_b)
+        b = g.curve(g.blur(b, (1.0, 1.0)), c=((0, 0.505), (1, 1)))
     out = g.mix("OVERLAY", out, b, p["Light B"])
     taps["light_b"] = out
 
@@ -392,6 +417,9 @@ def rebuild(scene, subjects, *, distance: float | None = None, **geometry) -> bp
     if recorded is None and not geometry:
         raise ValueError(f"{node.node_tree.name} predates its geometry record; pass the geometry it "
                          "was built with, or build it again with grade.build")
+    if json.loads(recorded or "{}").get("kind") == "linear":
+        raise ValueError(f"{node.node_tree.name} is the linear compositor, not the body grade; "
+                         "build it again with grade.linear")
     names = dict(PARAMETERS)
     values = {s.name: s.default_value for s in node.inputs if s.name in names}
     shape = {**json.loads(recorded or "{}"), **geometry}
@@ -402,6 +430,127 @@ def rebuild(scene, subjects, *, distance: float | None = None, **geometry) -> bp
         distance = kept
     return build(scene, subjects, values, **({} if distance is None else {"distance": distance}),
                  **shape)
+
+
+# ------------------------------------------------------------------ the D9: B linear compositor
+
+LINEAR = "FORGE_Linear"
+"""The shared linear compositor's group (`linear`). Its `MARK` record carries `"kind": "linear"`
+so `_group_node`, `require_occlusion` and `link_ungraded` find it as they find the body grade."""
+LINEAR_PARAMETERS: tuple[tuple[str, float], ...] = (("AO Strength", 0.45), ("Sharpen", 0.90))
+
+
+def build_linear(blur_px: float, clamp: tuple[float, float],
+                 interior: float = LINEAR_INTERIOR_ALPHA,
+                 taps: dict | None = None) -> bpy.types.NodeTree:
+    """(Re)build the linear compositor group on float, scene-linear pixels:
+
+      To Straight -> the Forge 4-point AO curve multiplied in at `AO Strength` -> a
+      coverage-aware interior unsharp mask: the luma over its local mean
+      blur(luma * alpha) / blur(alpha), a Gaussian of `blur_px`, held inside `clamp` and
+      multiplied in at `Sharpen` only where alpha > `interior`, so no edge pixel and no
+      transparent neighbour moves -> the `Ungraded` AOV's surfaces back to the straight
+      render -> Replace Alpha with the render's own alpha -> To Premultiplied.
+
+    Nothing clamps the colour, so the view transform (Khronos PBR Neutral) rolls off what the
+    lights put above 1. `taps` receives each stage's output socket for diagnosis."""
+    taps = {} if taps is None else taps
+    old = bpy.data.node_groups.get(LINEAR)
+    if old is not None:
+        bpy.data.node_groups.remove(old)
+    tree = bpy.data.node_groups.new(LINEAR, "CompositorNodeTree")
+    face = tree.interface
+    face.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    for name, kind in (("Image", "NodeSocketColor"), ("Alpha", "NodeSocketFloat"),
+                       ("AO", "NodeSocketColor"), ("Ungraded", "NodeSocketFloat")):
+        face.new_socket(name, in_out="INPUT", socket_type=kind)
+    for name, value in LINEAR_PARAMETERS:
+        socket = face.new_socket(name, in_out="INPUT", socket_type="NodeSocketFloat")
+        socket.default_value = value
+    g = _Graph(tree)
+    gi = tree.nodes.new("NodeGroupInput")
+    go = tree.nodes.new("NodeGroupOutput")
+    p = {s.name: s for s in gi.outputs if s.name}
+    alpha = p["Alpha"]
+
+    straight = g.node("CompositorNodePremulKey", Image=p["Image"], Type="To Straight").outputs[0]
+    taps["straight"] = straight
+    out = g.mix("MULTIPLY", straight, g.curve(p["AO"], c=AO_CURVE), p["AO Strength"])
+    taps["ao"] = out
+
+    luma = g.node("CompositorNodeRGBToBW", Image=out).outputs[0]
+    size = (float(blur_px), float(blur_px))
+    mean = g.math("DIVIDE", g.blur(g.math("MULTIPLY", luma, alpha), size),
+                  g.math("MAXIMUM", g.blur(alpha, size), 0.001))
+    ratio = g.math("DIVIDE", luma, g.math("MAXIMUM", mean, LINEAR_MEAN_FLOOR))
+    ratio = g.math("MINIMUM", g.math("MAXIMUM", ratio, float(clamp[0])), float(clamp[1]))
+    gate = g.math("MULTIPLY", g.math("GREATER_THAN", alpha, float(interior)), p["Sharpen"])
+    out = g.mix("MULTIPLY", out, ratio, gate)
+    taps["sharpen"] = out
+
+    out = g.mix("MIX", out, straight, p["Ungraded"])
+    out = g.node("CompositorNodeSetAlpha", Image=out, Alpha=alpha,
+                 Type="Replace Alpha").outputs[0]
+    out = g.node("CompositorNodePremulKey", Image=out, Type="To Premultiplied").outputs[0]
+    tree.links.new(out, go.inputs["Image"])
+    tree[MARK] = json.dumps({"kind": "linear", "blur_px": float(blur_px),
+                             "clamp": [float(c) for c in clamp], "interior": float(interior)})
+    return tree
+
+
+def linear(scene, *, ao_strength: float, sharpen: float, blur_px: float,
+           clamp: tuple[float, float], distance: float) -> bpy.types.NodeTree:
+    """Composite `scene` through the shared linear compositor (`build_linear`): the AO pass on,
+    the world's occlusion distance `distance` metres, the group wired between the render layers
+    and the output, and the `UNGRADED` AOV linked when a view layer has it."""
+    chosen = _occlusion(scene, distance)
+    for view_layer in scene.view_layers:
+        view_layer.use_pass_ambient_occlusion = True
+    group = build_linear(blur_px, clamp)
+    group[OCCLUSION] = chosen
+    old = bpy.data.node_groups.get(TREE)
+    if old is not None:
+        bpy.data.node_groups.remove(old)
+    tree = bpy.data.node_groups.new(TREE, "CompositorNodeTree")
+    tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    layers = tree.nodes.new("CompositorNodeRLayers")
+    layers.scene = scene
+    node = tree.nodes.new("CompositorNodeGroup")
+    node.node_tree = group
+    for source, target in (("Image", "Image"), ("Alpha", "Alpha"), ("Ambient Occlusion", "AO")):
+        tree.links.new(layers.outputs[source], node.inputs[target])
+    node.inputs["AO Strength"].default_value = float(ao_strength)
+    node.inputs["Sharpen"].default_value = float(sharpen)
+    out = tree.nodes.new("NodeGroupOutput")
+    tree.links.new(node.outputs["Image"], out.inputs["Image"])
+    scene.compositing_node_group = tree
+    scene.render.use_compositing = True
+    link_ungraded(scene)
+    return tree
+
+
+@contextmanager
+def linear_graded(scene, **settings):
+    """`linear(scene, **settings)` while the block runs. On exit the compositing switch and node
+    group, the world's occlusion distance and the view layers' AO pass flags are what they were,
+    and the compositor's node groups are gone."""
+    kept = (scene.render.use_compositing, scene.compositing_node_group)
+    world = scene.world
+    distance = world.light_settings.distance if world is not None else None
+    flags = [(layer, layer.use_pass_ambient_occlusion) for layer in scene.view_layers]
+    try:
+        linear(scene, **settings)
+        yield
+    finally:
+        scene.render.use_compositing, scene.compositing_node_group = kept
+        for name in (TREE, LINEAR):
+            tree = bpy.data.node_groups.get(name)
+            if tree is not None:
+                bpy.data.node_groups.remove(tree)
+        if world is not None:
+            world.light_settings.distance = distance
+        for layer, flag in flags:
+            layer.use_pass_ambient_occlusion = flag
 
 
 def require_occlusion(scene) -> None:

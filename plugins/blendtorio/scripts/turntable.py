@@ -24,7 +24,7 @@ Do not pack them, do not hand them to the mod, do not measure tone off them.
 
 The trap, and it will bite a reviewer who does not know it
 ----------------------------------------------------------
-**The projection rules in `skills/forge/references/projection-contract.md` are
+**The projection rules in `skills/forge/references/render-projection.md` are
 direction-dependent.** They are written for direction 0, where `u = x`:
 
   * a wheel is axled along Z so it costs no sprite width;

@@ -24,9 +24,9 @@ reads no datum of the build it sits on -- is written here the FIRST time. That i
 not speculation; detachability is a property you check while writing the thing,
 not a guess about who will want it. Skipping it shipped four independent rope
 coils, one of them a single smooth loop that reads as a hoop. The measurement is
-in `asset-library-parts-masonry.md`.
+in `docs/history/asset-library-parts-masonry.md`.
 
-Catalogue and conventions: `skills/forge/references/asset-library-growth.md`.
+Catalogue and conventions: `skills/forge/references/model-workflow.md`.
 
 **Nothing is imported eagerly here**, and that is deliberate. `masonry`'s
 coursing arithmetic is pure Python so `tests/test_masonry.py` can check it in

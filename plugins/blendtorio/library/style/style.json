@@ -1,5 +1,5 @@
 {
-  "$comment": "Forge's shared style data: the render fundamentals every consumer is measured under, and the builds that are not mod art. Each project's numeric profile -- palette, tiers and tonal bands -- is <content>/<project>/style.json, and forge.style assembles them. BRIEF s4.2: 'Move numerical palette/tier/tone targets into one machine-readable owner. Tools and generated human documentation read the same values. Do not hardcode tone values in tone.py while restating them in STYLE.md.' The general doctrine -- form, composition, lighting and how a band is derived from vanilla -- is skills/forge/references/building-doctrine.md; a project's STYLE.md holds only its own prose.",
+  "$comment": "Forge's shared style data: the render fundamentals every consumer is measured under, and the builds that are not mod art. Each project's numeric profile -- palette, tiers and tonal bands -- is <content>/<project>/style.json, and forge.style assembles them. BRIEF s4.2: 'Move numerical palette/tier/tone targets into one machine-readable owner. Tools and generated human documentation read the same values. Do not hardcode tone values in tone.py while restating them in STYLE.md.' The general doctrine -- form, composition, lighting and how a band is derived from vanilla -- is skills/forge/references/model-buildings.md; a project's STYLE.md holds only its own prose.",
   "schema": 1,
   "fundamentals": {
     "$comment": "Shared visual fundamentals. These follow from the camera and from vanilla's own pixels, so they hold for every consumer and are not a consumer's to fork.",
@@ -8,11 +8,11 @@
     "sun_angular_diameter_deg": 6.0,
     "sun_angular_diameter_note": "On the body: not 2.5, because hard raytraced contact shadows are the strongest CG tell. Direction is calibrated against vanilla and does not move -- forge/sun.py owns it.",
     "shadow_sun_angular_diameter_deg": 1.0,
-    "shadow_sun_angular_diameter_note": "The cast shadow matches vanilla's sheets, whose edges fall off within a few pixels; 6 degrees read blurred beside them in game. forge/sun.py SHADOW_SUN_ANGLE; skills/forge/references/projection-sun.md.",
+    "shadow_sun_angular_diameter_note": "The cast shadow matches vanilla's sheets, whose edges fall off within a few pixels; 6 degrees read blurred beside them in game. forge/sun.py SHADOW_SUN_ANGLE; skills/forge/references/render-projection.md.",
     "render_px_per_tile": 64,
     "shipped_px_per_tile": 32,
-    "px_per_tile_note": "A sprite renders at forge.contract.Projection.ppt = 64 px/tile with scale 0.5, vanilla's density, and draws at forge.contract.TILE_PX = 32 at zoom 1 (skills/forge/references/spec-render-contract.md). A legibility gate counts SHIPPED pixels, which do not change with the render density.",
-    "source": "skills/forge/references/building-doctrine.md s Lighting, cross-checked against forge/sun.py; forge/contract.py TILE_PX"
+    "px_per_tile_note": "A sprite renders at forge.contract.Projection.ppt = 64 px/tile with scale 0.5, vanilla's density, and draws at forge.contract.TILE_PX = 32 at zoom 1 (skills/forge/references/render-contract.md). A legibility gate counts SHIPPED pixels, which do not change with the render density.",
+    "source": "skills/forge/references/model-buildings.md s Lighting, cross-checked against forge/sun.py; forge/contract.py TILE_PX"
   },
   "non_asset_builds": {
     "$comment": "Builds that are deliberately not mod art and therefore have no house style. Asking for their consumer is an error with its own message rather than a missing-prefix error, so nobody adds a prefix to make a tone check run on something that was never meant to pass one.",

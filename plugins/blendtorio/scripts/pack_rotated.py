@@ -37,7 +37,7 @@ def plan(rspec: rotmod.RotatedSpec) -> str:
              for row in rotmod.memory(rspec)["passes"])
     return "\n".join([rotmod.describe(rspec),
                       f"  memory HQ      about {hq / MIB:.1f} MiB compressed "
-                      f"(provisional calibration, forge/calibration)"])
+                      f"(calibration, forge/calibration)"])
 
 
 def main() -> int:

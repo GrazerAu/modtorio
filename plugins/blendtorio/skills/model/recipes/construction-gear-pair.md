@@ -67,7 +67,7 @@ And **not** these:
 
 AVOID BY DEFAULT
 : Buying contact ratio with taller teeth. The tip land caps it and the sprite
-  caps the tooth — `../forge/references/gearing-meshes.md` has the arithmetic.
+  caps the tooth — `../forge/references/model-mechanisms.md` has the arithmetic.
 : Graded teeth on a meshing pair. A conjugate involute pair cannot have them at
   all.
 : Non-coplanar gears that appear to mesh in the render. `--stage clearance`
@@ -78,7 +78,7 @@ EXCEPTIONS
   else.
 
 VERIFY
-: Select affected tests through [verification](../../forge/references/checks.md).
+: Select affected tests through [verification](../../forge/references/render-output.md#checks).
   `tests/test_gear_profile.py` asserts the tooth is thinner at the tip than at
   the pitch circle, the pitch-circle thickness is half the circular pitch less
   the backlash, undercut is refused, and the outline never steps back in polar

@@ -25,4 +25,4 @@ fasteners = ["bolt", "nut"]
 seam = "Fittings, bezels, bolts and clamp dogs; not structural"
 readable = "Separate by value, not hue"
 part = "structural.bolt"
-evidence = "chamber viewport bezel brief.md:213; building-doctrine.md § At 64 pixels"
+evidence = "chamber viewport bezel brief.md:213; model-buildings.md § At 64 pixels"

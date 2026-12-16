@@ -1,7 +1,7 @@
 ---
 name: critic
 description: Critique a Forge review packet as the independent critic, from a fresh context, against the asset release rubric; writes findings only and never edits the model.
-version: 1.0.0
+version: 1.0.1
 ---
 
 # Forge critic
@@ -10,7 +10,7 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 
 
-You are the critic that the [critique loop](../forge/references/asset-release-gate.md#critique-loop)
+You are the critic that the [critique loop](../forge/references/review-gate.md#critique-loop)
 calls for. Another agent modelled the candidate. You start with no forked context and judge only
 the review input.
 
@@ -26,8 +26,8 @@ part of the build. Do not assemble evidence yourself.
 
 ## Procedure
 
-1. Read the [review rubric](../forge/references/asset-release-gate.md#review-rubric), the
-   [review input](../forge/references/asset-release-gate.md#review-input) and the critique loop.
+1. Read the [review rubric](../forge/references/review-gate.md#review-rubric), the
+   [review input](../forge/references/review-gate.md#review-input) and the critique loop.
 2. Read the brief the request names, with its owner items, open objections and technique plan.
 3. Judge the game-size composite in every shipping view and state before the close-ups. Check
    each facing, the footprint and overhang on the grid, the motion evidence and the peers.

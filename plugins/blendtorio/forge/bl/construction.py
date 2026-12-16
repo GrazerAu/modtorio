@@ -1,26 +1,54 @@
 """Measure declared physical parts in the evaluated saved Blender scene."""
 import bpy
-from ..construction import topology_metrics,validate_declaration
+from ..construction import AUTO,resolve_parts,topology_metrics
 from ..lights import effect_only
 
 
-def evaluate(parts):
-    validate_declaration(parts)
+def _collections():
+    """Each object's collections with their parents, by object name."""
+    out={}
+    def walk(col,parents):
+        chain=parents+(col.name,)
+        for ob in col.objects:
+            out.setdefault(ob.name,set()).update(chain)
+        for child in col.children:
+            walk(child,chain)
+    for child in bpy.context.scene.collection.children:
+        walk(child,())
+    return out
+
+
+def rows(visible):
+    """`forge.construction.default_parts` rows for the visible meshes."""
+    owners=_collections()
+    return [{'name':name,'collections':sorted(owners.get(name,())),
+             'tag':ob.get('forge_construction'),'effect_only':effect_only(ob)}
+            for name,ob in sorted(visible.items())]
+
+
+def _select(part,visible):
+    if 'objects' in part:
+        return list(part['objects'])
+    if 'prefix' in part:
+        return sorted(n for n in visible if n.startswith(part['prefix']))
+    col=bpy.data.collections.get(part['collection'])
+    return sorted(o.name for o in col.all_objects if o.name in visible) if col else []
+
+
+def evaluate(parts=None):
+    """Measure `parts`, review.json `construction_parts`; None or the explicit parts leave the
+    rest of the visible meshes to `forge.construction.default_parts`."""
     s=bpy.context.scene;dg=bpy.context.evaluated_depsgraph_get()
     visible={o.name:o for o in s.objects if o.type=='MESH' and not o.hide_render}
+    explicit=parts
+    parts=resolve_parts(explicit,rows(visible),lambda part:_select(part,visible))
     covered=set();groups={};failures=[];primary={}
     for part in parts:
-        if 'objects' in part:
-            names=part['objects']
-        elif 'prefix' in part:
-            names=sorted(n for n in visible if n.startswith(part['prefix']))
-        else:
-            col=bpy.data.collections.get(part['collection'])
-            names=sorted(o.name for o in col.all_objects if o.name in visible) if col else []
+        names=_select(part,visible)
         missing=[n for n in names if n not in visible]
         if not names or missing:
             failures.append({'part':part['id'],'missing':missing or ['empty selector']})
-        rows=[]
+        rows_=[]
         for name in names:
             if name not in visible:
                 continue
@@ -33,17 +61,19 @@ def evaluate(parts):
                                          [tuple(p.vertices) for p in mesh.polygons])
             finally:
                 evaluated.to_mesh_clear()
-            rows.append(metrics)
+            rows_.append(metrics)
             if name.startswith('Crafted '):
                 primary[name]=metrics
             if not metrics['closed_single_solid']:
                 failures.append({'part':part['id'],'object':name,'metrics':metrics})
         groups[part['id']]={'kind':part['kind'],'manufacture':part['manufacture'],'objects':len(names),
-                           'closed_solids':sum(r['closed_single_solid'] for r in rows)}
+                           'closed_solids':sum(r['closed_single_solid'] for r in rows_)}
     uncovered=sorted(n for n,o in visible.items() if o.get('forge_construction')=='solid' and n not in covered)
     failures += [{'undeclared_solid':name} for name in uncovered]
     return {'status':'FAIL' if failures else 'PASS','measurements':
-            {'groups':groups,'failures':failures,'primary_solids':primary,'declared_visible_meshes':len(covered)}}
+            {'groups':groups,'failures':failures,'primary_solids':primary,'declared_visible_meshes':len(covered),
+             'defaulted':explicit is None,
+             'auto_parts':[p['id'] for p in parts if p['id'].startswith(AUTO+':')]}}
 
 
 # ------------------------------------------------------------- construction tags and mounting

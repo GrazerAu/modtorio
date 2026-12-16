@@ -64,7 +64,7 @@ def measure(spec, name: str, outdir: Path) -> dict:
     started = time.time()
     shots = []
     try:
-        with render._pass(name, spec):
+        with render._entity_pass(name, spec):
             for label, frame in zip(("first", "after-last"), frames):
                 scene.frame_set(frame)
                 rig.validate_preserved_sun(spec, name)

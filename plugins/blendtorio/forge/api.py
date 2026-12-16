@@ -61,11 +61,12 @@ IDENTITY_FILE = "engine.json"
 
 PUBLISHED: dict[str, tuple[str, ...]] = {
     # Build declarations.
-    "forge.contract": ("EntitySpec", "Margins", "Projection", "GlowLight", "TintPass", "TILE_PX"),
+    "forge.contract": ("EntitySpec", "Margins", "Projection", "GlowLight", "TintPass", "CarriedShadow",
+                       "TILE_PX"),
     "forge.sources": ("BlendSource", "ProceduralSource", "VariantSource"),
     "forge.views": ("View", "FixedView", "CardinalViews", "RotatedViews", "CustomViews",
                     "AxisCardinalViews"),
-    "forge.belt": ("BeltSpec", "CrossSection", "seam_edges"),
+    "forge.belt": ("BeltSpec", "CrossSection", "seam_edges", "start_band"),
     "forge.structure": ("StructureSpec", "Cell"),
     "forge.rotated": ("RotatedSpec",),
     "forge.item": ("ItemSpec", "Pose"),
@@ -77,6 +78,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
                     "spur_gear", "surge_turns", "transport_frames", "tube", "uv_member",
                     "voussoir", "key_channel"),
     "forge.bl.mod": ("array", "bevel", "displace", "slumped", "subsurf", "worn"),
+    "forge.bl.geonodes": ("rivet_rows", "edge_curvature_attr", "ground_grime_attr", "seeded_scatter"),
     "forge.geom": ("arch_outline", "cone", "cylinder_between", "dome", "frustum", "loft_solid",
                    "perimeter_solid", "perimeter_stations", "polygon_ring", "ring_solid"),
     "forge.construction": ("revolution",),
@@ -118,7 +120,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     # The chamber look: an authoring pass loads its build's SPEC and lights and grades its scene
     # with it.
     "forge.entities": ("load",),
-    "forge.bl.look": ("chamber",),
+    "forge.bl.look": ("chamber", "body_ao"),
     # Motion (C9).
     "forge.gear": ("Gear", "check_pair", "meshing_phase", "meshing_phase_from"),
     "forge.bl.anim": ("fcurves", "overshoot", "shipped_frames", "new_action", "hermite", "cyclic"),
@@ -140,6 +142,14 @@ INTERNAL: dict[str, str] = {
                                "ending row keeps",
     "forge.belt.takes_shadow": "the renderer and packer apply it to ending rows; the skill names "
                                "it as where that rule lives",
+    "forge.belt.seam_lift": "the belt packer cuts a north or south seam along it; the skill "
+                            "names it as where that line is computed",
+    "forge.belt.seam_shortfall": "seam_overlap reads it; the skill names it for the band an "
+                                 "ending row fills",
+    "forge.belt.structure_spec": "the renderer, packer and wiring derive the structure start "
+                                 "rows from it; the skill names it as where that rule lives",
+    "forge.sheet.run_end_band": "pack_belt fills an ending row's shortfall with it; the skill "
+                                "names it as where that fill happens",
     "forge.bl.bm.TAU": "math.tau; the primitives table names a full-TAU span, not a forge value",
     "forge.bl.mat._image_pbr": "the private body behind pbr and pbr_uv, named in a design note",
     "forge.bl.mat.grime_check": "the finish check runs it; the graph reference names what it "
@@ -156,6 +166,14 @@ INTERNAL: dict[str, str] = {
                                "socket values come from",
     "forge.bl.parts.masonry.ARRIS": "the module's default rounding, named in a recipe's history; "
                                     "builds pass coursed_run's arris= instead",
+    "forge.scene.BUILDING_KHRONOS": "the building grade reads it; the compositing reference "
+                                    "cites it as where the khronos_ao defaults live",
+    "forge.scene.ITEM_STUDIO": "the item render builds its four lights from it; the compositing "
+                               "reference cites it as where the studio is defined",
+    "forge.style.building_grade": "the scene standard reads it; the compositing reference cites "
+                                  "it as where a project's building preset is resolved",
+    "forge.bl.grade.linear": "the render stages build the D9 compositor with it; the references "
+                             "cite it as where that compositor is built",
     "forge.scene.GRADE_PARAMETERS": "the scene check compares these; the scene standard cites "
                                     "them as its grade rows",
     "forge.scene.PROJECT_KEYS": "the scene standard cites it as the list of project keys, which "
@@ -177,7 +195,8 @@ optional `CAMERA`, the camera profile that overrides its project's (`forge.camer
 with `build_item(ispec)` for an item's icon and pictures (`forge.item`) in a module of its own."""
 
 COMMANDS = ("setup", "new", "find", "scene", "inspect", "validate", "render", "run", "verify",
-            "diag", "review", "promote", "status", "camera")
+            "diag", "review", "capture", "promote", "convert-to-blend", "migrate", "status",
+            "camera", "next", "ingame", "library")
 
 CONFIGURATION = {
     "blender": "the Blender executable",

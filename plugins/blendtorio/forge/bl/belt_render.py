@@ -147,7 +147,9 @@ def render_set(
     directions: tuple[str, ...] | None = None,
     passes: tuple[str, ...] = ("base", "shadow"),
 ) -> dict[str, dict[str, list[str]]]:
-    """Render every direction row. Returns {direction: {pass: [paths]}}.
+    """Render every direction row. Returns {direction: {pass: [paths]}}, an
+    underground's and a splitter's start rows keyed `belt-structure/<direction>`
+    (`forge.belt.structure_spec`).
 
     The build module supplies `build_belt(bspec, direction)`, which clears and
     rebuilds the scene's art for that row. Rebuilding per row rather than
@@ -168,20 +170,29 @@ def render_set(
     scene.frame_start = 0
     scene.frame_end = bspec.frames - 1
 
-    written: dict[str, dict[str, list[str]]] = {}
-    for row, direction in enumerate(rows):
-        _clean()
-        mod.build_belt(bspec, direction)
-        apply(bspec, spec, samples=samples)
+    # An underground's and a splitter's start rows, built from the spec without
+    # moved starts into their own folder (`beltmod.structure_spec`).
+    structure = beltmod.structure_spec(bspec)
+    jobs = [(bspec, "belt", d) for d in rows]
+    if structure is not None:
+        jobs += [(structure, "belt-structure", d) for d in beltmod.STRUCTURE_STARTS
+                 if directions is None or d in directions]
 
-        written[direction] = {}
+    written: dict[str, dict[str, list[str]]] = {}
+    for row, (row_spec, folder, direction) in enumerate(jobs):
+        _clean()
+        mod.build_belt(row_spec, direction)
+        apply(row_spec, spec, samples=samples)
+
+        key = direction if folder == "belt" else f"{folder}/{direction}"
+        written[key] = {}
         # base: every frame. shadow: one, because only the water moves, and
         # none on a row that bakes none (`beltmod.takes_shadow`). The `passes`
         # filter exists so a shadow fix costs 20 renders and not 340.
         shadow = 1 if beltmod.takes_shadow(direction) else 0
         for name, count in [p for p in (("base", bspec.frames), ("shadow", shadow))
                             if p[0] in passes and p[1]]:
-            pdir = os.path.join(outdir, bspec.id, "belt", direction, name)
+            pdir = os.path.join(outdir, bspec.id, folder, direction, name)
             os.makedirs(pdir, exist_ok=True)
             # The stamp `forge.sheet.pack_belt` checks goes last, so an interrupted pass has none.
             stamp = os.path.join(pdir, sunmod.STAMP_FILE)
@@ -198,12 +209,12 @@ def render_set(
                         observed = rig.observed_sun()
                     paths.append(path)
             sunmod.write_stamp(pdir, observed)
-            written[direction][name] = paths
+            written[key][name] = paths
         # Report what was rendered, not what a full run would have rendered --
         # a --belt-passes subset that still logs "16 base + 1 shadow" is a log
         # that lies about its own output.
-        tally = ", ".join(f"{len(p)} {n}" for n, p in written[direction].items())
-        print(f"[forge] row {row:>2} {direction:<16} "
+        tally = ", ".join(f"{len(p)} {n}" for n, p in written[key].items())
+        print(f"[forge] row {row:>2} {key:<16} "
               f"{tally} at {g.frame_px}x{g.frame_px}")
 
     return written

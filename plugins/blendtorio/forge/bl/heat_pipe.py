@@ -19,7 +19,9 @@ base pass keeps them and the emission-only passes do not, and the grade passes t
 light the building nor go black in what reflects them.
 
 At `HeatGlow` 1 the tubes draw vanilla's heated heat pipe instead, at its alpha, through the same
-view, for the glow layer. Every pass that draws the material refuses a scene with another view.
+view, for the glow layer. Every pass that draws the material refuses a scene with another view;
+`repaint` paints the surfaces for a pass that renders through its own view (a `khronos_ao`
+building's Khronos base and linear glow) before that check.
 
 `tag` reads each connected tube of an object as straight or a circular arc and writes the
 attributes the material reads, for the scene's camera and the object's placement; the passes
@@ -50,9 +52,11 @@ from .render import SURFACE_EMISSION, SURFACE_TAG, SURFACE_TAGGED, SURFACE_VIEW,
 AXIS, ALONG, TUBE, ACROSS = "heat_axis", "heat_along", "heat_tube", "heat_across"
 GLOW = "HeatGlow"
 RECORD = "forge_heat_pipe"
+RAMP = "forge_heat_pipe_ramp"
+"""A `ground_shadow` material's lines, RGBA levels, so `repaint` can paint it for another view."""
 Z = Vector((0.0, 0.0, 1.0))
 
-__all__ = ["RADIUS", "HALF_GAP", "material", "paint", "tag", "tile_centre", "run_axis", "view_cut",
+__all__ = ["RADIUS", "HALF_GAP", "material", "paint", "repaint", "tag", "tile_centre", "run_axis", "view_cut",
            "ground_shadow", "straight_run", "ppt", "squash", "socket", "socket_measure", "body_trees"]
 
 
@@ -98,8 +102,11 @@ def _run(d: Vector) -> str:
 
 # --- Colour -------------------------------------------------------------------------------------
 
-def view_curve(scene):
-    """The forge view per channel (`rig.view`): linear inputs and the sRGB levels they save as."""
+def view_curve(scene, current: bool = False):
+    """The forge view per channel (`rig.view`), or with `current` the view the scene is set to
+    now: linear inputs and the sRGB levels they save as. The curve is measured on grey, so it
+    is exact for a per-channel view (the forge view, `LINEAR_VIEW`); a view that couples
+    channels, as Khronos PBR Neutral does above its shoulder, is matched on grey only."""
     xs = np.concatenate([[0.0], np.geomspace(1e-5, 1.0, 4096), np.linspace(1.0, 4.0, 257)[1:]])
     im = bpy.data.images.new("FORGE_ViewCurve", len(xs), 1, alpha=True, float_buffer=True)
     vs, st = scene.view_settings, scene.render.image_settings
@@ -107,7 +114,8 @@ def view_curve(scene):
             {k: getattr(st, k) for k in ("file_format", "color_mode", "color_depth")})
     path = Path(tempfile.mkdtemp()) / "view-curve.png"
     try:
-        rig.view(scene)
+        if not current:
+            rig.view(scene)
         st.file_format, st.color_mode, st.color_depth = "PNG", "RGBA", "16"
         im.pixels.foreach_set(np.column_stack([xs, xs, xs, np.ones_like(xs)]).astype(np.float32).ravel())
         im.save_render(str(path), scene=scene)
@@ -267,11 +275,12 @@ def gains_key(scene, curve=None) -> dict:
                         squash(scene), hp.sources(factorio_data()))
 
 
-def paint(m, scene, gains: dict | None = None, flat: bool = False) -> dict:
-    """Write material `m`'s images for the forge view: the base strips times `gains`, or per line
-    their mean when `flat`, for calibrating, and the heated strips. Records the view, sources and
-    gains on the material. Returns the strips."""
-    curve = view_curve(scene)
+def paint(m, scene, gains: dict | None = None, flat: bool = False, current: bool = False) -> dict:
+    """Write material `m`'s images for the forge view, or with `current` the scene's view now
+    (`view_curve`): the base strips times `gains`, or per line their mean when `flat`, for
+    calibrating, and the heated strips. Records the view, sources and gains on the material.
+    Returns the strips."""
+    curve = view_curve(scene, current)
     if gains is None:
         gains = hp.read_gains(gains_key(scene, curve))
     made, mean = {}, []
@@ -295,6 +304,44 @@ def paint(m, scene, gains: dict | None = None, flat: bool = False) -> dict:
     m[RECORD] = json.dumps({"sources": hp.sources(factorio_data()), "flat": flat,
                             "gains": {run: np.asarray(gains[run]).round(4).tolist() for run in hp.RUNS}})
     return made
+
+
+def _ramp_colours(m, lines, curve) -> None:
+    els = sorted(next(n for n in m.node_tree.nodes if n.type == "VALTORGB").color_ramp.elements,
+                 key=lambda e: e.position)
+    colours = _through(curve, np.array([c[:3] for c in lines], np.float64))
+    for e, c, line in zip(els, colours, lines):
+        e.color = (*c.tolist(), float(line[3]) / 255.0)
+
+
+def repaint(scene) -> list[str]:
+    """Repaint every heat pipe surface (`material`, `ground_shadow`) drawn for another view than
+    the scene's now, for that view, and return their names.
+
+    A building pass can render through its own view: under a project's `khronos_ao` building
+    grade the base pass renders through Khronos PBR Neutral and the shadow and glow through
+    `LINEAR_VIEW` (`render.pass_view`). The surfaces carry vanilla's pixels through the view in
+    reverse, so each pass needs them painted for its view: call this after the pass's view is
+    set and before its surface check (`render._require_surfaces`) refuses a stale surface.
+
+    A repaint keeps the gains the material was made with, which `scripts/heat_pipe_match.py
+    --calibrate` measured through the forge view. The view itself is inverted from its measured
+    curve; that the gains hold through another view is assumed, not calibrated."""
+    key = view_key(scene)
+    stale = [m for m in bpy.data.materials if hasattr(m, "get") and m.get(SURFACE_VIEW) is not None
+             and m.get(SURFACE_VIEW) != key and (m.get(RECORD) is not None or m.get(RAMP) is not None)]
+    if not stale:
+        return []
+    curve = view_curve(scene, current=True)
+    for m in stale:
+        if m.get(RECORD) is not None:
+            record = json.loads(m[RECORD])
+            gains = {run: np.asarray(record["gains"][run], np.float64) for run in hp.RUNS}
+            paint(m, scene, gains, flat=bool(record.get("flat")), current=True)
+        else:
+            _ramp_colours(m, json.loads(m[RAMP]), curve)
+            m[SURFACE_VIEW] = curve[2]
+    return sorted(m.name for m in stale)
 
 
 def _ungraded():
@@ -807,9 +854,7 @@ def _ramp_material(name, scene, lines, curve):
         els.new(0.99)
     for k, e in enumerate(sorted(els, key=lambda e: e.position)):
         e.position = k / len(lines)
-    colours = _through(curve, np.array([c[:3] for c in lines]))
-    for e, c, line in zip(sorted(els, key=lambda e: e.position), colours, lines):
-        e.color = (*c.tolist(), float(line[3]) / 255.0)
+    _ramp_colours(m, lines, curve)
     link(sep.outputs["X"], ramp.inputs["Fac"])
     shown = node("ShaderNodeEmission", label=SURFACE_EMISSION)
     link(ramp.outputs["Color"], shown.inputs["Color"])
@@ -820,6 +865,7 @@ def _ramp_material(name, scene, lines, curve):
     aov = node("ShaderNodeOutputAOV", aov_name=grade.UNGRADED)
     aov.inputs["Value"].default_value = 1.0
     m[SURFACE_VIEW] = curve[2]
+    m[RAMP] = json.dumps([[float(v) for v in line] for line in lines])
     return m
 
 

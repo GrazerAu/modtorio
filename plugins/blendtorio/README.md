@@ -123,7 +123,7 @@ Setup prints the engine version, finds Blender and checks the Python packages. I
 | `mcp_config` | the plugin's own `.mcp.json` | another MCP registration for live authoring |
 
 A bundle whose review composes layers from its shipped mod (`<runtime>/` review inputs, see the
-[build contract](skills/forge/references/build-contract.md#runtime-layers)) needs that mod's
+[build contract](skills/forge/references/render-contract.md#runtime-layers)) needs that mod's
 folder, keyed by its content project folder:
 
 ```toml
@@ -217,7 +217,7 @@ attempt as a candidate `.blend` in the bundle. It never saves over the master. U
 | `forge scene standard <id> [--source <candidate>]` | writes a disposable copy with the standard rig applied, to look through the shipped camera |
 | `forge scene health --source <file>` | confirms that the responding Blender has that file open |
 | `forge scene reload <id>` | reloads the build in the running Blender, with fresh modules and geometry |
-| `forge scene lease`, `forge scene release <port>` | takes and frees another port for a subagent's own Blender ([live session](skills/forge/references/mcp-session.md)) |
+| `forge scene lease`, `forge scene release <port>` | takes and frees another port for a subagent's own Blender ([live session](skills/forge/references/model-mcp.md)) |
 | `forge inspect <file.blend>` | lists objects, materials, images and external dependencies |
 | `forge validate <id>` | loads the declared source headless and checks its pins and dependencies |
 | `forge render <id> --stage preview` | renders one stage for a quick look |
@@ -251,7 +251,7 @@ forge review clay-kiln --accept-owner
 This accepts the latest packet, or the one `--packet <dir>` names. It refuses when the candidate
 was saved again or the review inputs changed after the packet was made; review again then. An
 independent native review is optional and runs only in Codex
-([asset-release-gate.md](skills/forge/references/asset-release-gate.md)).
+([review-gate.md](skills/forge/references/review-gate.md)).
 
 The modeller owns mechanical checks and resolves their failures before visual review. The
 independent reviewer judges Factorio art direction, proportions, features, material readability,
@@ -306,7 +306,7 @@ samples for a build with a smoke pass. A content root outside the engine's range
 
 Forge never writes into a mod. The mod's owner copies the files listed in
 `build-receipt.json` into the mod under that mod's own policy. The route is
-[mod-handoff.md](skills/forge/references/mod-handoff.md).
+[render-output.md](skills/forge/references/render-output.md).
 
 ## An item icon
 
@@ -352,11 +352,45 @@ build.
 
 | File | What it is |
 |---|---|
-| `icon.png`, `picture-<n>.png` | 120x64 strips of the 64, 32, 16 and 8 px mips at x 0, 64, 96 and 112; the long axis is 62 px on the 64 px mip |
-| `item.lua` | `icon`, `icon_size = 64` and the `pictures` table, with `scale = 0.5, mipmap_count = 4` |
-| `board.png` | every strip at 64, 32 and 16 px on the inventory slot and on a transport belt, beside base icons |
+| `icon.png`, `picture-<n>.png` | one 64x64 RGBA image each with no baked mipmaps, which the engine makes; the long axis is 62 px |
+| `material-mask.png` | the 64x64 icon with each material in one flat colour at full alpha and everything else clear |
+| `item.lua` | `icon` and `icon_size = 64` with no `scale` or `icon_mipmaps`, and the `pictures` table of `size = 64, scale = 0.5` with no `mipmap_count` |
+| `board.png` | every icon at 64 px and downscaled to 32 and 16 px on the inventory slot and on a transport belt, beside base icons |
 | `orbit.png` | the icon pose from nine yaws, for review |
-| `item-receipt.json` | the camera, the framing of every pose, the source and declaration digests and each file's sha256 |
+| `item-receipt.json` | the camera, the framing of every pose, the contact shadow drawn, the `materials` list, the source and declaration digests and each file's sha256 |
+
+Each row of the receipt's `materials` list names one colour of the mask: `colour`, the Blender
+`material`, its `forge_look` and `forge_variant` as `look` and `variant`, and its `pixels` in the
+mask. A project draws a soft contact shadow under every strip by setting
+`bands.item.contact_shadow` in its `style.json`:
+
+```json
+"bands": {"item": {"contact_shadow": {"strength": 0.6, "cut": 40}}}
+```
+
+`strength` is the shadow's peak opacity from 0 to 1 and `cut` the occlusion, as an alpha of 255,
+below which nothing is drawn. Without the entry an item has no shadow. `item-strip` and
+`item-fit` judge the icon's subject by the mask's alpha, so the shadow never counts toward the
+fit or the frame edge.
+
+A project grades every still by setting `bands.item.grade`:
+
+```json
+"bands": {"item": {"grade": {"occlusion": 0.12, "parameters": {}, "saturation": 0.92,
+  "top_light": {"up": 0.35, "left": 0.3, "front": 0.3, "radius": 1.3, "strength": 0.9,
+                "colour": [1.0, 0.84, 0.58]}}}}
+```
+
+Each pose's still then renders through the body grade
+([render-compositing.md § Legacy body grade](skills/forge/references/render-compositing.md#legacy-body-grade)) at
+`GRADE_PARAMETERS` with `parameters` over them, its two fake lights turned with the pose's yaw
+and its AO pass at `occlusion` of the subject's longest side. On the display image a point light
+then sits `up`, `left` (toward screen left) and `front` (toward the camera) box sides from the top
+of the subject's box, fading by a smoothstep to 0 at `radius` sides and times max(0, N.L), scaled
+so its 99th percentile over the subject is 1; it blends by Overlay about mid-grey at `strength`
+in `colour`. Last, `saturation` scales the saturation about Rec. 709 luma. `top_light` and
+`saturation` are optional. Without the entry the still is the render. The receipt records the
+grade, and changing the entry makes the receipt and an accepted packet stale.
 
 An item review needs no vanilla peers or footprint boards. You look at `board.png` and
 `orbit.png` in the packet and decide; acceptance and promotion bind to the packet as they do for
@@ -376,6 +410,12 @@ It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json
 export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
+
+0.5.2 grades items and building `base` passes through one standard, Khronos PBR Neutral with
+linear AO and sharpen ([render-compositing.md](skills/forge/references/render-compositing.md)),
+and consolidates the skill references into 15 files named by owner prefix (`model-`, `render-`,
+`class-`, `review-`). A link to a retired reference name, such as `build-contract.md` or
+`asset-release-gate.md`, must name the prefixed file that absorbed it.
 
 0.5.1 keeps each build's review record apart. A bundle's primary build, the one named after its
 folder, keeps `review-state.json` and `review/accepted/`; any other build in the bundle now has its
@@ -407,7 +447,7 @@ render stages, and `forge new --tiles` is now optional; see
 workspace, names a maintainer's record that does not ship, and the publish refuses a Markdown
 link to a file that does not ship. It also ships fluid sockets: `forge.connections.declare`
 takes `sockets=`, the objects built only to meet a fluid place's fitting, which the body render
-hides ([connections](skills/forge/references/connections.md)).
+hides ([connections](skills/forge/references/model-connections.md)).
 
 0.4.2 corrects the engine series in the [Versions](#versions) table, which still said 0.3.x.
 
@@ -469,7 +509,7 @@ hides ([connections](skills/forge/references/connections.md)).
 port for that agent alone, the live commands reach its Blender when `FORGE_MCP_PORT` is set to that
 port, and `forge scene release <port>` gives it back. The session's own port and Blender are
 unchanged, and a session on 0.3.4 never takes an agent's port. The route is
-[mcp-session.md](skills/forge/references/mcp-session.md).
+[model-mcp.md](skills/forge/references/model-mcp.md).
 
 0.3.4 makes `forge review` fail plain parts: an object covering at least 16 game-size pixels that
 is an untouched primitive, has only untextured materials, or is box-like with unbevelled hard edges,
@@ -577,7 +617,7 @@ structure sheet path, the belt Lua, a connection kit and an in-game payload) sto
 ### Migrating from 0.2 to 0.3
 
 0.3 renders at vanilla's density, 64 px per tile with `scale = 0.5`, in place of 128 px per tile
-with `scale = 0.25` ([render contract](skills/forge/references/spec-render-contract.md#projection)).
+with `scale = 0.25` ([render contract](skills/forge/references/render-projection.md#projection)).
 The default `ppt` of `Projection`, `BeltSpec` and `StructureSpec` is 64.
 Nothing else in the published interface changed.
 
@@ -643,4 +683,4 @@ for new work, and it looks different. `mat` is `forge.bl.mat`.
 Texture sets. The engine ships no image textures. `forge.paths.textures_dir()` now returns
 `<content>/textures/`, so a build that reads a photographic set needs that set and its
 `ATTRIBUTION.md` row in its own content root; the sets and their rules are in
-`skills/forge/references/image-textures.md`.
+`skills/forge/references/model-materials.md`.

@@ -70,78 +70,48 @@ runs' `from_top` mask, `grime_deposits` after any hot-part soot, and
 
 ## Moving parts
 
-The layer reads the scene as rendered: each point's height and facing,
-occlusion out to 0.5 m and the lip ray 1.9 m up. On a part that moves these
-change, so its grime slides over the metal while every geometric and loop
-check passes. On the contact chamber's v5 it slid on 143 of the 152 moving
-parts, all 70 on `Per Part` 0 copies among them
-(`docs/evidence/contact-chamber-v6/` in the control workspace; the swim
-numbers are in `forge/finish.py`).
+- Join everything that moves together into one object, as the last step of the build. Keep
+  pieces separate only when they move relative to each other. Select the pieces under one rig
+  empty or bone, apply their modifiers, and join them with Blender's Join
+  (`bpy.ops.object.join`). Crevice shadow then darkens the gaps between pieces, such as between a
+  rope's strands or where a rope meets a pan. Object-coordinate patterns shift slightly, because
+  they are measured from the joined object's origin.
+- Pin textures and grime on a moving object to that object. Its material never reads the scene:
+  not the world position, the world "up", the camera or other objects. For a project library
+  material, append its `|moving` twin with `forge library append <project>-materials --material
+  <class>.<variant> --moving`; the append refuses, with the reason, a look that has no twin
+  because it still reads the scene. For engine finish groups (`FORGE_WornMetal` and
+  copies), give the part a material of its own, then call `wear.localize(material)` to point it
+  at `<group> Local`, built by the same builder under `wear.local_coordinates()`. A library
+  family's builder is found by its tag; pass `build=` the builder of any other group.
+- A pinned look takes height and facing from the part's own frame. Its height is the rest-pose
+  height of a part built with no rotation or scale.
+- Crevice shadow and edge wear come from the object only. Ambient Occlusion and ray casts use
+  `only_local`, so they see only the object itself and get no shadow from another object. A Bevel
+  uses at least 64 samples, which costs render time.
+- `Per Part` 0 goes on the materials of a turning assembly whose parts swap places over the loop.
+  They then share one noise field and have no runs, so the loop closes. It does not stop a slide.
+- Bake at rest only when a part bends (shape keys or a deform) or must show a shadow from
+  something that moves differently. Run `finish.bake_world_reads` on the parts
+  `finish.moving_parts(..., direct=True)` returns, after the last pass that changes their meshes
+  or materials. Each part needs a mesh of its own. It bakes occlusion and ray casts at rest into
+  an atlas and sets world positions and facings to their rest values; noise, masks and mixing
+  stay live. It refuses some reads and prints why.
+- `finish-certified` is the normal check. It runs on the saved source without baking, in seconds.
+  It passes a moving part when every read its colour, roughness and metal take holds still on
+  the part, or is replaced by a fresh rest bake. A refused part prints its reasons (`REASONS` in
+  `forge/finish.py`).
+  - Reads that hold still: UV, generated or object coordinates; object coordinates of another
+    object that moves rigidly with the part (`attached_objects`); `only_local` occlusion about the
+    shading normal or an axis that turns with the part; an `only_local` ray cast along a direction
+    that turns with the part; a Bevel normal of at least 64 samples (`attached_sampler`); normals
+    carried into the part's frame.
+  - Reads that slide: a world position or facing, coordinates of an object left behind, scene
+    occlusion or rays, local occlusion or a local ray along a fixed world direction, and a Bevel
+    under 64 samples.
 
-- `Per Part` 0 goes on the materials of a turning assembly whose parts swap
-  places over the loop. They then share one noise field and carry no runs,
-  so the loop closes. It does not stop the slide.
-- Give a moving part a finish that reads only itself: a material of its
-  own, pointed at its group's local twin with `wear.localize(material)`. A
-  library family's builder is found by its tag; pass `build=` the builder of
-  any other group. The twin, `<group> Local`, comes from the same builder
-  under `wear.local_coordinates()`: height and facing in the part's own
-  frame, occlusion and rays of the part alone, rays and occlusion cast
-  along the part's own axes, and Bevels of at least 64 samples. Its height
-  is anchored object Z, the rest-pose height of a part with no rotation or
-  scale at rest. Its grime holds still as the part turns, but it sees no
-  neighbour: no gap occlusion and no lip of another object. The world group
-  and its materials stay node for node as they were. The 64-sample Bevel
-  costs render time on the part: one part filling a 512-pixel frame at 128
-  render samples took 10.9 s against 4.8 s at 8.
-- The `finish-certified` gate certifies a part without a rest bake when
-  every read its colour, roughness and metal take holds still on it
-  (`frame_kind` in `forge/finish.py`): UV, generated or object coordinates;
-  object coordinates from an object that moves rigidly with the part, such
-  as the hub it rides on (`attached_objects`); occlusion with `only_local`
-  about the shading normal or an axis that turns with the part; a ray cast
-  with `only_local` from the shading point along a direction that turns
-  with the part; a Bevel normal of at least 64 samples
-  (`attached_sampler`); and normals against each other or carried into the
-  part's frame. A world position or facing, object coordinates from an
-  object that stays behind, scene occlusion or rays, local occlusion or a
-  local ray along a fixed world direction, and a Bevel of fewer samples
-  still need the rest bake: a few Bevel samples lie on a world-facing
-  basis, so they shift as the part turns. Every library family's twin and
-  `FORGE_WornMetal`'s certify. The gate takes local twins as finish groups
-  whatever their names (`finish_groups`).
-- `texture_swim` and `wear_hold` bake a part that reads a Bevel of at least
-  64 samples at 128 samples instead of 16 (`_check_samples`); at 16 their
-  noise alone passes the swim limit. Other parts keep 16.
-- With world coordinates, keep the live finish on a moving part only where
-  `texture_swim` passes it. Height and facing hold only under a turn about a
-  vertical axis or a level slide, and occlusion and the lip ray only with no
-  neighbour left behind within their reach. The checks also take a moving part whose own
-  material, outside a finish group, reads the world into its Principled
-  BSDF's base colour, roughness or metal: occlusion, a ray cast, a world
-  position or facing, a camera coordinate, or another object's coordinates
-  (`WORLD_READS` in `forge/finish.py`). A read that reaches only the normal
-  or emission is not measured.
-- Bake what a moving part still reads of the world with `finish.bake_world_reads`
-  on the parts `finish.moving_parts(..., direct=True)` returns, after the
-  last pass that changes their meshes or materials. Each part needs a mesh
-  of its own. It replaces only the world reads that colour, roughness and
-  metal take: occlusion and ray casts are baked at rest into a float atlas,
-  and world positions, facings and other objects' coordinates are spliced
-  to their rest values through a frame stored on each face. A Bevel normal
-  or a local occlusion samples the part's own geometry differently at each
-  pose, so it is baked at rest too, on the parts set apart, and a Bevel normal is turned with the part and bent with
-  its surface where a shape key or deform bends it. Noise, masks and mixing
-  stay live, so the finish at rest matches the live one. On an
-  indexing set each face reads the world as its orbit's representative does
-  at rest, and occlusion is averaged over the places the set passes
-  through, so the loop closes. A mesh that wraps the turn's axis is cut
-  where faces of different representatives meet, on creases where it can;
-  the report's `frame seams (m)` gives each cut's length. It first takes
-  any earlier rest-bake splice off the groups and records what it read in
-  the saved scene, which the production `finish-certified` gate checks
-  without baking: a part it cannot certify prints its reasons (`REASONS`
-  in `forge/finish.py`).
+The slow swim and wear checks are under VERIFY. Use them only to settle a doubt or for an owner
+decision.
 
 REUSABLE IMPL
 : `forge/bl/mat.py`: `worn_metal_group`, `worn_metal`, `GRIME_VERDIGRIS`,
@@ -176,18 +146,14 @@ VERIFY
   size is lost to antialiasing, and runs on fewer than about a tenth of the
   pixels do not read. A lit debug mask is not linear in its value, so
   threshold it before judging coverage (`cc_weather.weather_group('runs>0.5')`).
-: On moving parts, `forge verify <build> --profile expert --set model`
-  (the expert profile's `finish-swim` and `finish-wear`) bakes each part to its own UVs and measures each texel's largest channel
-  change from rest, in 0 to 255 levels. A part keyed out of the render for
-  some of the loop counts only at the frames it shows at, against the first
-  of them when keys hide it at rest. `texture_swim` bakes the shaded
-  albedo at every sixteenth of the loop and fails a part past 0.4 mean or 8
-  at the 99th percentile. `wear_hold` bakes value, roughness and metal at the
-  same frames (`--wear-picked`: only the two that carry the motion
-  furthest, which on v5 passed 17 parts the swim fails) and fails past 1.5
-  or 24. On the chamber the swim takes about 55 minutes. Passing evidence
-  from both, on the inputs `certify` read, lets `forge review
-  --accept-expert` record an owner decision that clears a refusal.
+: Run `forge verify <build> --profile expert --set model` on moving parts only to settle a doubt
+  or for an owner decision. It runs `finish-swim` and `finish-wear`, which bake each moving part
+  at frames across the loop and compare each texel with rest, in 0 to 255 levels. A part that
+  reads a 64-sample Bevel is baked at 128 samples instead of 16. `finish-swim` fails a part past
+  0.4 mean or 8 at the 99th percentile, and `finish-wear` past 1.5 mean or 24. Passing results
+  from both let `forge review --accept-expert` record an owner decision that clears a refusal.
+  `--wear-picked` measures only the two frames with the most motion. It is a quick screen and
+  cannot support `--accept-expert`.
 
 PROMOTE
 : Already `canonical`. Move a technique here when a second build composes the

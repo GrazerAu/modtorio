@@ -4,11 +4,11 @@
         [--out <richness.json>]
 
 Run as `forge diag richness`. Measures the candidate (else the build's declared source) in
-headless Blender, the base frame (else frame 0 of the build's last render when no candidate is
-given) and, when the game's data is configured, the vanilla peers its `review.json` names
-(`forge.richness`). Prints the table, with the `plain_parts` and `local_materials` waivers that
-review applies, and writes `richness.json`, by default to the build's output folder. Exits 0
-when it measured and 2 when it could not.
+headless Blender, the frame given (else, when no candidate is given, frame 0 of the build's last
+render at rest, the base with any mechanism over it) and, when the game's data is configured,
+the vanilla peers its `review.json` names (`forge.richness`). Prints the table, with the
+`plain_parts` and `local_materials` waivers that review applies, and writes `richness.json`, by
+default to the build's output folder. Exits 0 when it measured and 2 when it could not.
 """
 
 from __future__ import annotations
@@ -37,7 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("build")
     parser.add_argument("--source", help="a saved candidate .blend to measure in place of the "
                                          "declared source")
-    parser.add_argument("--frame", help="the base frame to measure the outline and detail on")
+    parser.add_argument("--frame", help="the frame to measure the outline and detail on: the "
+                                        "resting frame, base with any mechanism over it")
     parser.add_argument("--out", help="where to write richness.json")
     args = parser.parse_args(argv)
     try:

@@ -11,7 +11,7 @@ problem and a SUMMARY, writes `scene-check.json`, and exits 1 on any problem. `-
 fails only projection, output and lighting geometry; look departures remain reported. `--report`
 prints all problems and exits 0 for diagnosis. A pinned override
 without a stated reason is printed as a note. `--defaults` holds a project's scene defaults
-(`forge.scene.PROJECT_KEYS`); the tiers are in `skills/forge/references/spec-scene.md`.
+(`forge.scene.PROJECT_KEYS`); the tiers are in `skills/forge/references/render-contract.md`.
 
 No render: the check reads the scene, so it needs no GPU.
 """

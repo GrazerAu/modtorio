@@ -7,7 +7,7 @@
 `--check certify` bakes nothing. It opens the saved source as saved, not as the render prepares
 it, since the rest bake's provenance records the saved file, and runs `forge.bl.finish.certify`:
 each moving part is certified or refused with its reasons, one `uncertified: <part>, <reasons>;
-run forge verify --profile expert` line each, unless a fresh owner decision in the bundle's
+<fix>` line each, unless a fresh owner decision in the bundle's
 `finish-acceptance.json` accepts it (`forge.finish.accepted`), which prints an `accepted:` line
 and the `ACCEPTED_EXPERT` marker. It writes `finish-certified.json` to the build's output folder
 and exits 1 when a part is refused and not accepted. A procedural build is prepared as the render
@@ -182,7 +182,8 @@ def certify(a, mod, spec, source_root, source_path, identity, t0) -> int:
     for part, why in sorted(result["accepted"].items()):
         print(f"accepted: {part}, {', '.join(why)}; owner decision on expert evidence", flush=True)
     for part, why in sorted(refused.items()):
-        print(f"uncertified: {part}, {', '.join(why)}; run forge verify --profile expert",
+        print(f"uncertified: {part}, {', '.join(why)}; pin its look to the part, join what moves "
+              "with it, or bake it at rest if it bends (technique-machine-grime.md, Moving parts)",
               flush=True)
     if result["accepted"] and not refused:
         print(f"{ff.ACCEPTED_MARKER} {len(result['accepted'])} part(s)", flush=True)

@@ -82,6 +82,10 @@ class Answer:
     excluded: list["Exclusion"] = field(default_factory=list)
     named: tuple[str, ...] = ()
     """The library material ids the query names."""
+    project_materials: list[tuple[int, catalog.ProjectMaterial, str | None]] = field(
+        default_factory=list)
+    """The project's material library classes the query matches, each with the variant its call
+    names; listed ahead of `materials` when a project is known."""
 
     @property
     def has_recipe(self) -> bool:
@@ -185,6 +189,16 @@ def _rank_recipes(query: str, hits, named):
     return kept, excluded
 
 
+def rank_recipes(query: str, corpus: list[recipes.Recipe],
+                 materials: list[catalog.Material]):
+    """The recipe half of `find`: `(kept, excluded)`, each a best-first list of `(score, item)`.
+
+    The C6 recall fixture (`tests/test_find_recall.py`) holds this to the answers a modeller
+    expects without loading the asset catalogue the rest of `find` ranks."""
+    return _rank_recipes(query, recipes.rank(query, corpus),
+                         catalog.named_materials(query, materials))
+
+
 def _rank_assets(hits, named):
     """Assets with the library's materials applied: a part stated only for other materials is
     excluded; a primitive is only raised."""
@@ -228,6 +242,24 @@ def _rank_materials(query: str, materials, named):
     return ranked
 
 
+def _rank_project_materials(query: str, classes):
+    """A project's library classes by the materials ranking's weights: the class name, then its
+    variants and the palette colours they name, then those colours' prose. Each comes with the
+    variant its call names: the one the query names most, else the class's default."""
+    wanted = text.words(query)
+    ranked = []
+    for entry in classes:
+        variants = [(len(wanted & text.words(f"{v} {p}")), v) for v, p in entry.variants]
+        score = 12 * len(wanted & text.words(entry.name))
+        score += 7 * len(wanted & text.words(" ".join(f"{v} {p}" for v, p in entry.variants)))
+        score += 3 * len(wanted & text.words(entry.text))
+        if score:
+            best = max(variants, key=lambda pair: pair[0], default=(0, None))
+            ranked.append((score, entry, best[1] if best[0] else entry.default))
+    ranked.sort(key=lambda row: (-row[0], row[1].name))
+    return ranked
+
+
 def _rank_builds(query: str, entries, named):
     """Builds by id and summary; a build using a named material gains as a tag match does."""
     wanted = text.words(query)
@@ -245,12 +277,13 @@ def _rank_builds(query: str, entries, named):
 
 
 def find(query: str, *, limit: int = 5, recipe_name: str | None = None,
-         corpus: Corpus | None = None) -> Answer:
-    """One lookup. Recipe first, then what already implements it, ranked by applicability."""
+         corpus: Corpus | None = None, project: str | None = None) -> Answer:
+    """One lookup. Recipe first, then what already implements it, ranked by applicability. With
+    a `project`, its material library's classes (`catalog.project_library`) rank as well."""
     corpus = corpus or Corpus.load()
     named = catalog.named_materials(query, corpus.materials)
     answer = Answer(query=query, named=named)
-    hits, excluded = _rank_recipes(query, recipes.rank(query, corpus.recipes), named)
+    hits, excluded = rank_recipes(query, corpus.recipes, corpus.materials)
     if recipe_name:
         selected = next((recipe for recipe in corpus.recipes if recipe.name == recipe_name), None)
         if selected is None:
@@ -274,6 +307,9 @@ def find(query: str, *, limit: int = 5, recipe_name: str | None = None,
     answer.assets = assets[:limit]
     answer.excluded = _displaced(excluded, hits, 3) + _displaced(refused, assets, limit)
     answer.materials = _rank_materials(query, corpus.materials, named)[:limit]
+    if project:
+        answer.project_materials = _rank_project_materials(
+            query, catalog.project_library(project))[:limit]
     answer.builds = _rank_builds(query, corpus.builds, named)[:limit]
     return answer
 

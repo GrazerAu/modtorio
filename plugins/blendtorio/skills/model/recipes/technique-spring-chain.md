@@ -17,7 +17,7 @@ WHAT
 APPLIES WHEN
 : A tail, a flap, a hanging strap, a rope end or a held tool on a cord should swing after the
   body or machine part that carries it, in a looping action.
-  [gearing-drive.md](../../forge/references/gearing-drive.md) says why a loose part must swing
+  [model-mechanisms.md](../../forge/references/model-mechanisms.md) says why a loose part must swing
   and why its loop closes on its periodic steady state.
 
 DO NOT APPLY
@@ -32,7 +32,7 @@ DO NOT APPLY
 3. Call `spring_chain.bake_loop(rig, chain, parent, frames, fps=..., hz=..., damping=...)` once
    per loop, with the frames a second the game plays: 60 times the frames a tick, which on a
    crafting machine is `animation_speed` times `animation_progress` times its crafting speed
-   ([loop length](../../forge/references/machine-anatomy.md#loop-length)). Pass
+   ([loop length](../../forge/references/model-mechanisms.md#loop-length)). Pass
    `close_frame` when the action's last frame repeats its first.
 4. Start from soft springs toward the tip, such as 4.0, 3.4, 2.9 and 2.5 Hz with damping 0.55,
    and `drive` 1. Raise `drive` for a cartoon swing.
@@ -46,7 +46,7 @@ EXCEPTIONS
   means it has not reached its steady state: raise `settle` or the damping, because a large
   closing spread reads as a drift.
 : A chain whose swing is a few linear modes can take the closed-form steady state in
-  gearing-drive.md instead.
+  model-mechanisms.md instead.
 
 REUSABLE IMPL
 : `forge/bl/spring_chain.py`.

@@ -22,18 +22,20 @@ DO NOT APPLY
 : A heat connection ([construction/heat-pipe-connection](construction-heat-pipe-connection.md)).
 : A pipe entity's own sprites, its straight runs, corners and end caps. Those belong to the pipe
   ([construction/pipe-tube](construction-pipe-tube.md)), and only a pipe draws a cap.
-: A fluid layer inside the body, such as a vat's surface ([glow-and-emissive.md](../../forge/references/glow-and-emissive.md)).
+: A fluid layer inside the body, such as a vat's surface ([model-glow.md](../../forge/references/model-glow.md)).
 
 ## PREFERRED METHOD
 
 1. Declare the connections in the brief and in `review.json` `connections`, from the prototype's
    fluid boxes: positions, whether the building rotates, and the host part behind each place.
    `forge.connections.declare(spec, prototype_connections, rotatable=..., hosts=...)` returns the
-   places in every facing ([connections.md](../../forge/references/connections.md)). Draw them on
+   places in every facing ([model-connections.md](../../forge/references/model-connections.md)). Draw them on
    the massing board.
 2. Put a vessel, a wall or a housing behind each place, reaching to within the fitting's depth of
-   the edge. A place with no face behind it moves the connection or the feature before the owner
-   approves the massing.
+   the edge. A place with no face behind it moves the connection or the feature, or, where the
+   consumer's kit draws one, ends in the ground (`ground`,
+   [model-connections.md](../../forge/references/model-connections.md#declaring)), before the owner approves
+   the massing.
 3. Model nothing between the vessel and the edge. No stub, spout, nozzle, collar or flange is
    baked into the body, rotatable or not: the body shows in every facing and every recipe, joined
    or not, so a baked stub shows where no pipe is joined.

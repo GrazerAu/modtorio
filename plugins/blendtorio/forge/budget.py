@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from . import atlas
 from .contract import EntitySpec, check_sheet, geometry
 from .views import output_names
 
@@ -186,16 +187,57 @@ def cropped_estimate(spec: EntitySpec, sheets: dict[str, dict],
     return {"estimated_bytes": total, "estimated_mib": total / MIB}
 
 
-def packed_cost(spec: EntitySpec, metadata: dict, calibration: dict) -> dict:
-    """What the packed build ships, from sheet-metadata.json and the wiring's rules.
+def _loads(spec: EntitySpec, name: str, layer: dict,
+           direction: str | None) -> list[tuple[str, int, int, int, int]]:
+    """The sheets the wiring loads for one packed pass, each as
+    `(file, frame width, frame height, line_length, unique frames)`: a split pass's static frame
+    and each tile's unique frames, which its `frame_sequence` replays; otherwise the pass's sheet
+    at `frames_for`, one frame for a held pass."""
+    split = layer.get("split")
+    if split:
+        static = split["static"]
+        loads = [(static["file"], static["width"], static["height"], 1, 1)] if static else []
+        return loads + [(t["file"], t["width"], t["height"], t["line_length"], t["frame_count"])
+                        for t in split["tiles"]]
+    from .sheet import filename_for
 
-    The pre-render estimate prices every pass at its full canvas on every
-    frame. A packed build knows better: crop passes ship their union crop, a
-    held layer ships one frame, and a split pass ships its static frame plus
-    each tile's unique frames. `decoded` is RGBA8, the uncompressed upper
-    bound. Neither figure counts the engine's own trimming of transparent
-    frame borders, so both are upper bounds.
+    return [(filename_for(spec, name, direction), layer["width"], layer["height"],
+             layer.get("line_length", spec.line_length), spec.frames_for(name))]
+
+
+def _file_costs(root: Path | None, load: tuple[str, int, int, int, int]) -> list[int] | None:
+    """`atlas.sheet_costs` of one load read from `root`; None when the file cannot be read."""
+    if root is None:
+        return None
+    import numpy as np
+    from PIL import Image
+
+    file, width, height, line_length, frames = load
+    try:
+        with Image.open(root / file) as image:
+            alpha = np.asarray(image.convert("RGBA"))[:, :, 3]
+        return atlas.sheet_costs(alpha, width, height, line_length, frames)
+    except (OSError, ValueError):
+        return None
+
+
+def packed_cost(spec: EntitySpec, metadata: dict, calibration: dict,
+                root: str | Path | None = None) -> dict:
+    """What the packed build makes Factorio load, from sheet-metadata.json and the sheets in
+    `root`.
+
+    The pre-render estimate prices every pass at its full canvas on every frame. A packed
+    build knows better: a crop pass ships its union crop, a held layer one frame, and a split
+    pass its static frame plus each tile's unique frames. Each of those frames is priced at the
+    engine's trimmed-and-padded size (`atlas.frame_cost`), read from its sheet. A row's
+    `basis` is `files` when every sheet was read, `rectangles` when none was and `mixed`
+    otherwise; an unread sheet (`unread`) prices each frame untrimmed, `atlas.padded` of its
+    rectangle, which bounds the engine's cost from above. `requested_pixels` is the
+    rectangles' area before trimming and padding. Atlas packing is not modelled; the probe
+    measured it at -8% to +14% of the padded figure. `decoded` is these atlas pixels in RGBA8.
     """
+    rates = calibration["bytes_per_pixel"]
+    folder = Path(root) if root is not None else None
     directions = output_names(spec.views, spec.directions) or (None,)
     rows = []
     for direction in directions:
@@ -204,27 +246,34 @@ def packed_cost(spec: EntitySpec, metadata: dict, calibration: dict) -> dict:
             layer = branch.get(name, {})
             if layer.get("absent") or "width" not in layer:
                 continue
-            split = layer.get("split")
-            if split:
-                static = split["static"]
-                pixels = (static["width"] * static["height"] if static else 0) + sum(
-                    t["width"] * t["height"] * t["frame_count"] for t in split["tiles"])
-                layers = (1 if static else 0) + len(split["tiles"])
-            else:
-                pixels = layer["width"] * layer["height"] * spec.frames_for(name)
-                layers = 1
-            bpp = (calibration["bytes_per_pixel"]["shadow"] if "shadow" in name
-                   else calibration["bytes_per_pixel"]["color_hq"])
+            loads = _loads(spec, name, layer, direction)
+            pixels = requested = frames = 0
+            unread = []
+            for load in loads:
+                _, width, height, _, count = load
+                costs = _file_costs(folder, load)
+                if costs is None:
+                    unread.append(load[0])
+                    costs = [atlas.padded(width, height)] * count
+                pixels += sum(costs)
+                requested += width * height * count
+                frames += count
+            bpp = rates["shadow"] if "shadow" in name else rates["color_hq"]
             rows.append({
                 "key": f"{direction}/{name}" if direction else name,
-                "layers": layers,
+                "layers": len(loads),
+                "frames": frames,
+                "basis": ("rectangles" if len(unread) == len(loads)
+                          else "mixed" if unread else "files"),
+                "unread": unread,
+                "requested_pixels": requested,
                 "pixels": pixels,
                 "unsplit_pixels": layer["width"] * layer["height"] * spec.frames_for(name),
                 "estimated_bytes": round(pixels * bpp),
-                "decoded_bytes": round(pixels * calibration["bytes_per_pixel"]["decoded_rgba"]),
+                "decoded_bytes": round(pixels * rates["decoded_rgba"]),
             })
     decoded = sum(r["decoded_bytes"] for r in rows)
-    unsplit = sum(r["unsplit_pixels"] for r in rows) * calibration["bytes_per_pixel"]["decoded_rgba"]
+    unsplit = sum(r["unsplit_pixels"] for r in rows) * rates["decoded_rgba"]
     total = sum(r["estimated_bytes"] for r in rows)
     return {
         "passes": rows,
@@ -251,8 +300,10 @@ def absent(metadata: dict, direction: str | None, name: str) -> bool:
     return bool(isinstance(layer, dict) and layer.get("absent", False))
 
 
-def shipped(spec: EntitySpec, metadata: dict | None, calibration: dict, forecast: dict) -> dict:
-    """The budget verdict on what a packed build ships: `packed_cost` judged by `judge`.
+def shipped(spec: EntitySpec, metadata: dict | None, calibration: dict, forecast: dict,
+            root: str | Path | None = None) -> dict:
+    """The budget verdict on what a packed build ships: `packed_cost` of the sheets in `root`
+    judged by `judge`.
 
     The forecast (`estimate`) is judged instead when the metadata (`read_sheet_metadata`) is
     unreadable or malformed, or when a pass it does not mark absent has no packed row, so a
@@ -263,7 +314,7 @@ def shipped(spec: EntitySpec, metadata: dict | None, calibration: dict, forecast
         reason = "sheet metadata unreadable"
     else:
         try:
-            packed = packed_cost(spec, metadata, calibration)
+            packed = packed_cost(spec, metadata, calibration, root)
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             reason = f"sheet metadata malformed ({type(exc).__name__}: {exc})"
         else:

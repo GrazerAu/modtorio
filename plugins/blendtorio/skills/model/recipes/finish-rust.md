@@ -23,7 +23,7 @@ DO NOT APPLY
 : Copper and brass, which run verdigris, and lead, which runs nothing
   ([finish/verdigris](finish-verdigris.md)). A part painted over iron: the
   paint is a coating patch
-  ([modelling-materials.md](../../forge/references/modelling-materials.md)),
+  ([model-materials.md](../../forge/references/model-materials.md)),
   and rust shows only where the patch leaves the body bare.
 
 ## PREFERRED METHOD
