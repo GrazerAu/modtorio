@@ -1,6 +1,6 @@
 # AGENTS.md: modtorio marketplace
 
-This folder is the `modtorio` plugin marketplace (`GrazerAu/modtorio`), not a workspace.
+This folder contains the `modtorio` plugin marketplace (`GrazerAu/modtorio`).
 
 ## Plugin users
 
@@ -14,6 +14,8 @@ them:
 - Do not follow the maintainer rules below; they publish the plugin.
 
 ## Maintainers
+
+Inside the control workspace apply `../../AGENTS.md` and resolve `-ToolingId modtorio` if needed.
 
 - `plugins/blendtorio/` changes only through the engine's publish script,
   `python scripts/publish_plugin.py [--push]` in `tooling/Blender`. Do not edit, commit or revert
