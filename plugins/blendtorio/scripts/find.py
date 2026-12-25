@@ -47,7 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from forge import discover, entities, paths  # noqa: E402
+from forge import discover, entities, paths, recipes  # noqa: E402
 
 
 def _print_answer(answer: discover.Answer, limit: int, *, details: bool = False) -> None:
@@ -225,8 +225,9 @@ def main() -> int:
     except KeyError as exc:
         p.error(exc.args[0])
     models = discover.catalog.search_library(args.query, project=project, limit=args.limit)
-    references = {"source": "skills/forge/references/model-workflow.md",
-                  "reuse": "skills/forge/references/model-workflow.md",
+    model_skill = (recipes.RECIPES.parent / "SKILL.md").relative_to(ROOT).as_posix()
+    references = {"source": model_skill,
+                  "reuse": model_skill,
                   "live_session": "skills/forge/references/model-mcp.md"}
     if args.json:
         print(json.dumps({

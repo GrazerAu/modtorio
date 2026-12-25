@@ -52,6 +52,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from . import worker_admission as workers
 import subprocess
 import sys
 import tempfile
@@ -89,9 +90,12 @@ class ConvertError(ValueError):
 
 def git_status(root: Path) -> tuple[Path | None, list[Path]]:
     """`(toplevel, paths)`: the git work tree holding `root` and every path `git status` reports
-    changed or untracked under it, absolute; `(None, [])` outside a work tree. Read-only: it takes
-    no optional locks, so the index is never refreshed or written."""
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    changed or untracked under it, absolute; `(None, [])` outside a work tree or without git. Any
+    other `rev-parse` failure (a timeout, a `safe.directory` refusal) is a `ConvertError`, never
+    read as no repository. Read-only: it takes no optional locks, so the index is never refreshed
+    or written."""
+    # LC_ALL=C keeps git's "not a git repository" message in English for the check below.
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
     root = Path(root).resolve()
 
     def git(*args: str) -> subprocess.CompletedProcess:
@@ -100,10 +104,15 @@ def git_status(root: Path) -> tuple[Path | None, list[Path]]:
 
     try:
         top = git("rev-parse", "--show-toplevel")
-    except (OSError, subprocess.TimeoutExpired):
+    except FileNotFoundError:  # no git installed
         return None, []
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ConvertError(f"git rev-parse did not finish in {root}: {exc}") from exc
     if top.returncode != 0:
-        return None, []
+        error = top.stderr.decode("utf-8", "replace").strip()
+        if "not a git repository" in error.lower():
+            return None, []
+        raise ConvertError(f"git rev-parse failed in {root}: {error}")
     toplevel = Path(top.stdout.decode("utf-8").strip()).resolve()
     try:
         done = git("status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", ".")
@@ -160,7 +169,7 @@ def run_blender(op: str, job: dict, *, log: Path | None = None,
         argv = [blender(), "-b", "--python-exit-code", "1", "--python-expr",
                 BOOT.format(root=str(ROOT)), "--", op, str(job_path), str(result_path)]
         try:
-            done = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True,
+            done = workers.run(argv, stage="convert", cwd=ROOT, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ConvertError(f"Blender did not run {op}: {exc}") from exc

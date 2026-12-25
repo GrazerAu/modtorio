@@ -51,7 +51,7 @@ from ..lights import (
     tint_memberships,
 )
 from ..scene import known_pass
-from . import anim, gpu_queue, rig
+from . import anim, gpu_queue, line_shaft, rig
 
 
 def _node_trees():
@@ -1179,6 +1179,14 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
     return written
 
 
+@contextmanager
+def _oriented(spec, view):
+    with turned(source_yaw(view)):
+        line_shaft.check_direction(spec, bpy.context.scene,
+                                   view.factorio_key or view.name, view.yaw_deg)
+        yield
+
+
 def render(spec: EntitySpec, outdir: str, samples: int = 128,
            *, allow_directions: bool = False, prepare_view=None,
            views: tuple[View, ...] | None = None, clean_scene=None,
@@ -1214,7 +1222,7 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
             clean_scene()
             prepare_view(view)
         rig.apply(view_spec, samples=samples)
-        with turned(source_yaw(view)):
+        with _oriented(spec, view):
             return _frames(
                 view_spec, os.path.join(outdir, spec.id),
                 absent_passes=view.absent_passes,
@@ -1236,7 +1244,7 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
             clean_scene()
             prepare_view(view)
             rig.apply(view_spec, samples=samples)
-            with turned(source_yaw(view)):
+            with _oriented(spec, view):
                 written[direction] = _frames(
                     view_spec, os.path.join(outdir, spec.id, direction),
                     label=f"{direction:<6} ", absent_passes=view.absent_passes,
@@ -1244,7 +1252,7 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
                                    if runtime_setup is not None else None), frames=frames)
         else:
             rig.apply(view_spec, samples=samples)
-            with turned(source_yaw(view)):
+            with _oriented(spec, view):
                 written[direction] = _frames(
                     view_spec, os.path.join(outdir, spec.id, direction),
                     label=f"{direction:<6} ",
@@ -1301,7 +1309,7 @@ def cardinal_evidence(
         yaw = CARDINAL_EVIDENCE_YAWS[key]
         path = os.path.join(outdir, spec.id, "_turntable", f"yaw{yaw:03d}.png")
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with turned(source_yaw(view)):
+        with _oriented(spec, view):
             with _entity_pass("base", spec):
                 scene.render.filepath = path
                 bpy.ops.render.render(write_still=True)
@@ -1447,6 +1455,7 @@ def preview(spec: EntitySpec, path: str, samples: int = 48, frame: int = 0) -> s
     """
     rig.apply(spec, samples=samples)
     scene = bpy.context.scene
+    line_shaft.check_direction(spec, scene)
     scene.frame_set(spec.source_frame(frame, "base"))
     rig.validate_preserved_sun(spec)
     os.makedirs(os.path.dirname(path), exist_ok=True)

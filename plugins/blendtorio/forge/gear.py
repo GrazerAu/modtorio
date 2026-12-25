@@ -450,10 +450,16 @@ def meshing_phase(angle_to_partner: float, teeth: int, *, driver: bool) -> float
     no phases set anywhere.
 
     Point a tooth of the driver at its partner, and a *gap* of the driven back
-    at the driver:
+    at the driver. **Each gear takes its own bearing to its partner**, so on one
+    pair the driven gear's `b` is the driver's `a` turned by `pi`:
 
         driver:  phase = a
-        driven:  phase = a + pi - pi/teeth
+        driven:  phase = b + pi - pi/teeth     an even tooth count
+                 phase = b + pi                an odd tooth count
+
+    An even wheel looks the same turned by `pi`, so half a step off `b + pi` is
+    half a step off `b`. An odd wheel has a gap opposite each tooth, so a tooth
+    at `b + pi` already puts the gap at `b`.
 
     `angle_to_partner` is measured in the gear's own local frame. For a gear
     stood vertical by `rotation_euler.x = -pi/2`, local +Y maps to world -Z, so
@@ -461,7 +467,8 @@ def meshing_phase(angle_to_partner: float, teeth: int, *, driver: bool) -> float
     """
     if driver:
         return angle_to_partner
-    return angle_to_partner + pi - pi / teeth
+    phase = angle_to_partner + pi - pi / teeth
+    return phase + pi / teeth if teeth % 2 else phase
 
 
 def meshing_phase_from(driver_phase: float, angle_driver_to_partner: float,
@@ -484,11 +491,16 @@ def meshing_phase_from(driver_phase: float, angle_driver_to_partner: float,
         phase = angle_partner_to_driver + pi - pi/teeth_partner
                 - e * teeth_driver / teeth_partner
 
+    with `pi/teeth_partner` more when `teeth_partner` is odd, as in
+    `meshing_phase`. Each angle is that gear's own bearing to the other, so the
+    two differ by `pi` when both gears turn about the same axis.
+
     `e` is how far the driver is from nominal, and the partner has to be turned
     back by the ratio of that -- external gears counter-rotate, which is where
     the minus sign comes from.
     """
     step = tau / teeth_driver
     e = (driver_phase - angle_driver_to_partner + step / 2.0) % step - step / 2.0
-    return (angle_partner_to_driver + pi - pi / teeth_partner
-            - e * teeth_driver / teeth_partner)
+    phase = (angle_partner_to_driver + pi - pi / teeth_partner
+             - e * teeth_driver / teeth_partner)
+    return phase + pi / teeth_partner if teeth_partner % 2 else phase

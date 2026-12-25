@@ -53,5 +53,5 @@ VERIFY
   pair checks in its receipt.
 
 PROMOTE
-: A second asset, such as a clockwork reactor, triggers component extraction
-  review under [model-workflow.md](../../forge/references/model-workflow.md).
+: When a second asset, such as a clockwork reactor, needs it, propose the component in the
+  [lookback](../SKILL.md#lookback-after-promotion).

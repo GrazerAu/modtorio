@@ -279,6 +279,9 @@ class Context:
     tiles: int | None = None
     frame: str | None = None
     stride: int | None = None
+    raw: str | None = None
+    """The folder holding `<asset id>/` with the frames a gate that reads every view measures: a
+    review packet's `raw`; None reads the output root `forge run` writes."""
 
     def __post_init__(self):
         # Gates take the module id (`calib_tank`); `forge` verbs take the bundle id
@@ -330,9 +333,15 @@ class Gate:
         return None
 
 
+LIVE_OUTPUT = ("--python-expr", "import sys; (sys.stdout.reconfigure)(line_buffering=True)")
+"""Blender holds its Python's printed lines back until it exits when a pipe reads them, which would
+make a healthy gate look stalled (`forge.review.STALL_SECONDS`). It ignores PYTHONUNBUFFERED. The brackets keep the call out of the queue's job name, which
+takes any `module.function(` here for a stage (`forge.bl.gpu_queue.job_args`)."""
+
+
 def _blender_stage(stage: str, *extra: str) -> Callable[[Context], list[str]]:
     def argv(ctx: Context) -> list[str]:
-        out = [blender(), "-b", "--python-exit-code", "1",
+        out = [blender(), "-b", *LIVE_OUTPUT, "--python-exit-code", "1",
                "-P", str(ROOT / "run.py"), "--",
                "--build", ctx.build, "--stage", stage]
         if stage == "clearance" and ctx.stride:
@@ -343,7 +352,7 @@ def _blender_stage(stage: str, *extra: str) -> Callable[[Context], list[str]]:
 
 def _blender_script(name: str) -> Callable[[Context], list[str]]:
     def argv(ctx: Context) -> list[str]:
-        return [blender(), "-b", "--python-exit-code", "1",
+        return [blender(), "-b", *LIVE_OUTPUT, "--python-exit-code", "1",
                 "-P", str(ROOT / "scripts" / name), "--",
                 "--build", ctx.build]
     return argv
@@ -353,6 +362,29 @@ def _script(name: str, *args: str) -> Callable[[Context], list[str]]:
     def argv(ctx: Context) -> list[str]:
         return [system_python(), str(ROOT / "scripts" / name), ctx.build, *args]
     return argv
+
+
+def _fill_argv(ctx: Context) -> list[str]:
+    """`scripts/footprint_fill.py` on a ground building. A build that is also a belt, structure,
+    rotated sprite, item or resource has no single ground footprint edge to fill, so the gate does
+    not apply to it."""
+    others = sorted(set(classes_of(ctx.build)) - {BUILDING})
+    if others:
+        raise Inapplicable(f"footprint fill measures ground buildings; this build is also "
+                           f"{'+'.join(others)}")
+    return ([system_python(), str(ROOT / "scripts" / "footprint_fill.py"), ctx.build]
+            + (["--raw", ctx.raw] if ctx.raw else []))
+
+
+def _tree_argv(ctx: Context) -> list[str]:
+    """`scripts/tree_shape.py`, which says itself which builds are not trees. A build that is also
+    a belt, structure, rotated sprite, item or resource draws no standing tree."""
+    others = sorted(set(classes_of(ctx.build)) - {BUILDING})
+    if others:
+        raise Inapplicable(f"tree shape measures standing trees; this build is also "
+                           f"{'+'.join(others)}")
+    return ([system_python(), str(ROOT / "scripts" / "tree_shape.py"), ctx.build]
+            + (["--raw", ctx.raw] if ctx.raw else []))
 
 
 # ------------------------------------------------------------------ the gates
@@ -817,6 +849,49 @@ RENDER_GATES: tuple[Gate, ...] = (
              "vessel measured against the building band fails for having done "
              "the right thing. An asset-specific height criterion must be "
              "declared and bound in review.json; it replaces only the height band.",
+    ),
+    Gate(
+        key="footprint-fill",
+        title="Footprint filled north and south, no view stretched",
+        sets=(RENDER,),
+        interpreter="system",
+        enforcement=ADVISORY,
+        measures="In each shipping view, the body at rest (base with any mechanism, no shadow) "
+                 "on the registered grid: per pixel column across the footprint, the depth in "
+                 "tiles from the north edge down to the first opaque pixel; the gap from the "
+                 "lowest art to the south edge; and whether the view stretches the plan. Prints "
+                 "each figure's verdict against the limits in forge.footprint_fill and the "
+                 "build's declarations.",
+        argv=_fill_argv,
+        concurrent=True,
+        classes=(BUILDING,),
+        note="Advisory here by the owner's request (2026-12-19): it judges before a candidate "
+             "reaches the owner, in forge review, --form and --preview, which run it on their "
+             "own frames (Context.raw) and report a failing view as a finding. forge run reads "
+             "the output root and only prints. The owner's acceptance is a review.json "
+             "footprint_fill or footprint_south declaration with its own ceiling, or "
+             "stretched_views; rolling stock with a rotated sprite, flora, robots, "
+             "vessels, walls and one-tile builds print not applicable.",
+    ),
+    Gate(
+        key="tree-shape",
+        title="Tree crown depth and trunk width",
+        sets=(RENDER,),
+        interpreter="system",
+        enforcement=ADVISORY,
+        measures="In each shipping view of a flora build with a leaf layer, the north-south "
+                 "spread of the ground shadow over the crown's width, and the solid wood across "
+                 "the trunk, every stem added, 1.1 tiles above the foot. Prints both with "
+                 "vanilla's range and each "
+                 "one's verdict against the limits in forge.tree_shape.CHECKS and the build's "
+                 "declaration.",
+        argv=_tree_argv,
+        concurrent=True,
+        classes=(BUILDING,),
+        note="Advisory here and judged in forge review, --form and --preview, as footprint-fill "
+             "is. The owner's acceptance of a flat crown or a thin trunk is a review.json "
+             "tree_shape entry for that build with its own floor; any other class, and flora "
+             "without a leaf layer or a shadow, prints not applicable.",
     ),
     Gate(
         key="loop-seam",

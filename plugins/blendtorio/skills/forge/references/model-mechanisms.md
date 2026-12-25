@@ -1,8 +1,7 @@
 # Mechanisms and motion
 
-Read when: designing a working machine's mechanisms, motion, loop, states or recipe tint, or
-anything that spins, meshes, links, springs or swings, or an inserter. Sizes are pixels at 64 per
-tile. Vanilla figures are measured on Factorio 2.0.77 to 2.1.25.
+Use for mechanisms, animation, states, recipe tint and inserters. Sizes assume 64 px per tile.
+Vanilla measurements cover Factorio 2.0.77 to 2.1.25.
 
 ## Form
 
@@ -21,18 +20,22 @@ tile. Vanilla figures are measured on Factorio 2.0.77 to 2.1.25.
 ## Detail inside the outline
 
 `forge diag richness <build> --source <candidate.blend>` (or a packet's `richness.json`) measures
-the luma gradient inside the silhouette, eroded 3 px, on frame 0. A machine passes at a
-`grad_mean` of at least 13.5 and a `share_over_8` of at least 0.52, just under the vanilla
-minimum (foundry 13.7 and 0.54). Vanilla earns it with hard-edged parts and dark gaps; soft bevels
+the luma gradient inside the silhouette, eroded 3 px, on frame 0. Vanilla machines read a
+`grad_mean` of at least 13.7 and a `share_over_8` of at least 0.54 (foundry). This is a hint and
+passes nothing. Vanilla earns it with hard-edged parts and dark gaps; soft bevels
 on every edge lower it, and material noise raises it without adding a part, so judge beside
 vanilla too.
 
 ## Motion
 
+- Declare each Timber Shaft port's moving mesh in both builds, e.g.
+  `line_shafts=(("Shaft through rod", "X"),)`. In the north pose X runs east-west and Y
+  north-south. Turn under 180° per sample. Forge checks positive world rotation in every
+  rendered facing, including previews.
 - Continuous work is a continuous loop of rotating parts; batch work is a stroke cycle that starts
   and ends in the closed pose. Make every frame a plausible machine at rest; an `idle_animation`
   needs the frame count of `animation`.
-- Make the motion large: 41 to 73% of opaque pixels change in vanilla's mechanism machines.
+- Aim for vanilla's 41 to 73% of opaque pixels changing.
 - A continuous loop moves the visible surface about 1 px a frame and ends on one repeat of the
   pattern. Choose tooth count, radius and frame count together.
 - A stroke cycle uses 64 or 128 frames, eases both ends of each stroke on one curve solved closed,

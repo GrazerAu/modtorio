@@ -22,9 +22,10 @@ runtime commit and the engine version, and each preview's digest. Its modes:
 a capture matching the packet and capture one when there is none (`ensure_preview`).
 `_install_acceptance` copies only `ACCEPTED_FILES`, the acceptance record and the capture into
 `review/accepted/`, and `_promote_pin` moves the previews beside the master, removes the accepted
-`source.blend`, the orphaned `.review-*.blend` snapshots and the candidates older than the
-promoted one, and records again what the master reads (`<stem>.deps.json`). Those steps run after
-the promotion is committed, so one that fails is reported in the result and never raised.
+`source.blend`, the orphaned `.review-*.blend` snapshots and, in a bundle that holds one build, the
+candidates older than the promoted one, and records again what the master reads
+(`<stem>.deps.json`). Those steps run after the promotion is committed, so one that fails is
+reported in the result and never raised.
 """
 
 from __future__ import annotations
@@ -843,7 +844,8 @@ def _older_candidates(build: str, accepted_dir: Path, beside: Path,
     `<stem>.deps.json`; return them. The promoted candidate itself and any newer one, such as a
     parallel revision, stay, and so does every hidden file: a review's snapshot is
     `_orphan_snapshots`'s to remove once its process has ended. Nothing goes when the promoted
-    candidate is not there to compare with."""
+    candidate is not there to compare with, or when the bundle holds another build: its builds
+    share the folder, and neither a file's name nor its date tells whose candidate it is."""
     from .inputs import deps_path
     try:
         manifest = json.loads((accepted_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -853,6 +855,8 @@ def _older_candidates(build: str, accepted_dir: Path, beside: Path,
         return []
     folder = bundle / "candidate"
     if not promoted.is_file() or not folder.is_dir():
+        return []
+    if sum(found.bundle == bundle for found in entities.index().values()) > 1:
         return []
     cutoff = promoted.stat().st_mtime_ns
     removed: list[Path] = []

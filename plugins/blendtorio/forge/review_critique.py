@@ -14,27 +14,134 @@ from . import entities, paths
 from .review_gate import (digest, read_state, reset_critique_rounds, save_state, target_identity,
                           upgrade_state)
 from .sources import sha256
-from .review_packet import (_config, _expected_native_request, _item_build, _latest_packet, _text,
-                            _validate_packet_images)
+from .review_packet import (_DECISION_TAG, _OWNER_TAG, _config, _expected_native_request,
+                            _item_build, _latest_packet, _text, _validate_packet_images, _words,
+                            names, reference_images)
 
 
 CRITIQUE_STAGES = ("form", "full")
 CRITIQUE_VERDICTS = ("present", "approve with fixes", "revise", "input failure")
 CRITIQUE_EFFORT = ("small", "moderate", "large")
 CRITIQUE_PASSES = ("present", "approve with fixes")
+REFERENCE_VERDICTS = ("faithful", "drifted", "departed")
+"""A critique's verdict on one design reference image (review-gate.md § Critique loop):
+`faithful` keeps every element of it the brief keeps, `drifted` still reads as it but has
+weakened or lost elements, `departed` no longer reads as it."""
 # C11: critiques per stage that may end without a passing verdict before the loop stops.
 MAX_CRITIQUE_ROUNDS = 3
 NO_CRITIQUE = "no critique recorded"
+CRITIQUE_SCHEMA = 3
+"""A bound critique record's schema. 3 adds `references`; schema 2 records, bound before it,
+still read (`critiques`)."""
 
 
 def _critique_name(stage: str) -> str:
     return f"critique-{stage}.json"
 
 
+REFERENCE_KEYS = ("image", "verdict", "kept_elements", "weakened_elements", "lost_elements")
+"""A critique's entry for one design reference image (review-gate.md § Critique loop)."""
+
+
+def _excused(element: str, owner_items: list[str] | None) -> bool | None:
+    """Whether an owner item excuses `element`: the element ends with an owner tag, and the owner
+    item carrying that tag names the element's text as whole words (`names`). None when the
+    element carries no owner tag, or, without `owner_items`, when the tag cannot yet be checked."""
+    tag = _OWNER_TAG.search(element)
+    if tag is None:
+        return None
+    if owner_items is None:
+        return True
+    text = element[:tag.start()]
+    for item in owner_items:
+        own = _DECISION_TAG.search(item)
+        if own and _words(own.group(0)) == _words(tag.group(0)) and names(item[:own.start()],
+                                                                          text):
+            return True
+    return False
+
+
+def _validate_references(data: dict, prepared: dict | None) -> None:
+    """The critique's `references`: one entry per design reference image of the request, each
+    with `REFERENCE_KEYS`. `faithful` lists what it kept and nothing weakened or lost;
+    `drifted` lists what it kept and at least one element weakened or lost; `departed` at least
+    one weakened or lost. A lost element is named, as whole words, in a tier 1 finding's text, a
+    weakened one in a tier 1 or 2 finding's, unless the element ends with the owner tag of an
+    owner item that names it (`_excused`). With `prepared`, every element, its owner tag
+    stripped, is also named as whole words in the brief the request names; without it neither
+    the brief nor the owner items are checked yet. An `input failure` critique need not cover
+    every reference."""
+    rows = data["references"]
+    if not isinstance(rows, list):
+        raise ValueError("critique references must be a list")
+    owner_items = None if prepared is None else prepared.get("brief_decisions", {}).get("owner", [])
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != set(REFERENCE_KEYS)
+                or not _text(row["image"]) or row["verdict"] not in REFERENCE_VERDICTS
+                or not all(isinstance(row[key], list) and all(map(_text, row[key]))
+                           for key in REFERENCE_KEYS[2:])):
+            raise ValueError("each critique reference has an image, a verdict "
+                             f"({', '.join(REFERENCE_VERDICTS)}) and kept_elements, "
+                             "weakened_elements and lost_elements as lists of text")
+        changed = row["weakened_elements"] + row["lost_elements"]
+        if row["verdict"] == "faithful" and (changed or not row["kept_elements"]):
+            raise ValueError(f"critique reference {row['image']}: faithful lists the elements it "
+                             "kept and none weakened or lost")
+        if row["verdict"] != "faithful" and not changed:
+            raise ValueError(f"critique reference {row['image']}: {row['verdict']} lists each "
+                             "element weakened or lost")
+        if row["verdict"] == "drifted" and not row["kept_elements"]:
+            raise ValueError(f"critique reference {row['image']}: drifted lists the elements it "
+                             "kept; a candidate that kept none has departed")
+        for key, tiers in (("lost_elements", (1,)), ("weakened_elements", (1, 2))):
+            texts = [finding["text"] for finding in data["findings"] if finding["tier"] in tiers]
+            for element in row[key]:
+                excused = _excused(element, owner_items)
+                if excused is False:
+                    raise ValueError(f"critique reference {row['image']}: {element!r} cites an "
+                                     "owner tag whose owner item does not name it")
+                if excused is None and not any(names(text, element) for text in texts):
+                    raise ValueError(
+                        f"critique reference {row['image']}: {key[:-9]} element {element!r} is "
+                        f"named in no tier {' or '.join(map(str, tiers))} finding's text and no "
+                        "owner item excuses it")
+    if prepared is None:
+        return
+    try:
+        brief = Path(prepared["brief"]).read_text(encoding="utf-8") if rows else ""
+    except (KeyError, OSError) as exc:
+        raise ValueError(f"the request's brief cannot be read to check reference elements: {exc}")
+    for row in rows:
+        for key in REFERENCE_KEYS[2:]:
+            for element in row[key]:
+                tag = _OWNER_TAG.search(element)
+                if not names(brief, element[:tag.start()] if tag else element):
+                    raise ValueError(f"critique reference {row['image']}: {key[:-9]} element "
+                                     f"{element!r} is not named, as whole words, in the brief")
+    expected = [Path(name).as_posix()
+                for name in reference_images(prepared.get("design_references", []))]
+
+    def matches(image: str) -> list[str]:
+        given = Path(image).as_posix().removeprefix("./")
+        return [name for name in expected if name == given or name.endswith("/" + given)]
+
+    seen = []
+    for row in rows:
+        found = matches(row["image"])
+        if len(found) != 1 or found[0] in seen:
+            raise ValueError(f"critique reference {row['image']} names no single design reference "
+                             "image of the request, or repeats one")
+        seen.append(found[0])
+    missing = [name for name in expected if name not in seen]
+    if missing and data["verdict"] != "input failure":
+        raise ValueError("critique references give no verdict for "
+                         + ", ".join(Path(name).name for name in missing))
+
+
 def _validate_critique(data, packet: Path | None = None, prepared: dict | None = None,
                        manifest: dict | None = None) -> dict:
     """An independent critique as `review-gate.md` § Critique loop reports it."""
-    keys = {"stage", "verdict", "findings", "input_failures", "reviewer"}
+    keys = {"stage", "verdict", "findings", "input_failures", "reviewer", "references"}
     if not isinstance(data, dict) or set(data) != keys:
         raise ValueError(f"a critique has exactly {sorted(keys)}")
     if data["stage"] not in CRITIQUE_STAGES:
@@ -86,6 +193,7 @@ def _validate_critique(data, packet: Path | None = None, prepared: dict | None =
     if data["verdict"] in ("present", "approve with fixes") and any(
             row["tier"] == 1 for row in data["findings"]):
         raise ValueError("an open tier 1 finding makes the critique verdict revise")
+    _validate_references(data, prepared)
     return data
 
 
@@ -211,7 +319,7 @@ def critique_review(build: str, critique_path: Path, packet: Path | None = None,
         except (OSError, ValueError):
             prev_manifest = None
     when = when or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    record = {"schema": 2, **critique, "build": build, "review_key": manifest["key"],
+    record = {"schema": CRITIQUE_SCHEMA, **critique, "build": build, "review_key": manifest["key"],
               "manifest_sha256": manifest_hash,
               "source_sha256": manifest["source_sha256"],
               "critique_sha256": digest(Path(critique_path)), "recorded_at": when}

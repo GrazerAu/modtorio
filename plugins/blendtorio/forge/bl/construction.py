@@ -58,7 +58,8 @@ def evaluate(parts=None):
             evaluated=visible[name].evaluated_get(dg);mesh=evaluated.to_mesh()
             try:
                 metrics=topology_metrics([evaluated.matrix_world@v.co for v in mesh.vertices],
-                                         [tuple(p.vertices) for p in mesh.polygons])
+                                         [tuple(p.vertices) for p in mesh.polygons],
+                                         mirrored=evaluated.matrix_world.is_negative)
             finally:
                 evaluated.to_mesh_clear()
             rows_.append(metrics)

@@ -1,6 +1,6 @@
 """Cordage: lashings, frapping turns, and coils of rope.
 
-Rope is a **detachable object** in the sense `model-workflow.md` uses the word --
+Rope is a **detachable object** in the sense `skills/forge-model/SKILL.md` uses the word --
 a lashing round a joint reads no datum of the building it binds, and a coil on a
 floor reads nothing at all but where it was put down. It therefore lives here
 rather than inline, and it lives here from the first use rather than the second.

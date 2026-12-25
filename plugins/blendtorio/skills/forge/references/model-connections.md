@@ -16,16 +16,23 @@ is a worked example.
 - No pipe stubs, spouts, nozzles, collars or flanges at a connection. The engine draws the kit
   sprite only while a pipe is joined; a stub baked into the body shows where no pipe is joined.
   `forge review` runs `body_check` with no fitting built and fails a body solid at a connection.
-- A vessel behind every connection row: a drum, valve chest, tank, cistern or channel, banded and
-  finished, clear of neighbours' fittings (`conn_clear`). Plan them with the footprint. A one-view
-  body needs one behind every place its connection turns to, or a ground ending. A place a
-  feature blocks moves the connection or the feature, never the fitting into the feature.
+- Every pipe needs something to join, in every direction the building can turn. Use a tank or drum
+  the machine needs anyway, use the building's own wall, or run the pipe into the ground. Plan this
+  with the footprint and keep it clear of the pipes next to it (`conn_clear`).
+- Shape the pipe cover to fit the building. If the wall is round, sloped or stepped, curve the
+  cover to meet it or bend its flange to match. Never add a box, chest or flat pad to the building
+  just so a pipe has somewhere to join. [owner 2026-12-24: "you can make the pipe covers mould to
+  wahtever is suitable and believable"]
+- If a straight pipe can't reach the wall, make the shaped piece a kit vessel
+  ([Declaring](#declaring)).
+- If a part of the building is in the way, move the part or the connection. Never push the pipe
+  through it.
 - Anything that meets vanilla art takes vanilla sizes: pipe bore and flange, heat pipe twin
   tubes, clamp spacing and pixels.
 
 ## Declaring
 
-`declare(spec, connections, rotatable=, hosts=, heights=, sockets=, kit_vessels=, ground=)` takes
+`declare(spec, connections, rotatable=, hosts=, heights=, sockets=, kit_vessels=, ground=, masonry=)` takes
 the connections as the prototype lists them on the north-facing entity (`kind`, `position`,
 `direction`, and the 1-based fluid `box`). It returns one place per tile edge, keyed by the edge's
 initial and tile (`S1`, `E0`); a rotatable building has a place per connection per facing. It
@@ -44,6 +51,10 @@ A fluid socket (`sockets`) carries the fluid from the host to the fitting, burie
 vessel the kit draws only where a pipe is joined. Both are meshes hidden from the body render. A
 ground place has no vessel; its kit turns the fitting into the ground. `body_check` ends each ray
 at the first host, socket or kit vessel it meets.
+
+`fitting`, `build` and `registration` do not work on a kit vessel, so build that cover yourself.
+Make its flange the game's size ([Fluid fittings](#fluid-fittings)), tag every part with the
+place's `KEY` and `KIND`, then check it with `render_kit` and `kit_problems`.
 
 ## Fluid fittings
 
@@ -65,13 +76,21 @@ at the first host, socket or kit vessel it meets.
 
 ## Masonry fittings
 
-A brick or stone body takes a brick arch module per fluid place, built apart and rendered as a
-kit: a barrel vault on the pipe's axis ending in a rowlock ring of radii 0.36 to 0.495, 0.12 deep,
-filled with running-bond brick. North and south axis at z 0.40, face 0.05 inside the seam anchor;
-side edges at z 0.205 on `side_y(spec, row, z, UP_PX['fluid'])`, face on the edge. A module takes
-the body's wall brick and grime, with soot where gas leaks and damp at the foot; a cleaner module
-reads as added later. Check each junction in game with `forge diag connection-shot`, by day and
-night.
+List each brick or stone fluid place in `connections.masonry` in the review declaration.
+For a separate kit on an approved body pass those keys to `declare` or carry `masonry=True`
+on its rotated records. Forge also recognises generated brick hosts by their `brick_uv` mesh
+attribute. Preserve the requirement through rotation and mirroring.
+
+Build a running-bond barrel vault over the metal core and a rowlock ring around the mouth.
+Use radii 0.36 to 0.495 and depth 0.12. For north and south place the axis at z 0.40 and
+the face 0.05 inside the seam anchor. On the sides start at z 0.205 on
+`side_y(spec, row, z, UP_PX['fluid'])` with the face on the edge. Keep the core and cover
+concentric if the host needs a higher axis on that line. Match the wall brick and grime,
+with soot where gas leaks and damp at the foot.
+
+Keep both meshes hidden from the body render. Give them the fitting's `KEY`, `KIND` of
+`fluid` and `PART` of `vault` or `rowlock`. Render them together in the connected
+`pipe_picture`. The free port keeps its original wall.
 
 ## How the engine draws them
 
@@ -103,6 +122,17 @@ Proven on Factorio 2.1.23; probe again on an engine update.
   other solid a holdout, ungraded.
 
 ## Verification
+
+Run `registration` on the built fittings and `kit_problems` on the rendered kit and its
+mirrored mappings. Stop on any problem. The body review cannot inspect these hidden meshes.
+For masonry, registration and kit rendering check the crown and both sides of the arch
+against the pipe axis. A missing or misplaced vault or ring fails. A second pass masks the
+metal core to measure the masonry visible in each connected sprite. A copper-only crop fails.
+
+Compare free and connected ports in game by day and night for each facing and mirror state.
+Keep both captures with the delivery. Check the wall, cover and adjacent pipe together.
+Stop if the wall hides the exposed vault, the fitting caps a joined pipe, or a cover stays
+on a free port. Check the layer order in both idle and working states after changing it.
 
 | Check | Fails |
 |---|---|

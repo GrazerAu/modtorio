@@ -22,10 +22,10 @@ APPLIES WHEN
   drain, a condensate outlet or a condenser's cold end.
 
 DO NOT APPLY
-: Hot parts. Heat dries water: inside a `HEAT` source the patina, leak and
-  sweat layers vanish ([finish/heat-tint](finish-heat-tint.md)).
-  Non-metal families take drip runs only; they do not read wear sources other
-  than `SOOT`.
+: Hot parts. Heat dries water: inside a `HEAT` source the patina, leak,
+  efflorescence (`salt`) and sweat layers vanish ([finish/heat-tint](finish-heat-tint.md)).
+  `brick` and `masonry` read `PATINA` and `LEAK` for lime-salt efflorescence;
+  other non-metal families take drip runs only and read `SOOT` alone.
 
 ## PREFERRED METHOD
 

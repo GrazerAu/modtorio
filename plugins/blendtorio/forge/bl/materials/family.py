@@ -1,7 +1,8 @@
 """Scaffolding the new family groups share: a group whose interface is its schema (BRIEF C3).
 
 `start(family)` empties group `FORGE_<Family>` and gives it one input per schema socket, with the
-schema's default, plus `Soot Field` for `wear.wear_sources`, and the `Shader` and mask outputs.
+schema's default, plus one `<Kind> Field` per wear-source kind its layers read (always including
+`Soot Field`), and the `Shader` and mask outputs.
 The schema is the one place a family's levers and defaults are stated, so the group cannot drift
 from the files that set it. Metal and timber keep the worn graphs' own interfaces.
 """
@@ -17,15 +18,27 @@ KINDS = {"rgb": "NodeSocketColor", "float": "NodeSocketFloat"}
 
 def inputs(family: str) -> list[tuple]:
     """The group's input rows `(name, "INPUT", socket_type, default)`, schema order."""
+    schema = library.schema(family)
     rows = []
-    for _key, (_section, spec) in library.fields(library.schema(family)).items():
+    for _key, (_section, spec) in library.fields(schema).items():
         if "socket" not in spec:
             continue  # a node field sets a node in the material, not the group
         default = spec.get("default")
         if spec["kind"] == "rgb" and default is not None:
             default = rgba(default)
         rows.append((spec["socket"], "INPUT", KINDS[spec["kind"]], default))
-    rows.append(("Soot Field", "INPUT", "NodeSocketFloat", 0.0))
+    # Wire every cause-empty field the family's layers read (always keeping Soot Field first).
+    contract = library.layers()
+    fields = ["SOOT"]
+    for layer in schema["layers"]:
+        src = contract[layer]["source"]
+        if src == "geometry":
+            continue
+        for kind in (tok.strip() for tok in src.split(",")):
+            if kind and kind not in fields:
+                fields.append(kind)
+    for kind in fields:
+        rows.append((f"{kind.title()} Field", "INPUT", "NodeSocketFloat", 0.0))
     return rows
 
 

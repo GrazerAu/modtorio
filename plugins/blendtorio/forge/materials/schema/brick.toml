@@ -8,8 +8,8 @@
 family = "brick"
 group = "FORGE_Brick"
 doc = "Fired brick in a running bond with firing variation, splash and runs."
-layers = ["cavity_grime", "splash", "drip_runs", "source_soot"]
-masks = ["cavity", "dirt", "drip", "soot"]
+layers = ["cavity_grime", "splash", "drip_runs", "source_soot", "heat_tint", "efflorescence"]
+masks = ["cavity", "dirt", "drip", "soot", "heat", "salt"]
 
 [look]
 clay = { kind = "rgb", socket = "Clay Color", required = true }
@@ -37,3 +37,7 @@ drip = { kind = "float", socket = "Drip", default = 0.30, min = 0.0, max = 1.0 }
 drip_color = { kind = "rgb", socket = "Drip Color", default = [0.12, 0.083, 0.048] }
 soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
 soot_color = { kind = "rgb", socket = "Soot Color", default = [0.028, 0.026, 0.023] }
+heat = { kind = "float", socket = "Heat", default = 0.80, min = 0.0, max = 2.0 }
+heat_color = { kind = "rgb", socket = "Heat Color", default = [0.22, 0.095, 0.055], doc = "Kiln-baked or scorched tint inside HEAT sources" }
+salt = { kind = "float", socket = "Salt", default = 0.75, min = 0.0, max = 2.0 }
+salt_color = { kind = "rgb", socket = "Salt Color", default = [0.56, 0.50, 0.41], doc = "Chalky lime-salt efflorescence" }

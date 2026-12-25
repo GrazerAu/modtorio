@@ -15,12 +15,15 @@ WHAT
   it: a hot part carries no verdigris, leak or sweat.
 
 APPLIES WHEN
-: Metal near a fire or carrying hot fluid: firebox jackets, still heads, the
-  hot end of a condenser, vapour lines, exhausts.
+: Metal near a fire or carrying hot fluid (firebox jackets, still heads, the
+  hot end of a condenser, vapour lines, exhausts), and `brick` or `masonry`
+  surfaces exposed to radiant heat (kiln arches, firebox throats, flues).
 
 DO NOT APPLY
-: Non-metal families; they have no heat layer. A part that glows: that is
-  emission ([model-glow.md](../../forge/references/model-glow.md)).
+: Families without a `heat` mask (`timber`, `ceramic`, `plaster`, `fibre`,
+  `glass`, `emissive`). A part that glows: that is emission
+  ([model-glow.md](../../forge/references/model-glow.md)), or
+  [cooling metal](finish-cooling-metal.md) when it was just cast or heated.
 
 ## PREFERRED METHOD
 

@@ -7,16 +7,6 @@ rebuild. Evidence: grep `docs/history/learnings/belts.md`.
 
 ## Rendering a belt set
 
-```powershell
-forge render <b> --stage belt-geometry          # all 20 rows, no GPU; run before every belt render
-forge render <b> --stage belt --belt-rows east  # prove one row cheaply
-forge render <b> --stage belt --pack            # render, then pack out/<id>/<id>.png
-forge diag belt-run <b> east --tiles 6          # one row down a run
-forge diag belt-layout <b> --all                # rows against each other: rings and tees
-forge diag belt-vs-vanilla <b>                  # each row beside vanilla's row of the same index
-forge verify <b> --set render                   # flow direction and joins, PASS or FAIL per row
-```
-
 The build supplies `BELT` (a `BeltSpec`) and `build_belt(bspec, direction)`, rebuilding the art
 per row. The model turns and the rig stays put: the sun and camera are fixed in the game world,
 and Object-coordinate materials follow the yaw. Everything but camera and resolution comes from
@@ -115,9 +105,7 @@ Exclude a see-through surface at ground level from the shadow pass (`ob.visible_
 two closed rings and four tees (a fourth entry element of `1` draws on the endings layer).
 `forge verify <b> --set render` reads joins off the packed sheet and fails a ground patch over an
 eighth of a tile or a join step above `BeltSpec.join_step_max`; without a ceiling the step is
-NOT-ENFORCED. Set the ceiling from the build's own measured joins (vanilla 1.39 to 1.43). Before
-handoff, look in game at a scene holding every join: free ends each way, starts beside a passing
-belt, tees, both rings, splitters and undergrounds each way with nothing feeding them.
+NOT-ENFORCED. Set the ceiling from the build's own measured joins (vanilla 1.39 to 1.43).
 
 Step whole tiles in any composite, and measure a suspected seam as the Fourier amplitude at the
 tile frequency before changing geometry.
@@ -132,8 +120,7 @@ upscaled by nearest neighbour; it is not a gate. It keeps one palette for the wh
 
 `forge/structure.py`: a build supplies `STRUCTURE` (a `StructureSpec`), `SPEC` for the rig, and
 `build_structure(sspec, direction, variant)`; `library/calibration/builds/test-structure.py` is
-the fixture. Stages: `--stage structure-geometry` (no GPU), `--stage structure
---structure-cells direction_out:north`, `--stage structure --pack`.
+the fixture. The geometry stage runs without a GPU.
 
 - **The frame is fixed**: `frame_tiles` centred on the origin, so `shift = 0` and
   `scale = TILE_PX / ppt`. The geometry stage fails content outside the cell; `pack_structure`

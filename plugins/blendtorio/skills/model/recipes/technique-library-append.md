@@ -52,7 +52,7 @@ AVOID BY DEFAULT
 
 EXCEPTIONS
 : The brief records **extend** and the owner approved changing an asset another build uses;
-  otherwise copy it into the bundle and change the copy.
+  otherwise leave it as it is and follow the project's `STYLE.md` on local copies.
 : A one-off detail that reads the host's dimensions stays local.
 
 VERIFY
@@ -62,6 +62,6 @@ VERIFY
 : The candidate's dependency record lists each appended library asset after `forge validate`.
 
 PROMOTE
-: A part authored in one build that a second build needs goes to the library after a promotion
-  review: its own `.blend`, `preview.png` and `receipt.json`, then `forge library index` checks
-  the receipt against the file.
+: Propose a part a second build needs in the [lookback](../SKILL.md#lookback-after-promotion).
+  If the owner adopts it, it gets its own `.blend`, `preview.png` and `receipt.json`, then
+  `forge library index` checks the receipt against the file.

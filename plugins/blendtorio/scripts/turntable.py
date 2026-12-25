@@ -86,8 +86,9 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from forge import worker_admission as workers  # noqa: E402
 from forge import entities, paths  # noqa: E402
-from forge.gates import blender  # noqa: E402
+from forge.gates import LIVE_OUTPUT, blender  # noqa: E402
 
 BLENDER = blender()
 
@@ -148,14 +149,14 @@ def render_views(build: str, spec, out: Path, samples: int) -> float:
         raise SystemExit(f"[turntable] Blender not found at {BLENDER}")
 
     cmd = [
-        BLENDER, "-b", "--python-exit-code", "1",
+        BLENDER, "-b", "--python-exit-code", "1", *LIVE_OUTPUT,
         "-P", str(ROOT / "run.py"), "--",
         "--build", build, "--stage", "turntable",
         "--samples", str(samples), "--out", str(out),
     ]
     print(f"[turntable] rendering 4 views at {samples} samples")
     t0 = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=str(ROOT))
+    proc = workers.run(cmd, stage="turntable", cwd=str(ROOT))
     dt = time.perf_counter() - t0
     if proc.returncode != 0:
         raise SystemExit(f"[turntable] render failed with exit code {proc.returncode}")

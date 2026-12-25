@@ -2,24 +2,27 @@
 name: technique/baked-simulation
 kind: technique
 status: candidate
-intents: fluid simulation, mantaflow, liquid surface, stirred liquid, sloshing, churn, splash, foam, vortex, swirling tank, mixer liquor, liquid in a moving or tumbling vessel, loop a fluid simulation, seamless fluid loop, bake a simulation into the source
-impl: none
-last_verified: 2026-10-22 (against the exemplar and its bakes, docs/evidence/mixer-liquor-sim-2026-10-18, and the contact chamber's well, docs/evidence/contact-chamber-well-sim-2026-10-22)
-summary: Bake the solver against the master's own moving parts, ship its solved meshes as one object per frame, and close the loop by blending level sets of the loop's first frames with the frames that follow its last.
+intents: fluid, liquid, water, molten metal, melt, slag, pour, thin stream, tap, casting, filling a mould, fluid physics, fluid simulation, mantaflow, liquid surface, stirred liquid, sloshing, churn, splash, foam, vortex, swirling tank, mixer liquor, liquid in a moving or tumbling vessel, loop a fluid simulation, seamless fluid loop, bake a simulation into the source
+impl: forge/bl/geonodes.py
+last_verified: 2026-12-25 (the pour against the reverberatory furnace's tap; the bakes on 2026-10-22 against the exemplar, docs/evidence/mixer-liquor-sim-2026-10-18, and the contact chamber's well, docs/evidence/contact-chamber-well-sim-2026-10-22)
+summary: Every visible liquid that moves is simulated. Bake the solver against the master's own moving parts, ship its solved meshes one per frame, and close the loop by blending level sets of the loop's first frames with the frames that follow its last.
 ---
 
-# A stirred liquid baked into the loop
+# A liquid simulated into the loop
 
 WHAT
-: A liquid that a stirrer visibly churns, splashes and foams, shipped in the source as solved meshes
-  that loop with the building.
+: A liquid that is stirred, sloshes, pours or fills, shipped in the source as solved meshes that
+  loop with the building.
 
 APPLIES WHEN
-: A building shows an open or windowed liquid whose motion the camera can read, and a moving part
-  in the source drives it or the vessel itself moves.
+: The camera can see a liquid that moves in any way: a moving part drives it, its vessel moves, or
+  it flows, pours, fills, drips or bubbles. A stirred or sloshing body follows the steps below. A stream only a few
+  hundredths of a tile wide follows [A thin pour](#a-thin-pour).
 
 DO NOT APPLY
-: Still or slowly rising liquid: animate the level or a shader. Steam and smoke:
+: A liquid nothing moves: it lies flat, so model its level. Water drawn on a belt or a belt
+  structure: [class-belts-structures.md](../../forge/references/class-belts-structures.md).
+  Steam and smoke:
   [technique-steam-loop.md](technique-steam-loop.md). Liquid the camera cannot see.
 
 ## PREFERRED METHOD
@@ -55,7 +58,10 @@ DO NOT APPLY
    it would to frame 73. Meshing every frame the same way keeps their finish alike. Assert the
    wrap is no larger than the median frame step.
 6. Keep only what the camera can see, decimate each frame to about 50,000 faces, and save the
-   source compressed. Each frame is one object keyed visible on its own frame alone, with constant
+   source compressed. For small shapes use `geonodes.flipbook`: one object holds them all and shows
+   each on its own frame. Pass `first` as the loop's first source frame, 0 unless the build sets
+   `source_frame_range`. The furnace's pour is 24 shapes of 3,600 to 12,100 faces. For the heavy
+   frames of a bake each frame is one object keyed visible on its own frame alone, with constant
    interpolation; frame 1's object is visible again on `LOOP + 1`. Forge mutes these keys in the
    passes that exclude the objects. An object linked into a light's receiver collection joins it as
    an include entry, and a light with one lights its includes alone, so set every entry's link state
@@ -68,14 +74,34 @@ DO NOT APPLY
    mask in the glow pass alone: an object per frame sharing its mesh and its visibility keys, black
    and passing about 0.15 of what lies behind.
 
+### A thin pour
+
+A thin stream falls between Mantaflow's cells. Run it as particles in Python outside Blender, with
+the model's own sizes and the motion of its moving parts. The furnace's stream took particles
+0.0055 apart, and four loops ran in about 15 seconds.
+
+1. Run a few loops, each from the last one's end, and keep the last. The furnace ran four. Compare
+   the last two, and run more when they differ. Give every particle a heat that falls with time and
+   store it as `melt_heat`: Cycles reads `heat` as smoke.
+2. Mesh the falling liquid each frame from a smooth distance field. Stretch falling particles along
+   their speed so the stream does not break into beads, and drop lone strays.
+3. Over the loop's last six frames blend its field into that of the loop before, so the end grows
+   into the beginning.
+4. In the vessel take the surface's height instead of a mesh, and let it settle into the solid
+   piece that leaves. That piece cools by [finish-cooling-metal.md](finish-cooling-metal.md).
+5. Show the shapes with `geonodes.flipbook`, its `first` set as in step 6 above. Leave the pour out
+   of the idle state, or a stopped building shows a stream that hangs in the air.
+
 REUSABLE IMPL
-: none
+: `forge/bl/geonodes.py` (`flipbook`) shows the shapes. The solvers are prior art, not an API.
 
 LOCAL EXEMPLAR
 : A copper mixer's liquor-simulation pass, with its bake script beside its
   evidence. Prior art: both name the kettle's objects.
 : The moving vessel: a contact chamber's well-liquid pass, with the bake, seam
   and close-up scripts beside its evidence.
+: The thin pour: a reverberatory furnace's tap, `melt_sim.py` and `melt_mesh.py` in its bundle's
+  `authoring/`. Both carry the furnace's own sizes.
 
 AVOID BY DEFAULT
 : Keeping only a height field of the solver's surface on the old liquid. Smoothed and clamped to
@@ -96,5 +122,5 @@ VERIFY
   and tint frames at game size, and the source's size.
 
 PROMOTE
-: Move the level-set seam and per-frame objects into `forge/bl` when a second building ships a
-  simulation.
+: Move the level-set seam into `forge/bl` with the next building that bakes one, and the particle
+  solver with the second building that pours.

@@ -2,14 +2,18 @@
 from dataclasses import dataclass, asdict
 import hashlib
 import json
+import locale
 import math
+import os
 from pathlib import Path
 import subprocess
+import sys
+import threading
 import time
 import traceback
 import uuid
 
-from . import paths
+from . import paths, worker_admission as workers
 from .hashing import file_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,20 +28,76 @@ class CommandResult:
     def to_dict(self):
         return asdict(self)
 
-def run_command(argv, *, cwd=ROOT, timeout=600, log_dir=None):
+STALL_SECONDS = 600
+"""How long a command may print nothing before it is stopped. There is no limit on its whole time:
+the GPU queue prints every minute while it waits, and a render prints every frame. A healthy
+collision sweep has gone five minutes without a line on a busy PC."""
+
+def _stop(proc):
+    """End `proc`, and on Windows everything it started, so a stalled Blender leaves the GPU queue.
+    One stuck in the graphics driver may outlive this; the caller goes on without it."""
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                           timeout=30)
+        proc.kill()
+        proc.wait(30)
+    except subprocess.TimeoutExpired:
+        pass
+
+def _watched(argv, cwd, stall):
+    """Run `argv` until it ends or prints nothing for `stall` seconds: (exit code, or None when it
+    was stopped, and its output, stdout first)."""
+    with workers.launch(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        env={**os.environ, "PYTHONUNBUFFERED": "1"}) as proc:
+        return _monitor(proc, stall)
+
+
+def _monitor(proc, stall):
+    heard = [time.monotonic()]
+    printed = ([], [])
+
+    def drain(stream, into):
+        while chunk := stream.read1(65536):
+            into.append(chunk)
+            heard[0] = time.monotonic()
+
+    readers = [threading.Thread(target=drain, args=pair, daemon=True)
+               for pair in zip((proc.stdout, proc.stderr), printed)]
+    try:
+        for reader in readers:
+            reader.start()
+        while proc.poll() is None:
+            quiet = time.monotonic() - heard[0]
+            if quiet >= stall:
+                break
+            try:
+                proc.wait(min(1.0, stall - quiet))
+            except subprocess.TimeoutExpired:
+                pass
+        code = proc.poll()
+    finally:
+        if proc.poll() is None:
+            _stop(proc)
+    for reader in readers:
+        reader.join(30)
+    text = "".join(b"".join(part).decode(locale.getpreferredencoding(False), "replace") for part in printed)
+    return code, text.replace("\r\n", "\n")
+
+def run_command(argv, *, cwd=ROOT, stall=STALL_SECONDS, log_dir=None):
     directory = Path(log_dir or paths.logs_dir())
     directory.mkdir(parents=True, exist_ok=True)
     log = directory / (uuid.uuid4().hex + ".log")
     start = time.monotonic()
     rc = None
     try:
-        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
-        rc = proc.returncode
-        output = (proc.stdout or "") + (proc.stderr or "")
-        status = "success" if rc == 0 else "nonzero_exit"
-    except subprocess.TimeoutExpired as exc:
-        status = "timeout"
-        output = str(exc.output or "") + str(exc.stderr or "") + traceback.format_exc()
+        rc, output = _watched(argv, cwd, stall)
+        status = "stalled" if rc is None else "success" if rc == 0 else "nonzero_exit"
+        if rc is None:
+            output += f"\n[forge] stopped: it printed nothing for {stall:g} s\n"
+    except workers.AdmissionTimeout as exc:
+        status = "admission_timeout"
+        output = str(exc)
     except OSError as exc:
         status = "launch_denied" if isinstance(exc, PermissionError) else "launch_error"
         output = traceback.format_exc()

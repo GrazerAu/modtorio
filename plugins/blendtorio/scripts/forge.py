@@ -31,6 +31,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from forge import worker_admission as workers  # noqa: E402
 from forge import paths  # noqa: E402
 from forge.gates import blender, system_python  # noqa: E402
 
@@ -64,7 +65,7 @@ def _sha(path: Path) -> str:
 
 
 def _run(argv: list[str]) -> int:
-    return subprocess.run(argv, cwd=ROOT, check=False).returncode
+    return workers.run(argv, executable=BLENDER, cwd=ROOT, check=False).returncode
 
 
 def _python(script: str, *args: str) -> list[str]:
@@ -361,6 +362,7 @@ def _new_bundle(args: argparse.Namespace) -> int:
     print(json.dumps({"bundle": str(bundle), "adapter": str(adapter), "master": str(master),
                       "brief": str(bundle / "brief.md"), "log": str(bundle / "log.md"),
                       "review": str(bundle / "review.json"),
+                      "before_review": CONNECTIONS_HINT,
                       "style": str(style_path), "style_change": style_note},
                      indent=2))
     return 0
@@ -793,9 +795,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     if not cached:
         receipt.unlink(missing_ok=True)
         details.unlink(missing_ok=True)
-        result = subprocess.run(
+        result = workers.run(
             [str(BLENDER), "-b", "--python-exit-code", "1", str(path),
-             "--python", str(Path(inspection.__file__)), "--", str(details)],
+             "--python", str(Path(inspection.__file__)), "--", str(details)], stage="inspect",
             cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
         log = directory / "blender.log"
         log.write_text((result.stdout or "") + (result.stderr or ""), encoding="utf-8", newline="\n")
@@ -950,6 +952,8 @@ def cmd_review(args: argparse.Namespace) -> int:
     if args.preview:
         result = preview(args.build, Path(args.source))
         _supplied_table(result.get("supplied_geometry"))
+        _fill_table(result.get("footprint_fill"))
+        _tree_table(result.get("tree_shape"))
         print(json.dumps(result, indent=2))
         return 1 if result.get("findings") else 0
     if args.packet and not (args.accept_owner or args.critique):
@@ -976,6 +980,8 @@ def cmd_review(args: argparse.Namespace) -> int:
                 args.build, Path(args.source))
     except ReviewFindings as exc:
         _richness_table(exc.packet)
+        _fill_table(_fill_record(exc.packet))
+        _tree_table(_tree_record(exc.packet))
         _supplied_table(exc.supplied_geometry)
         failed = {"status": "INPUT_FAILURE" if exc.input_failures else "MECHANICAL_FAIL",
                   "packet": str(exc.packet) if exc.packet else None,
@@ -987,6 +993,8 @@ def cmd_review(args: argparse.Namespace) -> int:
         return 1
     if not args.capture:
         _richness_table(Path(result["packet"]))
+        _fill_table(_fill_record(Path(result["packet"])))
+        _tree_table(_tree_record(Path(result["packet"])))
         _supplied_table(result.get("supplied_geometry"))
     print(json.dumps(result, indent=2))
     return 0
@@ -997,6 +1005,41 @@ def _supplied_table(record: dict | None) -> None:
     stdout stays one JSON document."""
     if record is not None:
         print(f"Supplied geometry ({record['file']}):\n{record['table']}", file=sys.stderr)
+
+
+def _fill_record(packet: Path | None) -> dict | None:
+    """The packet's footprint-fill record (`forge.review_packet.FILL_REPORT`), or None."""
+    from forge.review_packet import FILL_REPORT
+    return _packet_record(packet, FILL_REPORT)
+
+
+def _tree_record(packet: Path | None) -> dict | None:
+    """The packet's tree-shape record (`forge.review_packet.TREE_REPORT`), or None."""
+    from forge.review_packet import TREE_REPORT
+    return _packet_record(packet, TREE_REPORT)
+
+
+def _packet_record(packet: Path | None, name: str) -> dict | None:
+    path = packet / name if packet else None
+    if path is None or not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _fill_table(record: dict | None) -> None:
+    """The footprint-fill figure of each shipping view on stderr, so stdout stays one JSON
+    document. Nothing when the review did not reach the gate."""
+    from forge import footprint_fill
+    if record is not None:
+        print(footprint_fill.table(record), file=sys.stderr)
+
+
+def _tree_table(record: dict | None) -> None:
+    """The crown depth and trunk width of each shipping view on stderr, as `_fill_table` prints
+    its figure."""
+    from forge import tree_shape
+    if record is not None:
+        print(tree_shape.table(record), file=sys.stderr)
 
 
 def _richness_table(packet: Path | None) -> None:
@@ -1090,23 +1133,37 @@ def _receipt(build: str, spec, item: bool, accepted: str | None) -> tuple[bool, 
     return bool(result.get("current")), str(reason), command
 
 
+CONNECTIONS_HINT = (
+    'Check the prototype before review. Set review.json "connections" to [] only for no '
+    'fluid or heat ports. Otherwise declare the north-facing connections, rotatable and hosts '
+    '(render-contract.md, Review declaration).'
+)
+
+
+def _resource_steps(build: str) -> str:
+    return ("Resource stages render the pinned source. For candidate evidence first pin the "
+            "candidate in a disposable bundle copy and verify its digest. In that copy use "
+            f"forge render {build} --stage resource-geometry "
+            f"for the Clusters proof, then forge render {build} --stage resource for the sheet. "
+            "Review the packed evidence with the owner before replacing and repinning the master.")
+
+
 def next_step(build: str) -> dict:
     """The next action for `build` and its command, read from state on disk only: the bundle's
     brief and newest candidate, `review-state.json`, prepared review packets and the output
     receipt. Writes nothing.
 
-    Order: escalation (six failed reviews or a spent critique cap), promotion of an accepted
-    candidate, a stale receipt of a promoted master, then the newest candidate's form review,
-    critique, revision, full review and owner acceptance."""
+    Resources require manual source verification. For packet builds handle escalation,
+    promotion and receipt freshness before new reviews. Only entities take form review."""
     from forge import entities
     from forge.review_flow import CRITIQUE_PASSES
     from forge.sources import blend_sources, sha256
     found = entities.find(build)
-    spec = getattr(entities.load(build), "SPEC", None)
-    item = spec is None
+    module = entities.load(build)
+    spec = getattr(module, "SPEC", None)
+    item = spec is None and hasattr(module, "ITEM")
     if item:
-        from forge import item_review
-        spec = item_review._spec(build)
+        spec = module.ITEM
     bundle = found.bundle
     row = _review_stage(build)
     stage, rounds, cap = row["stage"], row["critique_rounds"] or {}, row["cap"]
@@ -1122,6 +1179,12 @@ def next_step(build: str) -> dict:
     if not (bundle / "brief.md").is_file():
         return step("brief", f"write {paths.display(bundle / 'brief.md')} and have it approved "
                     "before modelling")
+    if spec is None:
+        if not hasattr(module, "RESOURCE"):
+            raise ValueError(f"{build} declares no SPEC, ITEM or RESOURCE")
+        candidate = _latest_candidate(bundle)
+        result["candidate"] = paths.display(candidate) if candidate else None
+        return step("resource", _resource_steps(build))
     if row["failures"] >= 6:
         return step("escalate", f"{row['failures']} failed reviews recorded; stop and revisit "
                     "the brief with the owner")
@@ -1145,14 +1208,21 @@ def next_step(build: str) -> dict:
             return step("run", f"the promoted master's outputs are stale: {why}", command)
         if candidate is None or source_sha in pins:
             return step("up-to-date", "promoted, and its receipt is current")
-    if candidate is None:
-        return step("author", f"save a candidate .blend in "
-                    f"{paths.display(bundle / 'candidate')} (a copy of the master for a "
-                    "revision), then run its form review")
-    if source_sha in pins:
-        return step("author", "the newest candidate is the pinned master; save the revision "
-                    "as a new candidate .blend in the candidate folder, then run its form review")
-    review_stage = "full" if stage == "full" else "form"
+    review_stage = "full" if item or stage == "full" else "form"
+    if candidate is None or source_sha in pins:
+        return step("author", f"save a revised .blend in {paths.display(bundle / 'candidate')} "
+                    f"(a copy of the master for a revision), then run its {review_stage} review")
+    if not item:
+        from forge.review_packet import _connections, ReviewFindings
+        try:
+            config = json.loads(paths.review_config(build).read_text(encoding="utf-8"))
+            if not isinstance(config, dict):
+                return step("declaration", "review.json must be an object")
+            _connections(config, spec)
+        except ReviewFindings as exc:
+            return step("declaration", " ".join(exc.findings))
+        except (OSError, ValueError) as exc:
+            return step("declaration", f"Check review.json: {exc}")
     review = (f'forge review {build} --source "{candidate}"'
               + (" --form" if review_stage == "form" else ""))
     if ((row["last_failed"] or {}).get("source") or "").upper() == source_sha:
@@ -1382,12 +1452,12 @@ def parser() -> argparse.ArgumentParser:
                            "against the latest prepared review packet; advice only")
     review.add_argument("--packet", help="with --accept-owner or --critique: the packet folder")
     review.add_argument("--preview", action="store_true",
-                        help="with --source: render output frame 0 of every view and write the "
+                        help="entities only, with --source: render output frame 0 of every view and write the "
                              "game-size images and the outline share beside the vanilla peers, "
                              "not a packet; of the checks only review.json supplied_geometry, "
                              "and no review state changes")
     review.add_argument("--form", action="store_true",
-                        help="with --source: prepare an independent form critique packet")
+                        help="entities only, with --source: prepare an independent form critique packet")
 
     capture = verb("capture", cmd_capture,
                    "capture the latest review packet's approval preview: in-game day/night GIFs, "
@@ -1465,7 +1535,22 @@ def main(argv: list[str] | None = None) -> int:
     # Before any build module is imported: an incompatible content root is refused by name.
     if args.needs_content and not _content_ok():
         return 2
-    return args.func(args)
+    if args.command in ("review", "capture", "promote", "status"):
+        from forge import entities
+        try:
+            module = entities.load(args.build)
+        except entities.UnknownBuild as exc:
+            top.error(str(exc))
+        if hasattr(module, "RESOURCE") and not hasattr(module, "SPEC"):
+            top.error(_resource_steps(args.build))
+        if (args.command == "review" and (args.form or args.preview) and
+                hasattr(module, "ITEM") and not hasattr(module, "SPEC")):
+            top.error(f"Use forge review {args.build} --source <candidate.blend> for an item")
+    try:
+        return args.func(args)
+    except workers.AdmissionTimeout as exc:
+        print(f"[forge] {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

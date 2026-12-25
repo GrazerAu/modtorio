@@ -10,31 +10,38 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 
 
-Measure before modifying. This skill diagnoses; it is not a mandatory stage for routine model or
-render work.
+## Rules
+
+- Measure before changing anything. Diagnose unknown causes here. Leave routine gates and repairs
+  to `blendtorio:model` or `blendtorio:render`.
+- Use `forge verify --list` and `forge verify --show <gate>` for gate membership and thresholds.
+  `forge diag --list` lists measurements. A successful command alone does not prove a pass.
+- Keep isolated findings local. Promote only repeatable defects with a known owner and a check
+  or uniquely necessary guidance.
 
 ## Procedure
 
-1. Run `forge diag classify "<symptom>" --build <build>`.
-2. Execute the cheapest discriminating command it returns.
-3. Open only the one reference the classifier names, from the table below.
-4. State the failure class, evidence, affected source, view or pass, and the owning fix route.
-5. After the fix, rerun the affected gate and review the unchanged final candidate.
+1. For a deployed building, run `forge status <build> --consumer <deployed-sheet-folder>`
+   first. Check `handoff.current`, `from_accepted` and `handoff.consumer.stale_sheets`. For an item check
+   `item.current` from `forge status <build>` and compare deployed files with the item receipt.
+   For ore compare the deployed sheet against `resource-receipt.json`. Resolve stale output
+   before judging the source. For suspected source damage or missing shaders, validate the
+   building with `forge validate <build>` before geometry work.
+2. Run `forge diag classify "<symptom>" --build <build>` using the reported symptom.
+3. If it returns no check, inspect the scene and fresh output directly. Report uncertainty
+   when the evidence cannot distinguish the cause. Otherwise run the suggested checks in order.
+   Interpret each measurement against **A PASS MEANS**. A solver may exit zero on a miss.
+   Stop at the first discriminating failure. If all pass, report what they ruled out and
+   inspect the remaining visual symptom.
+4. Only on failure follow **ONLY IF IT FAILS**. It may name a section, recipe, corrective action
+   or no further reading. Report the requested fields, evidence, affected source, view or pass,
+   and the owner named under **THEN HAND TO**. Do not guess a defect from the symptom alone.
+5. After repair rerun the affected check on the final unchanged candidate. For visual review
+   inspect fresh game-size output across the declared views, idle and working states, shadows
+   and optional passes that apply to the asset.
 
-| Condition | Read |
-|---|---|
-| A tonal miss, a wrong colour or a compositor fault | [render-compositing.md](../forge/references/render-compositing.md) |
-| Framing, clipping, an interior hidden by a wall, a shadow | [render-projection.md](../forge/references/render-projection.md) |
-| A sheet, Lua, memory or in-game fault, or which checks cover a change | [render-output.md](../forge/references/render-output.md) |
-| Motion, a loop seam or aliasing gears | [model-mechanisms.md](../forge/references/model-mechanisms.md) |
-| A belt join, flow direction or structure cell | [class-belts-structures.md](../forge/references/class-belts-structures.md) |
-| A live session or checkpoint problem | [model-mcp.md](../forge/references/model-mcp.md) |
+## References
 
-For source damage or missing shaders, run `forge validate <build>` before geometry work. For a
-visual review, inspect fresh output at game size and compare every declared view, idle and
-working state, shadow and optional pass. Gate membership and thresholds come only from
-`forge/gates.py` through `forge verify --list` and `forge verify --show <gate>`; never reproduce
-the list here. `forge diag --list` names the measurement tools, which report without a verdict.
-
-Do not generalize one finding into shared policy. Promote only a repeatable failure with an
-identified owner and executable or uniquely necessary guidance.
+Use the classifier's named context only. Resolve `references/` under `skills/forge/` and
+`recipes/` beside the `blendtorio:model` skill. For a recipe by name use
+`forge find --recipes show <name>`. Use `forge diag classify list` only to inspect the taxonomy.

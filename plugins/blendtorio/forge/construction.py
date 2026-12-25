@@ -130,8 +130,12 @@ def revolution(profile,segments=64):
     return verts,faces
 
 
-def topology_metrics(vertices,faces,tolerance=1e-7):
+def topology_metrics(vertices,faces,tolerance=1e-7,*,mirrored=False):
+    """When a world transform reflects vertices, carry its parity into the face winding."""
     vertices=[tuple(v) for v in vertices];faces=[tuple(f) for f in faces]
+    if mirrored:
+        # Keep the fan anchor for non-planar polygons. Inward meshes still fail.
+        faces = [face[:1] + face[:0:-1] for face in faces]
     edges=defaultdict(list);neighbors=defaultdict(set);used=set();degenerate=0;volume=0
     for face in faces:
         if len(face)<3 or len(set(face))!=len(face):

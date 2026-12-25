@@ -59,6 +59,7 @@ import json
 import math
 from pathlib import Path
 import re
+from . import worker_admission as workers
 import subprocess
 import tempfile
 
@@ -830,8 +831,8 @@ def measure_scene(build: str | None, source: Path | None, blender: str | None = 
         out = Path(scratch) / "scene.json"
         expr = _SCENE_EXPR.format(root=str(ROOT), out=str(out), build=build,
                                   source=str(source) if source else None)
-        result = subprocess.run([exe, "-b", "--factory-startup", "--python-exit-code", "1",
-                                 "--python-expr", expr], capture_output=True, text=True,
+        result = workers.run([exe, "-b", "--factory-startup", "--python-exit-code", "1",
+                                 "--python-expr", expr], stage="richness", capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", check=False)
         if result.returncode or not out.is_file():
             raise RuntimeError("richness scene measurement failed: "
@@ -865,8 +866,8 @@ def render_parts(build: str, source: Path | None, groups: dict[str, list[str]], 
                                   source=str(source) if source else None,
                                   groups=str(wanted), receipt=str(receipt),
                                   focus=str(aims) if aims else None)
-        result = subprocess.run([exe, "-b", "--factory-startup", "--python-exit-code", "1",
-                                 "--python-expr", expr], capture_output=True, text=True,
+        result = workers.run([exe, "-b", "--factory-startup", "--python-exit-code", "1",
+                                 "--python-expr", expr], stage="richness-parts", capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", check=False)
         if result.returncode or not receipt.is_file():
             raise RuntimeError("part close-ups failed: " + (result.stderr or result.stdout)[-1200:])

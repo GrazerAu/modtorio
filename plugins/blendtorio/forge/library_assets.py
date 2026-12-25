@@ -38,6 +38,7 @@ import json
 import os
 from pathlib import Path
 import re
+from . import worker_admission as workers
 import subprocess
 import sys
 import tempfile
@@ -333,7 +334,7 @@ def run_blender(op: str, job: dict, *, timeout: float = 3600.0) -> dict:
                 "--python-expr", BOOT.format(root=str(ROOT)), "--", op, str(job_path),
                 str(result_path)]
         try:
-            done = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True,
+            done = workers.run(argv, stage="library", cwd=ROOT, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise LibraryError(f"Blender did not run {op}: {exc}") from exc
@@ -978,6 +979,8 @@ def _materials(job: dict) -> dict:
         raise RuntimeError(f"packed image(s) {packed}: a material library keeps textures "
                            "unpacked, so nothing was saved")
     out = Path(job["out"])
+    # The second save below would otherwise leave a `.blend1` backup beside the library.
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(out), compress=True, relative_remap=True)
     stuck = _relative_images(list(bpy.data.images), out.parent)
     if stuck:

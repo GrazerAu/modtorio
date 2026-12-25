@@ -15,7 +15,7 @@ autoplaces, inspect a generated map with the candidate sheet and its `stage_coun
 
 ## The resource class
 
-`forge new <id> --class resource` writes the bundle: brief, `review.json` (`asset_class`
+`forge new <id> --class resource --project <project> --mod <mod>` writes the bundle: brief, `review.json` (`asset_class`
 `resource`), an adapter declaring `RESOURCE = ResourceSpec(...)` pinned to its master, and a
 template master holding a `Clusters` collection of hero pieces and a `Grid` collection of 64
 `Cell_s<st>v<vr>` collections, each with a `cell_origin.s<st>v<vr>` empty at its centre.
@@ -25,8 +25,6 @@ grit palette, an optional `accent`, `row_grit`, `settle_rows`, the soft knee and
 camera, cell size, sheet layout and Lua are the engine's (`forge/resource.py`).
 
 ```powershell
-forge render <id> --stage resource-geometry   # layout check and the Clusters proof board
-forge render <id> --stage resource            # 64 isolated cells, then the packed sheet
 python -m forge.ore_metrics <sheet.png> --rows 0,1,2,3 --ground R,G,B   # packed ripple, beside vanilla
 ```
 
@@ -45,7 +43,7 @@ python -m forge.ore_metrics <sheet.png> --rows 0,1,2,3 --ground R,G,B   # packed
   neutral, `patch-s0.png`, `visibility.json`, `resource.lua` (`stages = { sheet = { filename,
   priority = "extra-high", size = 128, frame_count = 8, variation_count = 8, scale = 0.5 } }`)
   and `resource-receipt.json`. Exit 1 means a finding (size, empty cell, border alpha).
-- **Approval**: a resource takes the `blender` capture mode for its preview (`review-gate.md`).
+- **Authoring inputs**.
   Keep every input an authoring script reads inside the bundle's `authoring/` folder, resolved
   relative to `__file__`.
 

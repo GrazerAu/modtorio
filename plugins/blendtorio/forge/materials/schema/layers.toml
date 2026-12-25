@@ -113,8 +113,24 @@ cause = "Temperature"
 placement = "Only within a HEAT source; colour per material"
 mask = "heat"
 source = "HEAT"
-families = ["metal"]
+families = ["metal", "brick", "masonry"]
 status = "stated"
+
+[layer.oil_film]
+cause = "Lubricant and oil collect in joints, bearings and moving-part crevices"
+placement = "Ambient occlusion crevices, lowering roughness to glossy oil sheen"
+mask = "oil"
+source = "geometry"
+families = ["metal"]
+status = "proposed"
+
+[layer.efflorescence]
+cause = "Dissolved lime salts crystallise on damp brick and stone, dried off by heat"
+placement = "Inside PATINA or LEAK sources (or mesh attribute `salt_zone`), dried by HEAT"
+mask = "salt"
+source = "PATINA, LEAK"
+families = ["brick", "masonry"]
+status = "proposed"
 
 [layer.tar]
 cause = "Tar or creosote on low members"

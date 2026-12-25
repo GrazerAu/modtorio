@@ -316,6 +316,8 @@ class EntitySpec:
     # Optional inclusive frame range in an authored source scene. Output pass
     # counts sample this range evenly; legacy procedural builds keep 0..N-1.
     source_frame_range: tuple[int, int] | None = None
+    # Exposed rotating line-shaft meshes and their world axis in the north pose.
+    line_shafts: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
 
     # Exact named render metadata on a disposable loaded source. No callbacks,
     # geometry, transforms, materials or authored animation are changed.

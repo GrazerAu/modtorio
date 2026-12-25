@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -101,6 +102,7 @@ class Connection:
               joined; empty for a place with a host.
     ground    a fluid place whose fitting has no vessel: the consumer's kit turns it down into the
               ground in the edge tile, as a pipe-to-ground, only where a pipe is joined.
+    masonry   the connected picture needs a barrel vault and a rowlock around the fitting.
     """
 
     kind: str
@@ -113,6 +115,7 @@ class Connection:
     socket: tuple[str, ...] = ()
     kit_vessel: tuple[str, ...] = ()
     ground: bool = False
+    masonry: bool = False
 
     @property
     def target(self) -> tuple[float, float]:
@@ -191,7 +194,7 @@ def _on_edge(spec, edge: str, position) -> str | None:
 
 
 def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None, heights=None,
-            sockets=None, kit_vessels=None, ground=None) -> tuple:
+            sockets=None, kit_vessels=None, ground=None, masonry=None) -> tuple:
     """The places of the prototype's connections, one `Connection` each.
 
     `prototype_connections` are mappings as the prototype lists them on the north-facing entity:
@@ -204,6 +207,7 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     the objects of its socket; `kit_vessels` maps a fluid place key to the vessel objects the
     consumer's kit draws with its fitting in place of a host (`body_check`); `ground` lists the fluid
     place keys whose fitting the consumer's kit turns down into the ground, with no vessel.
+    `masonry` lists fluid places where the kit must draw a brick cover around the pipe.
 
     Support bounds (BRIEF C5): four directions; a position on a tile centre of its edge's row of
     the footprint; one connection per tile edge in each facing; within one fluid box, one place
@@ -227,6 +231,11 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
         problems.append("ground is a list of fluid place keys")
         ground = ()
     ground = set(ground or ())
+    if masonry is not None and (not isinstance(masonry, (list, tuple, set, frozenset))
+                                or not all(isinstance(k, str) and k.strip() for k in masonry)):
+        problems.append("masonry is a list of fluid place keys")
+        masonry = ()
+    masonry = set(masonry or ())
     w, d = spec.tiles
     if rotatable and w != d:
         problems.append(f"a rotatable body must be square: its one view cannot turn a {w}x{d} footprint")
@@ -313,7 +322,7 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
                             "body draws, and the kit vessel ends the connection itself")
         records.append(Connection(p["kind"], p["edge"], p["position"], key, host,
                                   float(heights.get(key, ports.PORT_Z if fluid else hp.RADIUS)),
-                                  tuple(sorted(p["uses"])), socket, kit, buried))
+                                  tuple(sorted(p["uses"])), socket, kit, buried, key in masonry))
     owner = {}
     for key, names in sorted(sockets.items()):
         if not names and key not in named:
@@ -335,6 +344,8 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     for key in sorted(set(kit_vessels) - fluid_keys):
         problems.append(f"kit vessel {key}: {key} is not a declared fluid place; a kit vessel ends a fluid "
                         "fitting")
+    for key in sorted(masonry - fluid_keys):
+        problems.append(f"masonry {key}: not a declared fluid place")
     for key in sorted(ground - fluid_keys):
         problems.append(f"ground {key}: {key} is not a declared fluid place; a ground ending ends a fluid fitting")
     unknown = sorted(set(hosts) - fluid_keys)
@@ -347,13 +358,13 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     return tuple(sorted(records, key=lambda r: (KINDS.index(r.kind), EDGES.index(r.edge), r.key)))
 
 
-REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights", "sockets", "kit_vessels", "ground")
+REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights", "sockets", "kit_vessels", "ground", "masonry")
 
 
 def from_review(spec, value) -> tuple:
     """The places a `review.json` `connections` value declares: `[]` for a build with no fluid or
     heat connection, or an object holding `connections`, the prototype's connections as `declare`
-    takes them, `rotatable`, `hosts` and optionally `heights`, `sockets`, `kit_vessels` and `ground`. Raises
+    takes them, `rotatable`, `hosts` and optionally `heights`, `sockets`, `kit_vessels`, `ground` and `masonry`. Raises
     `DeclarationError` listing every problem, its shape's and `declare`'s."""
     if isinstance(value, list) and not value:
         return ()
@@ -393,7 +404,7 @@ def from_review(spec, value) -> tuple:
     if problems:
         raise DeclarationError(problems)
     return declare(spec, listed, rotatable=value["rotatable"], hosts=hosts, heights=heights, sockets=sockets,
-                   kit_vessels=kit_vessels, ground=ground)
+                   kit_vessels=kit_vessels, ground=ground, masonry=value.get("masonry"))
 
 
 def body_view(views):
@@ -607,10 +618,14 @@ def _port_problems(found: dict, records, label: str) -> list[str]:
             continue
         got = found.get(r.key)
         if got is None:
-            if r.edge != "north":
+            if r.masonry and r.key not in found:
+                problems.append(f"{label}fluid place {r.key}: no masonry fitting was rendered")
+            elif r.edge != "north":
                 problems.append(f"{label}fluid place {r.key} ({r.edge}) drew nothing: its fitting is missing "
                                 "or wholly held out")
             continue
+        if (r.masonry or "masonry_pixels" in got) and got.get("masonry_pixels", 0) < 1:
+            problems.append(f"{label}fluid place {r.key}: no visible masonry in the connected picture")
         for layer in ("base", "shadow"):
             if not got.get(layer) or got[layer]["width"] <= 0 or got[layer]["height"] <= 0:
                 problems.append(f"{label}fluid place {r.key} has no {layer} layer")
@@ -954,6 +969,76 @@ def _render(spec, pass_name, tmp):
     return _read(tmp), g
 
 
+def _requires_masonry(record, scene):
+    host = scene.objects.get(record.host) if record.host else None
+    attributes = getattr(getattr(host, "data", None), "attributes", ())
+    return record.masonry or "brick_uv" in attributes
+
+
+def _masonry_problems(spec, record, fittings, scene):
+    """Test the actual connected meshes, including north fittings hidden by the body.
+
+    A generated brick wall carries its course coordinates on the host mesh. This
+    also catches old declarations that predate the explicit masonry list.
+    """
+    from mathutils import Vector
+
+    if not _requires_masonry(record, scene):
+        return []
+    parts = [o for o in fittings if o.get(KEY) == record.key and o.get(KIND) == "fluid"]
+    point, outward = anchor(spec, record)
+    face, axis = Vector(point), Vector(outward)
+    up = Vector((0, 0, 1))
+    right = up.cross(axis)
+    front = .05 if record.edge in ("north", "south") else 0.
+    issues = []
+    for role in ("rowlock", "vault"):
+        meshes = [o for o in parts if o.get(PART) == role and o.type == "MESH"]
+        if not meshes:
+            issues.append(f"missing masonry {role} in the connected fitting")
+            continue
+        if any(not o.hide_render for o in meshes):
+            issues.append(f"masonry {role} draws on the free body")
+        if any(not any(s.material for s in o.material_slots) for o in meshes):
+            issues.append(f"masonry {role} has no material")
+        # Sample the crown and both haunches. Check the ring's front plane
+        # and the barrel's outside radius just behind the 0.12-deep ring.
+        tree = _tree(meshes)
+        for degrees in (27, 90, 153):
+            a = math.radians(degrees)
+            radial = math.cos(a) * right + math.sin(a) * up
+            if role == "rowlock":
+                origin = face + .45 * radial + (.10 - front) * axis
+                hit = tree.ray_cast(origin, -axis, .14)[0] if tree else None
+                error = abs((hit - face).dot(axis) + front) if hit is not None else math.inf
+            else:
+                origin = face - (front + .13) * axis
+                hit = tree.ray_cast(origin + .60 * radial, -radial, .20)[0] if tree else None
+                error = abs((hit - origin).dot(radial) - .465) if hit is not None else math.inf
+            if error > .04:
+                issues.append(f"masonry {role} misses the pipe arch at {degrees} degrees")
+                break
+    return issues
+
+
+@contextmanager
+def _holdouts(objects, material):
+    """Mask the body or metal core while preserving its occlusion of the fitting."""
+    flags = [(o, o.is_holdout) for o in objects]
+    slots = [(s, s.link, s.material) for o in objects for s in o.material_slots]
+    try:
+        for o, _ in flags:
+            o.is_holdout = True
+        for slot, _, _ in slots:
+            slot.link, slot.material = "OBJECT", material
+        yield
+    finally:
+        for slot, link, old in reversed(slots):
+            slot.material, slot.link = old, link
+        for o, flag in flags:
+            o.is_holdout = flag
+
+
 def _port_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int):
     """Each fluid key's base and shadow on the context scene, as `render_kit` describes, written to
     `out` with sprite paths under `graphics`, each with its `reach`. Returns the ports and the
@@ -966,6 +1051,10 @@ def _port_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int):
     rig.apply(spec, samples=samples)
     subjects = rig.subject_objects()
     fittings = [o for o in subjects if o.get(KIND) == "fluid"]
+    issues = [f"{r.key}: {p}" for r in records if r.kind == "fluid"
+              for p in _masonry_problems(spec, r, fittings, sc)]
+    if issues:
+        raise ValueError("\n".join(issues))
     solids = [o for o in subjects if o not in fittings]
     shown = {o.name: (o.hide_render, o.is_holdout) for o in sc.objects}
     found = {}
@@ -979,16 +1068,16 @@ def _port_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int):
                 raise ValueError(f"fittings tagged {key} have no declared place")
             for o in fittings:
                 o.hide_render = o[KEY] != key
-            saved = [(s, s.link, s.material) for o in solids for s in o.material_slots]
-            for o in solids:
-                o.is_holdout = True
-                for slot in o.material_slots:
-                    slot.link, slot.material = "OBJECT", hold
-            px, g = _render(spec, "base", tmp)
-            for s, link, m in reversed(saved):
-                s.material, s.link = m, link
-            for o in solids:
-                o.is_holdout = shown[o.name][1]
+            visible = None
+            with _holdouts(solids, hold):
+                px, g = _render(spec, "base", tmp)
+                if _requires_masonry(record, sc):
+                    # A fitted vault can still be wholly behind the wall. Count only
+                    # pixels it contributes with both the body and copper in place.
+                    core = [o for o in fittings if o[KEY] == key and o.get(PART) not in ("vault", "rowlock")]
+                    with _holdouts(core, hold):
+                        mask, _ = _render(spec, "base", tmp)
+                    visible = int(((mask[..., 3] > .5) & (px[..., 3] > .5)).sum())
             box = crop_box(px[..., 3])
             if box is None:
                 found[key] = None
@@ -996,6 +1085,8 @@ def _port_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int):
             _write(px[box[0]:box[1], box[2]:box[3]], out / f"port-{key}.png")
             layers = {"base": sprite_record(box, g, ppt, record.target, f"{graphics}/port-{key}.png"),
                       "reach": reach(spec, anchor(spec, record)[0], record.edge, px[..., 3], body[..., 3], g)}
+            if visible is not None:
+                layers["masonry_pixels"] = visible
             for o in solids:
                 o.hide_render = True
             px, g = _render(spec, "shadow", tmp)
@@ -1308,14 +1399,18 @@ def _fluid_row(spec, r, parts, body, scene) -> dict:
     edge on the target tile."""
     from mathutils import Vector
     import bpy
-    by = {o[PART]: o for o in parts}
-    row = {"parts": sorted(by)}
+    problems = _masonry_problems(spec, r, parts, scene)
+    row = {"parts": sorted({o.get(PART, "") for o in parts})}
+    # The separately laid brick patches do not inherit a metal part's
+    # object space, finish properties or closed-solid winding.
+    if _requires_masonry(r, scene):
+        parts = [o for o in parts if o.get(PART) not in ("vault", "rowlock")]
+    by = {o.get(PART, ""): o for o in parts}
     if set(by) != {"tube", "flange", "nuts"}:
-        row["problems"] = [f"parts {sorted(by)}, want flange, nuts and tube"]
+        row["problems"] = problems + [f"parts {sorted(by)}, want flange, nuts and tube"]
         return row
     point, outward = anchor(spec, r)
     face, out = Vector(point), Vector(outward)
-    problems = []
 
     def radial(p):
         v = p - face

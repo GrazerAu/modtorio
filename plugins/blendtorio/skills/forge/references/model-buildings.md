@@ -1,8 +1,8 @@
 # Buildings
 
 Read when: designing or modelling a building's form, walls, roofs or surfaces, or judging it at
-game size. A project's `STYLE.md` and `style.json` add palette, tiers and bands; a brief states
-only how its building differs.
+game size, or modelling a tree. A project's `STYLE.md` and `style.json` add palette, tiers and
+bands; a brief states only how its building differs.
 
 ## At 64 pixels
 
@@ -23,8 +23,8 @@ A 2x2 building is about 64 screen pixels wide at default zoom.
 
 - Masonry is a solid form with a mapped texture by default (`## Walls`). Requested geometric
   blocks get rounded arrises, displaced corners, a bitten corner, and wedges round a ring.
-- A family member reuses its family's parts, materials and proportions (library assets, shared
-  components or the member's objects) and asks the owner before departing. Massing stays its own.
+- A family member reuses its family's parts and materials (library assets, shared components or
+  the member's objects) and asks the owner before departing. Massing stays its own.
 - A gate in a wall continues that wall: same coat, stops at the wall head, the parapet runs round
   it as one part.
 - Accessories (vessels, baskets, cloth, boats, yard objects) come from the library or accepted
@@ -45,7 +45,7 @@ A 2x2 building is about 64 screen pixels wide at default zoom.
 - Asymmetry goes on something genuinely one-sided. Machined pairs stay equal; hand-made wares
   differ.
 - Hand-built secondary structures stand a few degrees off the grid with uneven post spacing.
-  Machined equipment and bodies with connections square to the grid.
+  Shafts, ports and their bearings square to the grid. The body need not be.
 - A hand-built main body without connections turns 10 to 15 degrees on its footprint, scaled to
   stay inside it. A compound's buildings each take their own angle, 10 to 25 degrees, no two
   alike, read off the concept; the plot outline is rounded and nearly fills the footprint.
@@ -91,10 +91,10 @@ unwrapping. The technique plan names the tool per element.
   manufacture would leave, and delete blockout shapes once the form is agreed.
 - Every hard edge that survives at game size carries a bevel sized by its material: narrow and
   crisp for machined parts, wider and uneven for cast or worn ones.
-- Add each part finished, from its plan row's `Finish`, and look at its close-up.
+- Once the body is agreed, finish each part as added and look at its close-up.
 - `forge review` fails plain parts: an object of at least 16 game-size pixels that is an untouched
   primitive, untextured, or box-like with unbevelled hard edges, unless `review.json`
-  `plain_parts` waives it with the owner's words. Richness rows stay advisory.
+  `plain_parts` waives it with the owner's words. A pass is not finished modelling.
 
 ## The house rules
 
@@ -150,6 +150,15 @@ reproduce. They do not apply to live modelling.
 - Boards on a slope run down it. A periodic surface needs all three: seeded depth per bay (floor
   0.12 of nominal), depth varying along the sweep, and a section biased to a narrow crest, then
   displacement at a size that does not divide the pitch.
+
+## Trees
+
+For leafy `flora`:
+
+- Set limbs and leaves toward and away from the viewer too. Size trunks against vanilla's.
+- Grow a new species from the closest tree's `authoring/` script. Never run it on an approved tree.
+- Every review and `--preview` fails a flat crown or thin trunk. A species flat or thin by kind
+  needs owner acceptance in `review.json` `tree_shape`.
 
 ## Tonal targets
 

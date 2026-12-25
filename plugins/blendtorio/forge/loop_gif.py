@@ -2,7 +2,7 @@
 as one loop, which `forge review` writes into the packet for the owner's approval.
 
 Each frame is the review composite of every pass (shadow, body, mechanism, glow, tint), at render
-size on the context board's ground colour: `ppt` pixels a tile, which is the game at zoom 2 for a
+size on the game's square background grid for ground buildings, at `ppt` pixels a tile, zoom 2 for a
 64-ppt build. A build with several views shows them side by side. The loop plays at the declared
 `animation_speed` frames a tick and 60 ticks a second: each frame's delay is its stretch of the
 game's timeline rounded to the hundredths of a second a GIF stores, so frames at 0.5 alternate
@@ -21,8 +21,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from .composite import GROUND, frame
-from .views import output_names
+from .composite import GROUND, _frame_with_origin, on_game_grid
+from .views import effective_footprint, output_names, resolve
 
 NAME = "loop.gif"
 MIN_DELAY = 20
@@ -50,10 +50,19 @@ def delays_ms(spec, count: int) -> list[int]:
 def write(spec, raw: Path, target: Path, shadow_opacity: float = 1.0) -> dict:
     """Write `target` from the rendered frames under `raw`; returns its frames, delay and size."""
     directions = output_names(spec.views, spec.directions) or (None,)
+    views = resolve(spec.views, spec.directions)
+    grounded = "base" in spec.passes and not spec.flying
     pictures = []
     for index in range(frame_count(spec)):
-        row = [frame(spec, raw, index, direction, shadow_opacity=shadow_opacity)
-               for direction in directions]
+        row = []
+        for direction, view in zip(directions, views, strict=True):
+            image, origin = _frame_with_origin(spec, raw, index, direction,
+                                                shadow_opacity=shadow_opacity)
+            if grounded:
+                footprint = effective_footprint(spec.tiles, view.yaw_deg)
+                image, _ = on_game_grid(image, origin, footprint, spec.projection.ppt,
+                                        margin_tiles=0.25)
+            row.append(image)
         picture = Image.new("RGB", (sum(i.width for i in row), max(i.height for i in row)), GROUND)
         x = 0
         for image in row:

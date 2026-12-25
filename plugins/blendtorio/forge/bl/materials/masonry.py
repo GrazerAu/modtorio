@@ -45,7 +45,16 @@ def build():
     edge = w.mul(w.mul(edge_raw, w.remap(w.noise(p, cells(6.0), 2.0, 0.6), 0.25, 0.55)),
                  i["Edge Wear"])
     soot = source_soot(w, i, p, cells)
+    heat = w.mul(w.mul(i["Heat Field"], i["Heat"]),
+                 w.remap(w.noise(p, cells(3.0), 2.0), 0.3, 0.6))
+    dry = w.sub(1.0, w.clamp(i["Heat Field"]))
+    salt_attr = w.node("ShaderNodeAttribute", attribute_name="salt_zone").outputs["Factor"]
+    salt_src = w.math("MAXIMUM", w.math("MAXIMUM", i["Patina Field"], i["Leak Field"]), salt_attr)
+    salt_patch = w.remap(w.noise(p, cells(4.5), 3.0, 0.62), 0.32, 0.68, smooth=True)
+    salt = w.clamp(w.mul(w.mul(w.mul(salt_src, dry), salt_patch), i["Salt"]))
     color, rough, _ = stack(w, color, rough, 0.0, (
+        (heat, i["Heat Color"], 0.84, None),
+        (salt, i["Salt Color"], 0.96, None),
         (cavity, i["Cavity Color"], 0.95, None),
         (edge, i["Pale Color"], 0.85, None),
         (soot, i["Soot Color"], 0.95, None),
@@ -55,5 +64,6 @@ def build():
     relief = fam.bump(w, pock, i["Relief"], 0.02, normal)
     relief = fam.bump(w, micro, w.mul(i["Grit"], 0.35), 0.006, relief)
     shader = fam.bsdf(w, color, rough, relief)
-    return finish(ng, out, shader.outputs["BSDF"], {"edge": edge, "cavity": cavity, "soot": soot},
+    return finish(ng, out, shader.outputs["BSDF"],
+                  {"edge": edge, "cavity": cavity, "soot": soot, "heat": heat, "salt": salt},
                   FAMILY)

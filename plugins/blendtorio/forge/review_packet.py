@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from . import worker_admission as workers
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,7 @@ def _config(build: str, *, form: bool = False) -> dict:
         evidence_input(base, name)
     _reviewer_selection(data)
     _blockout_collections(data)
+    _reference_scales(data)
     if form:
         proof_reference = data.get("form_proof_reference")
         if not _text(proof_reference) or proof_reference not in data.get("design_references", []):
@@ -342,7 +344,7 @@ def _object_inventory(files: list[Path], fingerprint: tuple[Path, Path] | None =
             encoding="utf-8")
         argv = [str(executable), "-b", "--factory-startup", "--python-exit-code", "1",
                 "--python-expr", INVENTORY_SCRIPT, "--", str(request)]
-        result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+        result = workers.run(argv, stage="inventory", capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", check=False)
         if result.returncode or not out.is_file():
             raise RuntimeError("object inventory failed: " + (result.stderr or result.stdout)[-1200:])
@@ -610,6 +612,7 @@ class _Stages:
     def __init__(self):
         self.seconds: dict[str, float] = {}
         self.gpu_wait: dict[str, float] = {}
+        self.worker_wait: dict[str, float] = {}
         self.started = time.monotonic()
         self.log: Path | None = None
         self._previous: str | None = None
@@ -627,7 +630,18 @@ class _Stages:
             os.environ.pop(gpu_queue.ENV_WAIT_LOG, None)
         else:
             os.environ[gpu_queue.ENV_WAIT_LOG] = self._previous
+        try:
+            Path(str(self.log) + ".workers").unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"[forge] worker timing cleanup failed: {exc}", file=sys.stderr)
         self.log.unlink(missing_ok=True)
+
+    def _worker_seconds(self):
+        try:
+            return gpu_queue.waited(Path(str(self.log) + ".workers"))
+        except (OSError, ValueError) as exc:
+            print(f"[forge] worker timing unavailable: {exc}", file=sys.stderr)
+            return 0.0
 
     def _waited(self) -> float:
         return gpu_queue.waited(self.log) if self.log is not None else 0.0
@@ -635,11 +649,15 @@ class _Stages:
     @contextmanager
     def stage(self, name: str):
         started, waited = time.monotonic(), self._waited()
+        before = self._worker_seconds()
         try:
             yield
         finally:
             self.seconds[name] = round(self.seconds.get(name, 0.0)
                                        + time.monotonic() - started, 2)
+            admission = self._worker_seconds() - before
+            if admission > 0:
+                self.worker_wait[name] = round(self.worker_wait.get(name, 0.0) + admission, 3)
             wait = self._waited() - waited
             if wait > 0:
                 self.gpu_wait[name] = round(self.gpu_wait.get(name, 0.0) + wait, 2)
@@ -647,6 +665,8 @@ class _Stages:
     def record(self) -> dict:
         """`{"total", "stages", "gpu_wait": {"total", "stages"}}`, in seconds."""
         return {"total": round(time.monotonic() - self.started, 2), "stages": dict(self.seconds),
+                "worker_wait": {"total": round(sum(self.worker_wait.values()), 3),
+                                "stages": dict(self.worker_wait)},
                 "gpu_wait": {"total": round(sum(self.gpu_wait.values()), 2),
                              "stages": dict(self.gpu_wait)}}
 
@@ -666,12 +686,12 @@ _DECISION_TAG = re.compile(
     r"\[(owner \d{4}-\d{2}-\d{2}[^\]]*|project:[^\]]*|agent proposal(?:[:\s][^\]]*)?)\]\s*$")
 
 
-def _brief_decisions(path: Path) -> dict[str, list[str]]:
-    """Each list item of the brief under the source its tag names (`model-briefs.md`). An untagged item
-    is unknown, never owner authority."""
-    items: list[str] = []
+def _brief_items(path: Path) -> list[tuple[int, str]]:
+    """Each list item of the brief outside code fences, its continuation lines joined, with the
+    line it starts on."""
+    items: list[tuple[int, str]] = []
     fenced = continued = False
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if line.lstrip().startswith("```"):
             fenced, continued = not fenced, False
             continue
@@ -679,18 +699,164 @@ def _brief_decisions(path: Path) -> dict[str, list[str]]:
             continue
         item = _ITEM.match(line)
         if item:
-            items.append(item.group(1).strip())
+            items.append((number, item.group(1).strip()))
             continued = True
         elif continued and line.strip() and line[:1].isspace():
-            items[-1] += " " + line.strip()
+            items[-1] = (items[-1][0], items[-1][1] + " " + line.strip())
         else:
             continued = False
+    return items
+
+
+def _brief_decisions(path: Path) -> dict[str, list[str]]:
+    """Each list item of the brief under the source its tag names (`model-briefs.md`). An untagged item
+    is unknown, never owner authority."""
     decisions: dict[str, list[str]] = {"owner": [], "project": [], "agent": [], "unknown": []}
-    for item in items:
+    for _, item in _brief_items(path):
         tag = _DECISION_TAG.search(item)
         source = tag.group(1).split()[0].rstrip(":") if tag else "unknown"
         decisions[source].append(item)
     return decisions
+
+
+OWNER_LOG = "log.md"
+"""The bundle file whose `>` quote blocks hold the owner's words verbatim (`model-briefs.md`)."""
+_OWNER_TAG = re.compile(r"\[owner\s+(\d{4}-\d{2}-\d{2})([^\]]*)\]")
+_QUOTED = re.compile(r'"([^"]*)"|“([^”]*)”')
+_FOLD = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
+                       "–": "-", "—": "-"})
+_END = " .,;:!?'\""
+QUOTE_MIN_WORDS, QUOTE_MIN_CHARS = 2, 8
+"""A quote, and each part of it around a `...`, holds at least this many words or characters,
+unless it is the whole of one recorded block (`_quote_problem`)."""
+
+
+def _words(text: str) -> str:
+    """`text` for a quote match: curly quotes and dashes folded, case folded, and every run of
+    whitespace, a line break included, one space."""
+    return " ".join(text.translate(_FOLD).casefold().split())
+
+
+def names(text: str, phrase: str) -> bool:
+    """Whether `text` holds `phrase` as whole words, ignoring case, quote style, line wrapping
+    and the phrase's end punctuation (`_words`). An empty phrase is named nowhere."""
+    phrase = _words(phrase).strip(_END)
+    return bool(phrase) and re.search(
+        r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", _words(text)) is not None
+
+
+_DATED_HEADING = re.compile(r"^\s{0,3}#{1,6}\s.*\b\d{4}-\d{2}-\d{2}\b")
+
+
+def _quote_blocks(path: Path) -> list[tuple[str, bool]]:
+    """Each `>` quote block of a Markdown file as one matchable text, its lines joined, so a quote
+    wrapped across lines still matches, and whether it sits directly under a dated heading: the
+    nearest line above it that is not blank is a heading holding a YYYY-MM-DD date. A missing
+    file holds none."""
+    if not path.is_file():
+        return []
+    blocks, block, previous, dated = [], [], "", False
+    for line in [*path.read_text(encoding="utf-8").splitlines(), ""]:
+        stripped = line.lstrip()
+        if stripped.startswith(">"):
+            if not block:
+                dated = bool(_DATED_HEADING.match(previous))
+            block.append(stripped.lstrip("> ").strip())
+            previous = line
+            continue
+        if block:
+            blocks.append((_words(" ".join(block)), dated))
+            block = []
+        if line.strip():
+            previous = line
+    return blocks
+
+
+def _quote_problem(quote: str, blocks: list[tuple[str, bool]]) -> str | None:
+    """Why `quote` is not in `blocks`, or None when one block holds it. An ellipsis stands for
+    left-out words: each part must appear in that block, in order, as whole words. A part
+    shorter than `QUOTE_MIN_WORDS` words and `QUOTE_MIN_CHARS` characters matches too easily, so
+    it counts only as the whole of one block directly under a dated heading, a short reply
+    recorded on its own. Case, line wrapping and end punctuation are not compared."""
+    whole = _words(quote).strip(_END)
+    parts = [part for part in (_words(p).strip(_END) for p in re.split(r"\.\.\.|…", quote))
+             if part]
+    if not parts:
+        return "quotes none of the owner's words"
+    if any(dated and text.strip(_END) == whole for text, dated in blocks):
+        return None
+    if any(len(part.split()) < QUOTE_MIN_WORDS and len(part) < QUOTE_MIN_CHARS
+           for part in parts):
+        return (f"is too short to match: quote at least {QUOTE_MIN_WORDS} words or "
+                f"{QUOTE_MIN_CHARS} characters around each ..., or record a short reply as its "
+                f"own > block directly under a dated heading")
+    patterns = [re.compile(r"(?<!\w)" + re.escape(part) + r"(?!\w)") for part in parts]
+    for text, _ in blocks:
+        at = 0
+        for pattern in patterns:
+            found = pattern.search(text, at)
+            if found is None:
+                break
+            at = found.end()
+        else:
+            return None
+    return "is in no > quote block"
+
+
+def _accepted_owner_items(build: str, brief: Path, identity: str) -> set[str] | None:
+    """The owner items, as `_words`, of the brief the last accepted review saw, or None when the
+    build has never been accepted or that brief cannot be recovered. An accepted manifest from
+    before `brief_decisions` lists none; its brief is recovered only when `identity`, the current
+    brief identity (`_brief_identity`), still equals its `brief_sha256`, so the current owner
+    items are the accepted ones."""
+    try:
+        manifest = paths.accepted_dir(build) / "manifest.json"
+        if not manifest.is_file():
+            return None
+        accepted = json.loads(manifest.read_text(encoding="utf-8"))
+    except (LookupError, OSError, ValueError):  # no bundle slot, or an unreadable manifest
+        return None
+    decisions = accepted.get("brief_decisions")
+    if not isinstance(decisions, dict):
+        if accepted.get("brief_sha256") != identity:
+            return None
+        decisions = _brief_decisions(brief)
+    return {_words(item) for item in decisions.get("owner", []) if isinstance(item, str)}
+
+
+def _owner_quote_check(brief: Path, log: Path, accepted: set[str] | None
+                       ) -> tuple[list[str], list[str]]:
+    """The findings and advisories for the brief's owner items (`_brief_decisions`) whose tag
+    carries no quote, or whose first quote no `>` quote block of the bundle's `log.md` holds
+    (`_quote_problem`). An item unchanged since the last accepted review (`accepted`, from
+    `_accepted_owner_items`) is legacy: its failures make one advisory, not findings. The check
+    shows a tag agrees with the log, not that the owner said it (`model-briefs.md` § Current
+    state and acceptance). `forge run` never reads this; review, form review and item review
+    do."""
+    blocks = _quote_blocks(log)
+    findings, legacy = [], []
+    for line, item in _brief_items(brief):
+        tag = _DECISION_TAG.search(item)
+        owner = _OWNER_TAG.search(tag.group(0)) if tag else None
+        if owner is None:
+            continue
+        quotes = [a or b for a, b in _QUOTED.findall(owner.group(2))]
+        problem = (_quote_problem(quotes[0], blocks) if quotes
+                   else "quotes none of the owner's words")
+        if problem is None:
+            continue
+        if accepted is not None and _words(item) in accepted:
+            legacy.append(str(line))
+            continue
+        shown = " ".join(owner.group(0).split())
+        findings.append(
+            f"owner tag {brief.name}:{line} {shown} {problem}: record the owner's words "
+            f'verbatim as a > block in {log.name} and tag [owner YYYY-MM-DD: "<their words>"], '
+            f"or retag the item [agent proposal] (model-briefs.md)")
+    advisories = [f"{len(legacy)} owner item(s) unchanged since the last accepted review quote no "
+                  f"> block of {log.name}, at {brief.name} lines {', '.join(legacy)}; they are "
+                  f"not checked until changed (model-briefs.md)"] if legacy else []
+    return findings, advisories
 
 
 # A bundle may number its brief's sections: `## 12. Technique plan`.
@@ -948,7 +1114,7 @@ def _render(build: str, spec, source: Path, source_hash: str, packet: Path, indi
             "--loop-frames", ",".join(map(str, loop))]
     if output_names(spec.views, spec.directions):
         argv.append("--directions")
-    result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, check=False)
+    result = workers.run(argv, stage="review-render", cwd=ROOT, capture_output=True, text=True, check=False)
     (packet / "blender.log").write_text(result.stdout + result.stderr,
                                          encoding="utf-8", newline="\n")
     if result.returncode:
@@ -986,7 +1152,7 @@ def _render_frames(build: str, spec, source: Path, source_hash: str, raw: Path,
         argv.append("--directions")
     if form:
         argv.append("--review-form")
-    result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, check=False,
+    result = workers.run(argv, stage="review-frames", cwd=ROOT, capture_output=True, text=True, check=False,
                             env={**os.environ, **(env or {})})
     raw.parent.mkdir(parents=True, exist_ok=True)
     (raw.parent / "blender.log").write_text(result.stdout + result.stderr,
@@ -1140,8 +1306,6 @@ def _family(spec, packet: Path, sources: list[dict]) -> list[dict]:
     frame, at game size in the top row and render size in the bottom row. Returns the
     manifest's `family` rows: each build, its accepted review key and the hashes of the images
     drawn."""
-    from .composite import GROUND
-
     def opaque(data: bytes) -> Image.Image:
         with Image.open(BytesIO(data)) as image:
             image = image.convert("RGBA")
@@ -1151,27 +1315,35 @@ def _family(spec, packet: Path, sources: list[dict]) -> list[dict]:
                 (packet / "detail.png").read_bytes())]
     columns += [(f"{row['build']} accepted", row["image_bytes"]["game"],
                  row["image_bytes"]["detail"]) for row in sources]
-    cells = [[opaque(game), opaque(detail)] for _, game, detail in columns]
-    pad, label = 10, 20
-    widths = _slot_widths([name for name, _, _ in columns],
-                          [max(image.width for image in cell) for cell in cells])
-    heights = [max(cell[r].height for cell in cells) for r in (0, 1)]
-    sheet = Image.new("RGB", (sum(widths) + pad * (len(cells) + 1),
-                              label + sum(heights) + pad * 2), GROUND)
-    draw = ImageDraw.Draw(sheet)
-    x = pad
-    for (name, _, _), cell, width in zip(columns, cells, widths):
-        draw.text((x + 3, 4), name, fill="white")
-        y = label
-        for image, height in zip(cell, heights):
-            sheet.paste(image, (x + (width - image.width) // 2, y + height - image.height), image)
-            y += height + pad
-        x += width + pad
-    sheet.save(packet / "family.png")
+    _two_row_board([(name, [opaque(game), opaque(detail)]) for name, game, detail in columns],
+                   packet / "family.png")
     return [{"build": row["build"], "review_key": row["review_key"],
              "game_sha256": row["image_sha256"]["game"],
              "detail_sha256": row["image_sha256"]["detail"]}
             for row in sources]
+
+
+def _two_row_board(columns: list[tuple[str, list[Image.Image]]], target: Path) -> None:
+    """A labelled board of columns, each a game-size image over a render-size one, bottom-aligned
+    in each row on the ground colour (`family.png`, `references.png`)."""
+    from .composite import GROUND
+
+    pad, label = 10, 20
+    widths = _slot_widths([name for name, _ in columns],
+                          [max(image.width for image in cells) for _, cells in columns])
+    heights = [max(cells[r].height for _, cells in columns) for r in (0, 1)]
+    sheet = Image.new("RGB", (sum(widths) + pad * (len(columns) + 1),
+                              label + sum(heights) + pad * 2), GROUND)
+    draw = ImageDraw.Draw(sheet)
+    x = pad
+    for (name, cells), width in zip(columns, widths):
+        draw.text((x + 3, 4), name, fill="white")
+        y = label
+        for image, height in zip(cells, heights):
+            sheet.paste(image, (x + (width - image.width) // 2, y + height - image.height), image)
+            y += height + pad
+        x += width + pad
+    sheet.save(target)
 
 
 def _grid(spec, packet: Path, index: int) -> None:
@@ -1183,22 +1355,25 @@ def _grid(spec, packet: Path, index: int) -> None:
 
 def _write_grid(spec, packet: Path, index: int, direction: str | None,
                 yaw: float, name: str, *, base_only: bool = False) -> Path:
-    """Draw the nominal footprint round the sprite's registered entity origin."""
+    """Draw square tiles behind the sprite at its registered entity origin. A `base_only`
+    grid draws the building at rest without its shadow, glow or smoke, at game size: the frame
+    the footprint-fill gate measures (`footprint_fill.body_frame`)."""
+    from . import footprint_fill
     from .composite import GAME_TILE_PX, _frame_with_origin, on_game_grid, to_screen_at
-    from .review import draw_grid
     from .views import effective_footprint
 
-    subject, origin = _frame_with_origin(spec, packet / "raw", index, direction,
-                                         include_shadow=not base_only, include_working=not base_only)
+    if base_only:
+        subject, origin = footprint_fill.body_frame(spec, packet / "raw", index, direction)
+    else:
+        subject, origin = _frame_with_origin(spec, packet / "raw", index, direction)
     ppt = spec.projection.ppt
     if base_only:
         subject, origin = to_screen_at(subject, origin, GAME_TILE_PX / ppt)
         ppt = GAME_TILE_PX
     footprint = effective_footprint(spec.tiles, yaw)
-    ground, (ox, oy) = on_game_grid(subject, origin, footprint, ppt)
-    transform = {"origin_px": [ox, oy], "x_tile_px": [ppt, 0.0], "y_tile_px": [0.0, -ppt]}
+    ground, _ = on_game_grid(subject, origin, footprint, ppt)
     path = packet / name
-    draw_grid(ground, transform, footprint).convert("RGB").save(path)
+    ground.convert("RGB").save(path)
     return path
 
 
@@ -1380,9 +1555,7 @@ def _form_proof_reference(config: dict, base: Path, spec, packet: Path) -> list[
     proof_box = proof.getchannel("A").getbbox()
     if not proof_box:
         raise ValueError("form proof parts produce no visible pixels in the declared view")
-    factor = GAME_TILE_PX / spec.projection.ppt
-    proof = proof.resize((max(1, round(proof.width * factor)),
-                          max(1, round(proof.height * factor))), Image.Resampling.LANCZOS)
+    proof = _rescaled(proof, GAME_TILE_PX / spec.projection.ppt)
     proof = proof.crop(proof.getchannel("A").getbbox())
     proof_name = f"form/{view_name}/proof-game.png"
     proof.save(packet / proof_name)
@@ -1392,9 +1565,7 @@ def _form_proof_reference(config: dict, base: Path, spec, packet: Path) -> list[
         if region[2] > width or region[3] > height:
             raise ValueError(f"form proof reference region lies outside {name} ({width}x{height})")
         target = image.convert("RGBA").crop(tuple(region))
-    factor = GAME_TILE_PX / config["form_proof_reference_scale"]
-    target = target.resize((max(1, round(target.width * factor)),
-                            max(1, round(target.height * factor))), Image.Resampling.LANCZOS)
+    target = _rescaled(target, GAME_TILE_PX / config["form_proof_reference_scale"])
     with Image.open(packet / "game.png") as image:
         assembly = image.convert("RGBA")
     panels = [("Assembly at game size", assembly), ("Proof parts at game scale", proof),
@@ -1412,6 +1583,103 @@ def _form_proof_reference(config: dict, base: Path, spec, packet: Path) -> list[
     board_name = "form-proof-reference.png"
     board.save(packet / board_name)
     return [proof_name, board_name]
+
+
+def _rescaled(image: Image.Image, factor: float) -> Image.Image:
+    return image.resize((max(1, round(image.width * factor)), max(1, round(image.height * factor))),
+                        Image.Resampling.LANCZOS)
+
+
+REFERENCE_BOARD = "references.png"
+"""The packet board that draws each design reference image beside the candidate, at game size
+and at render size, in every form and full packet (`_reference_board`)."""
+REFERENCE_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+"""The `design_references` a board draws and a critique gives a verdict on; a written reference,
+such as a Markdown note, is neither."""
+
+
+def reference_images(names) -> list[str]:
+    """The image entries of a `design_references` list, in order."""
+    return [name for name in names if Path(name).suffix.lower() in REFERENCE_IMAGE_SUFFIXES]
+
+
+def _reference_scales(config: dict) -> dict[str, float]:
+    """Each design reference's declared pixels per tile: `review.json` `design_reference_scale`,
+    else `form_proof_reference_scale` for the form proof reference. A reference without one is
+    fitted to the candidate's height on the board."""
+    scales = config.get("design_reference_scale", {})
+    references = config.get("design_references", [])
+    if (not isinstance(scales, dict) or not all(
+            name in references and type(value) in (int, float) and value > 0
+            for name, value in scales.items())):
+        raise ValueError("design_reference_scale maps a design_references image to its pixels "
+                         "per tile")
+    out = dict(scales)
+    proof, scale = config.get("form_proof_reference"), config.get("form_proof_reference_scale")
+    if (proof in references and proof not in out and type(scale) in (int, float) and scale > 0):
+        out[proof] = scale
+    return out
+
+
+def _opaque(image: Image.Image) -> Image.Image:
+    """`image` cropped to its visible pixels; an opaque image is unchanged."""
+    image = image.convert("RGBA")
+    return image.crop(image.getchannel("A").getbbox() or (0, 0, *image.size))
+
+
+def _reference_columns(base: Path, names: list[str], scales: dict[str, float],
+                       heights: list[int], tile_px: list[float] | None = None,
+                       fitted: str = "fitted to candidate height"
+                       ) -> tuple[list[tuple[str, list[Image.Image]]], list[dict]]:
+    """A board column per design reference image, cropped to its visible pixels: one cell per
+    row, at that row's `tile_px` where the reference declares its pixels per tile (`scales`),
+    else fitted to the row's height in `heights`. Returns the columns and the manifest's
+    `reference_board` rows: each reference, its digest and its pixels per tile, or None."""
+    columns, rows = [], []
+    for name in names:
+        path = evidence_input(base, name)
+        with Image.open(path) as image:
+            image = _opaque(image)
+        scale = scales.get(name) if tile_px else None
+        if scale is None:
+            cells = [_rescaled(image, height / image.height) for height in heights]
+            how = fitted
+        else:
+            cells = [_rescaled(image, px / scale) for px in tile_px]
+            how = f"{scale:g} px a tile"
+        columns.append((f"{Path(name).name} ({how})", cells))
+        rows.append({"reference": name, "sha256": digest(path), "pixels_per_tile": scale})
+    return columns, rows
+
+
+def _reference_advisories(config: dict) -> list[str]:
+    """An advisory for each design reference image without a declared pixels per tile, which
+    `references.png` can only fit to the candidate's height."""
+    scales = _reference_scales(config)
+    return [f"design reference {name} has no design_reference_scale, so references.png fits it to "
+            f"the candidate's height instead of drawing it at game scale (render-contract.md)"
+            for name in reference_images(config.get("design_references", []))
+            if name not in scales]
+
+
+def _reference_board(spec, config: dict, base: Path, packet: Path) -> list[dict]:
+    """`references.png`: the candidate beside each design reference image, each cropped to its
+    visible pixels, top row at game size (`game.png`), bottom row at render size
+    (`detail.png`). A reference with a declared pixels per tile (`_reference_scales`) is drawn at
+    the candidate's scale; any other is fitted to the candidate's height and labelled so. Returns
+    the manifest's `reference_board` rows. A critic compares this board on every round
+    (review-gate.md § Review input)."""
+    from .composite import GAME_TILE_PX
+
+    candidate = []
+    for name in ("game.png", "detail.png"):
+        with Image.open(packet / name) as image:
+            candidate.append(_opaque(image))
+    columns, rows = _reference_columns(
+        base, reference_images(config.get("design_references", [])), _reference_scales(config),
+        [image.height for image in candidate], [GAME_TILE_PX, spec.projection.ppt])
+    _two_row_board([(f"{spec.id} candidate", candidate), *columns], packet / REFERENCE_BOARD)
+    return rows
 
 
 def _working_reason(spec) -> str | None:
@@ -1530,7 +1798,7 @@ def _working(spec, packet: Path, indices: list[int], variants: list[str] = ()) -
 
 
 PACKET_IMAGES = ("game.png", "detail.png", "states.png", "context.png", "peers.png", "grid.png",
-                 "working.png", "family.png")
+                 "working.png", "family.png", REFERENCE_BOARD)
 """The packet's review images, each recorded in its `outputs` with its hash and freshness."""
 
 
@@ -1618,11 +1886,11 @@ def _extra_images(manifest: dict) -> list[str]:
 
 
 def _packet_images(spec, config: dict, packet: Path, indices: list[int], input_failures: list[str],
-                   sources: list[dict], variants: list[str] = ()
-                   ) -> tuple[dict, list[dict], list[dict], dict]:
+                   sources: list[dict], variants: list[str] = (), base: Path | None = None
+                   ) -> tuple[dict, list[dict], list[dict], dict, list[dict]]:
     """Write every review image from the packet's fresh render, whether or not a finding stops
     the review, so a critic always has the boards and working frames. A required image that
-    cannot be written is an input failure."""
+    cannot be written is an input failure. The last value is the reference board's rows."""
     errors: dict[str, str] = {}
 
     def attempt(names, make):
@@ -1641,29 +1909,37 @@ def _packet_images(spec, config: dict, packet: Path, indices: list[int], input_f
     family = (attempt(("family.png",), lambda: _family(spec, packet, sources)) or []
               if sources else [])
     attempt(("grid.png",), lambda: _grid(spec, packet, indices[0]))
+    references = []
+    if reference_images(config.get("design_references", [])):
+        references = attempt((REFERENCE_BOARD,),
+                             lambda: _reference_board(spec, config, base, packet)) or []
     if _working_reason(spec) is None:
         attempt(("working.png",), lambda: _working(spec, packet, indices, variants))
     if loop_gif.loop_frames(spec):
         attempt((loop_gif.NAME,), lambda: loop_gif.write(spec, packet / "raw", packet / loop_gif.NAME))
-    return samples, peers, family, errors
+    return samples, peers, family, errors, references
 
 
 def _outputs(spec, packet: Path, indices: list[int], started_ns: int,
              errors: dict[str, str], samples: dict, family: bool,
-             parts: dict | None = None, extra: list[str] = ()) -> dict:
+             parts: dict | None = None, extra: list[str] = (), references: bool = False) -> dict:
     """Each packet output a critic reads: its sha256 and whether this run wrote it, or why it is
     missing or skipped."""
     directions = output_names(spec.views, spec.directions) or (None,)
     parts = parts or {}
     skipped = {"working.png": _working_reason(spec),
                "family.png": None if family else "review.json names no family",
+               REFERENCE_BOARD: None if references else "review.json names no design reference image",
                loop_gif.NAME: None if loop_gif.loop_frames(spec) else "every pass has one frame",
                "states.png": None if len(directions) * len(indices) > 1 else "one review frame",
                **{f"parts/{slug}.png": row["skipped"] for slug, row in parts.items()
                   if "skipped" in row}}
     record = {}
-    for name in (*PACKET_IMAGES, loop_gif.NAME, *samples.values(), TONE_REPORT, *extra,
-                 *(f"parts/{slug}.png" for slug in parts)):
+    unrun = {TONE_REPORT: "the tone gate does not apply or did not run",
+             FILL_REPORT: "the footprint-fill gate did not run",
+             TREE_REPORT: "the tree-shape gate did not run"}
+    for name in (*PACKET_IMAGES, loop_gif.NAME, *samples.values(), TONE_REPORT, FILL_REPORT,
+                 TREE_REPORT, *extra, *(f"parts/{slug}.png" for slug in parts)):
         path = packet / name
         if skipped.get(name):
             record[name] = {"skipped": skipped[name]}
@@ -1671,9 +1947,7 @@ def _outputs(spec, packet: Path, indices: list[int], started_ns: int,
             mtime = path.stat().st_mtime_ns
             record[name] = {"sha256": digest(path), "mtime_ns": mtime, "fresh": mtime >= started_ns}
         else:
-            record[name] = {"missing": errors.get(name)
-                            or ("the tone gate does not apply or did not run" if name == TONE_REPORT
-                                else "not written")}
+            record[name] = {"missing": errors.get(name) or unrun.get(name, "not written")}
     return record
 
 
@@ -1709,7 +1983,8 @@ def _expected_native_request(packet: Path, config: dict, manifest: dict) -> dict
                "gate_reference": str(ROOT / "skills/forge/references/review-gate.md")}
     if "family" in manifest:
         request["manifest"]["family"] = manifest["family"]
-    for field in ("stage", "runtime_composites", "peer_motion", "form_images", "form_proof"):
+    for field in ("stage", "runtime_composites", "peer_motion", "form_images", "form_proof",
+                  "reference_board"):
         if field in manifest:
             request["manifest"][field] = manifest[field]
     if "brief_decisions" in manifest:
@@ -1837,7 +2112,7 @@ def _finish_role_findings(build: str, candidate: Path, packet: Path) -> list[str
     argv = [str(_blender()), "-b", "--python-exit-code", "1", "-P",
             str(ROOT / "scripts" / "finish_roles.py"), "--", "--build", build,
             "--source", str(candidate), "--json", str(packet / "finish-roles.json")]
-    result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, check=False)
+    result = workers.run(argv, stage="finish-roles", cwd=ROOT, capture_output=True, text=True, check=False)
     if not result.returncode:
         return []
     detail = _failed_lines(result.stdout) or [(result.stderr or result.stdout)[-600:].strip()]
@@ -1879,6 +2154,65 @@ def _tone_findings(build: str, spec, packet: Path, index: int) -> list[str]:
     (packet / TONE_REPORT).write_text(json.dumps(record, indent=2) + "\n",
                                       encoding="utf-8", newline="\n")
     return findings
+
+
+FILL_REPORT = "fill.json"
+"""The footprint-fill record of a packet or preview: each shipping view's bare depth below the
+north edge, gap at the south edge and plan scale, their verdicts and any declarations
+(`forge.footprint_fill`)."""
+
+
+def _fill_findings(build: str, spec, folder: Path) -> tuple[list[str], dict]:
+    """The run's footprint-fill gate on the frames under `folder / "raw"`, and its record, also
+    written to `folder / FILL_REPORT`. The gate only prints (`forge run` never fails on it); the
+    review enforces it here, so a building that leaves a bare strip at its north or south edge, or
+    stretches a view, without the owner's declaration is a finding before the owner sees it. A gate
+    that measured nothing is a finding too; a build the gate does not apply to records why and has
+    no finding."""
+    from . import footprint_fill
+    return _measured_findings(build, folder, "footprint-fill", footprint_fill, FILL_REPORT)
+
+
+TREE_REPORT = "tree.json"
+"""The tree-shape record of a packet or preview: each shipping view's crown depth and trunk wood,
+their limits and vanilla range, the verdict and any declaration (`forge.tree_shape`)."""
+
+
+def _tree_findings(build: str, spec, folder: Path) -> tuple[list[str], dict]:
+    """The run's tree-shape gate on the frames under `folder / "raw"`, and its record, also written
+    to `folder / TREE_REPORT`, enforced here as `_fill_findings` enforces its own: a flat crown or
+    a thin trunk without the owner's declaration is a finding before the owner sees it."""
+    from . import tree_shape
+    return _measured_findings(build, folder, "tree-shape", tree_shape, TREE_REPORT)
+
+
+def _measured_findings(build: str, folder: Path, key: str, module, report: str
+                       ) -> tuple[list[str], dict]:
+    """Run gate `key`, which only prints its `module`'s record, on `folder / "raw"`: its findings
+    and that record, also written to `folder / report`."""
+    from . import gates
+    gate = gates.BY_KEY[key]
+    label = key.replace("-", " ")
+    reason = gate.inapplicable(gates.classes_of(build))
+    findings: list[str] = []
+    if reason:
+        record = {"not_applicable": reason}
+    else:
+        result = gates.run_gate(gate, gates.Context(build, raw=str(folder / "raw")),
+                                profile=gates.PRODUCTION)
+        record = module.parse(result.stdout or "")
+        if result.verdict == gates.INAPPLICABLE:
+            record = {"not_applicable": result.detail}
+        elif record is None:
+            tail = (result.stdout or result.detail or result.verdict).strip()[-600:]
+            record = {"not_measured": tail}
+            findings.append(tail if tail.startswith(f"{label} not measured")
+                            else f"{label} not measured: {tail}")
+        else:
+            findings += module.findings(record)
+    (folder / report).write_text(json.dumps(record, indent=2) + "\n",
+                                 encoding="utf-8", newline="\n")
+    return findings, record
 
 
 def _validate_packet_checks(spec, config: dict, manifest: dict) -> None:
@@ -2011,6 +2345,10 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
                    if not (too_long and line.startswith(f"brief {brief_path.name} is "))]
     if too_long:
         findings.append(too_long)
+    quoted, unchecked = _owner_quote_check(
+        brief_path, base / OWNER_LOG, _accepted_owner_items(build, brief_path, brief_hash))
+    findings += quoted
+    advisories += unchecked + _reference_advisories(config)
     with clock.stage("inventory"):
         inventory, supplied = _inventory_diff(build, spec, state, config, snapshot, root,
                                               findings)
@@ -2030,18 +2368,22 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
     findings += _measured_check_findings(spec, config, checks, source_hash, indices)
     with clock.stage("finish_roles"):
         findings += _finish_role_findings(build, snapshot, packet)
-    samples, peers, family, errors = {}, [], [], {}
+    samples, peers, family, errors, references = {}, [], [], {}, []
+    has_references = bool(reference_images(config.get("design_references", [])))
     if rendered:
         input_failures += _evidence_findings(spec, config, packet)
         with clock.stage("tone"):
             findings += _tone_findings(build, spec, packet, indices[0])
+        with clock.stage("fill"):
+            findings += _fill_findings(build, spec, packet)[0]
+        with clock.stage("tree"):
+            findings += _tree_findings(build, spec, packet)[0]
         with clock.stage("variants"):
             variants = _render_variants(build, spec, config, snapshot, source_hash, packet,
                                         indices, findings)
         with clock.stage("images"):
-            samples, peers, family, errors = _packet_images(spec, config, packet, indices,
-                                                            input_failures, family_sources,
-                                                            variants)
+            samples, peers, family, errors, references = _packet_images(
+                spec, config, packet, indices, input_failures, family_sources, variants, base)
             if _family_fingerprint(_family_sources(config)) != _family_fingerprint(family_sources):
                 raise ValueError("accepted family review changed while the packet was rendering")
             if runtime_composites:
@@ -2074,11 +2416,12 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
                      for slug, group in groups.items()}
     extra = _extra_images({"runtime_composites": runtime_composites, "peer_motion": peer_motion})
     outputs = _outputs(spec, packet, indices, started_ns, errors, samples, bool(family_sources),
-                       parts, extra)
+                       parts, extra, has_references)
     input_failures += [f"required review evidence missing or stale: {name}" for name in extra
                        if not outputs[name].get("fresh")]
     if rendered:
-        required = ("game.png", "detail.png", *samples.values())
+        required = ("game.png", "detail.png", *samples.values(),
+                    *((REFERENCE_BOARD,) if has_references else ()))
         input_failures += [f"required review evidence missing or stale: {name}" for name in required
                            if name not in errors and not outputs[name].get("fresh")]
     if findings or input_failures:
@@ -2121,6 +2464,8 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
                 "advisories": advisories, "richness": measured, "exemplars": exemplars,
                 "parts": parts, "content_sha256": contents, "timings": clock.record(),
                 "peer_motion": peer_motion, "runtime_composites": runtime_composites}
+    if references:
+        manifest["reference_board"] = references
     if supplied is not None:
         manifest["supplied_geometry"] = supplied
     (packet / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
@@ -2175,6 +2520,9 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
                 _grid(spec, packet, PREVIEW_INDEX)
                 form_images = _form_images(spec, packet, blockouts)
                 form_images.extend(_form_proof_reference(config, base, spec, packet))
+                has_references = bool(reference_images(config.get("design_references", [])))
+                references = (_reference_board(spec, config, base, packet)
+                              if has_references else [])
                 family = _family(spec, packet, family_sources) if family_sources else []
                 exemplar_rows, advisories = _exemplars(build)
                 advisories += _brief_advisories(evidence_input(base, config["brief"]))
@@ -2185,6 +2533,16 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
         from .composite import GAME_TILE_PX
         proof = config["form_proof_parts"]
         failures = []
+        with clock.stage("fill"):
+            findings, _ = _fill_findings(build, spec, packet)
+        with clock.stage("tree"):
+            findings += _tree_findings(build, spec, packet)[0]
+        brief = evidence_input(base, config["brief"])
+        quoted, unchecked = _owner_quote_check(
+            brief, base / OWNER_LOG,
+            _accepted_owner_items(build, brief, _brief_identity(config, base)))
+        findings += quoted
+        advisories += unchecked + _reference_advisories(config)
         with clock.stage("parts"):
             parts = _part_closeups(build, snapshot, packet, {
                 "form-proof": {"label": "Proof element", "objects": proof, "why": ["form"]},
@@ -2192,16 +2550,17 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
         if not failures and set(parts["form-proof"]["objects"]) != set(proof):
             failures.append("form proof close-up omitted one or more declared objects")
         outputs = _outputs(spec, packet, [PREVIEW_INDEX], started_ns, {}, samples,
-                           bool(family_sources), parts, form_images)
+                           bool(family_sources), parts, form_images, has_references)
         required = ["game.png", "detail.png", "context.png", "peers.png", "grid.png",
                     "parts/form-proof.png",
-                    *samples.values(), *form_images]
+                    *samples.values(), *form_images,
+                    *((REFERENCE_BOARD,) if has_references else ())]
         if family_sources:
             required.append("family.png")
         failures += [f"required form evidence missing or stale: {name}" for name in required
                      if not outputs[name].get("fresh")]
-        if failures:
-            raise ReviewFindings([], advisories, packet, clock.record(), failures)
+        if failures or findings:
+            raise ReviewFindings(findings, advisories, packet, clock.record(), failures)
         if _family_fingerprint(_family_sources(config)) != _family_fingerprint(family_sources):
             raise ValueError("accepted family review changed while the form packet was rendering")
         if target_identity(build, spec, form=True) != target:
@@ -2226,6 +2585,8 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
                                    "comparison_pixels_per_tile": GAME_TILE_PX},
                     "outputs": outputs,
                     "content_sha256": _content_hashes(packet), "timings": clock.record()}
+        if references:
+            manifest["reference_board"] = references
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                                  encoding="utf-8", newline="\n")
         request = _native_request(packet, config, manifest)
@@ -2242,10 +2603,11 @@ def preview(build: str, source: Path) -> dict:
     It writes the game-size images and a registered base grid for each ground view to
     `preview/<hash>/` in the build's output folder, keyed by the candidate's bytes. It measures the
     straight-outline share of the resting frame, the base with any mechanism over it, beside the
-    vanilla peers' (`richness.outline_row`, image-only). It is not a
-    packet: no manifest or native request, nothing `--critique` or `--accept-owner` can bind,
-    and no review state is read or written. Blender reads a snapshot of the candidate, as a
-    review does.
+    vanilla peers' (`richness.outline_row`, image-only), and runs the footprint-fill and tree-shape
+    gates on its frames (`_fill_findings`, `_tree_findings`): the result carries their records as
+    `footprint_fill` and `tree_shape`, and each failure adds a `findings` line. It is not a packet:
+    no manifest or native request, nothing `--critique` or `--accept-owner` can bind, and no review
+    state is read or written. Blender reads a snapshot of the candidate, as a review does.
 
     With `review.json` `supplied_geometry`, it first runs the review's supplied geometry check
     (`_supplied_check`): the result gains its `supplied_geometry` record and `findings`."""
@@ -2288,14 +2650,21 @@ def preview(build: str, source: Path) -> dict:
                                                    view.yaw_deg, name, base_only=True))
         with clock.stage("outline"):
             outline = _outline(spec, _preview_peers(build), folder)
+        with clock.stage("fill"):
+            fill_findings, fill = _fill_findings(build, spec, folder)
+        with clock.stage("tree"):
+            tree_findings, tree = _tree_findings(build, spec, folder)
         result = {"status": "PREVIEW", "build": build,
                   "candidate": paths.record(paths.record_base(build), candidate),
                   "source_sha256": source_hash, "folder": str(folder), "images": images,
                   "samples": {key: str(folder / path) for key, path in samples.items()},
-                  "outline": outline, "timings": clock.record()}
+                  "outline": outline, "footprint_fill": fill, "tree_shape": tree,
+                  "timings": clock.record()}
         if supplied is not None:
             result["supplied_geometry"] = supplied
             result["findings"] = supplied["findings"]
+        if fill_findings or tree_findings:
+            result["findings"] = [*result.get("findings", []), *fill_findings, *tree_findings]
         return result
 
 

@@ -63,11 +63,13 @@ The animation's f-curves are keyed LINEAR from frame 0 to `FRAMES`, so the gate
 temporarily sets their extrapolation to LINEAR and reads past the last key
 rather than re-timing anything. It restores it afterwards.
 
-Two things that cost real time to get right:
+Three things that cost real time to get right:
 
 * **Evaluated meshes, not the base ones.** Bevel, displace and solidify are
   where the growth is, and the pair that motivated all of this only overlaps
   once the modifiers are on.
+* **A source sweep compares each mesh exactly at every sample**, as arrays. A part whose shape and
+  visibility never change is then only placed again when it moves; any other is read again.
 * **Legacy rigid animation only.** Local vertices are extracted once and re-used with
   each sample's `matrix_world`, which is what makes 648 samples affordable. The
   gate verifies that assumption at the far end of the sweep and says so if a
@@ -81,6 +83,7 @@ from fnmatch import fnmatchcase
 from math import isclose
 
 import bpy
+import numpy as np
 from mathutils.bvhtree import BVHTree
 
 from ..lights import effect_only
@@ -247,6 +250,34 @@ def _local(ob, dg):
     return verts, polys
 
 
+def _arrays(ob, dg):
+    """The EVALUATED mesh of `ob` as arrays: vertex positions, face sizes and face corners."""
+    ev = ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", co)
+    sizes = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_total", sizes)
+    corners = np.empty(len(me.loops), np.int32)
+    me.loops.foreach_get("vertex_index", corners)
+    ev.to_mesh_clear()
+    return co.reshape(-1, 3), sizes, corners
+
+
+def _placed(co, matrix):
+    """`matrix @ v` for every row of `co`, rounded as mathutils rounds it: each product to 32 bits,
+    then the sum in 64. Faces that only just meet would otherwise change sides."""
+    m = matrix[:3].astype(np.float32)
+    p = (co[:, None, :] * m[None, :, :3]).astype(np.float64)
+    return (p[..., 0] + p[..., 1] + p[..., 2] + m[:, 3]).astype(np.float32)
+
+
+def _box(co):
+    # A NaN vertex must not hide the rest of its part.
+    lo, hi = np.fmin.reduce(co, axis=0), np.fmax.reduce(co, axis=0)
+    return (lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])
+
+
 def _world(local_verts, mw):
     return [mw @ v for v in local_verts]
 
@@ -292,13 +323,6 @@ def _render_collections(layer_collection) -> set:
 
     visit(layer_collection)
     return visible
-
-
-def _same_mesh(verts, polys, part) -> bool:
-    """Exact equality is required before skipping later source samples."""
-    return (polys == part["polys"] and len(verts) == len(part["local"])
-            and all(a.x == b.x and a.y == b.y and a.z == b.z
-                    for a, b in zip(verts, part["local"])))
 
 
 def _source_viewport_settings(scene, view_layer) -> list:
@@ -453,6 +477,7 @@ def check(spec, module, *, stride: int = 1, verbose: bool = True,
         parts = {}
         for ob in obs:
             verts, polys = _local(ob, dg)
+            arrays = _arrays(ob, dg) if source_range is not None else None
             # A source modifier can create geometry later in the interval.
             if not polys and source_range is None:
                 continue
@@ -462,8 +487,9 @@ def check(spec, module, *, stride: int = 1, verbose: bool = True,
                 "polys": polys,
                 "coll": _collection_of(ob),
                 "root": _animated_root(ob),
-                "constant": True,
-                "matrix": tuple(tuple(row) for row in ob.evaluated_get(dg).matrix_world),
+                # Source sweeps only. `fixed`: one shape and one visibility at every sample.
+                # `constant`: fixed, and never moves either. `mats`: its placement per sample.
+                "arrays": arrays, "fixed": True, "constant": True, "mats": [],
             }
         names = sorted(parts)
 
@@ -523,18 +549,23 @@ def check(spec, module, *, stride: int = 1, verbose: bool = True,
                     if si == 0:
                         p["visible"] = visible
                     elif visible != p["visible"]:
-                        p["constant"] = False
+                        p["constant"] = p["fixed"] = False
                     if not visible:
                         continue
-                    verts, polys = _local(p["ob"], d)
-                    if p["constant"] and (
-                            tuple(tuple(row) for row in ev.matrix_world) != p["matrix"]
-                            or not _same_mesh(verts, polys, p)):
+                    now = _arrays(p["ob"], d)
+                    if p["fixed"] and not all(
+                            np.array_equal(x, y) for x, y in zip(now, p["arrays"])):
+                        p["constant"] = p["fixed"] = False
+                    matrix = np.array(ev.matrix_world, dtype=np.float64)
+                    p["mats"].append(matrix)
+                    if not np.array_equal(matrix, p["mats"][0]):
                         p["constant"] = False
-                    if not polys or not verts:
+                    if not len(now[1]) or not len(now[0]):
                         continue
                     visible_count += 1
-                box = _aabb(_world(verts, ev.matrix_world))
+                    box = _box(_placed(now[0], matrix))
+                else:
+                    box = _aabb(_world(verts, ev.matrix_world))
                 swept[n] = _grow(swept[n], box) if n in swept else box
             if source_range is not None:
                 visible_counts.append(visible_count)
@@ -584,30 +615,44 @@ def check(spec, module, *, stride: int = 1, verbose: bool = True,
                   f"({len(static_pair)} rigid, {len(moving_pair)} in relative "
                   f"motion)")
 
-        # Pass 2 -- the sweep. Rigidly-related pairs are settled by one sample.
+        # Pass 2 -- the sweep. Rigidly-related pairs are settled by one sample. A source part of
+        # fixed shape is placed from pass 1's record, and its tree is kept until it moves.
+        live = source_range is None or any(
+            not parts[n]["fixed"] for pair in moving_pair for n in pair)
+        still = {}
         for si, f in enumerate(samples):
-            scene.frame_set(f)
-            d = (_source_depsgraph(viewport_settings) if source_range is not None
-                 else bpy.context.evaluated_depsgraph_get())
             todo = shortlist if si == 0 else moving_pair
             if not todo:
                 break
+            if live or si == 0:
+                scene.frame_set(f)
+                d = (_source_depsgraph(viewport_settings) if source_range is not None
+                     else bpy.context.evaluated_depsgraph_get())
             world, trees, boxes = {}, {}, {}
             collections = (_render_collections(bpy.context.view_layer.layer_collection)
                            if source_range is not None else None)
 
             def prep(n):
-                if n in trees:
+                if n in boxes:
                     return
                 p = parts[n]
+                if source_range is not None and p["fixed"]:
+                    if not p["visible"] or not len(p["arrays"][1]):
+                        return
+                    matrix = p["mats"][si]
+                    kept = still.get(n)
+                    if kept is None or not np.array_equal(kept[0], matrix):
+                        co = _placed(p["arrays"][0], matrix)
+                        kept = still[n] = [matrix, co, _box(co), None]
+                    boxes[n] = kept[2]
+                    return
                 ev = p["ob"].evaluated_get(d)
                 verts, polys = p["local"], p["polys"]
                 if source_range is not None:
                     if ev.hide_render or not any(
                             c in collections for c in p["ob"].users_collection):
                         return
-                    if not p["constant"]:
-                        verts, polys = _local(p["ob"], d)
+                    verts, polys = _local(p["ob"], d)
                     if not polys or not verts:
                         return
                 w = _world(verts, ev.matrix_world)
@@ -616,13 +661,21 @@ def check(spec, module, *, stride: int = 1, verbose: bool = True,
                 trees[n] = BVHTree.FromPolygons(
                     [tuple(v) for v in w], polys)
 
+            def tree(n):
+                if n in trees:
+                    return trees[n]
+                kept = still[n]
+                if kept[3] is None:
+                    kept[3] = BVHTree.FromPolygons(kept[1].tolist(), parts[n]["polys"])
+                return kept[3]
+
             for a, b in todo:
                 prep(a)
                 prep(b)
                 if (a not in boxes or b not in boxes
                         or not _aabb_hit(boxes[a], boxes[b])):
                     continue
-                n_faces = len(trees[a].overlap(trees[b]))
+                n_faces = len(tree(a).overlap(tree(b)))
                 if n_faces > TOLERATED_FACES:
                     key = (a, b)
                     worst[key] = max(worst.get(key, 0), n_faces)

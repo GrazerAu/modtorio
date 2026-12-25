@@ -1,7 +1,34 @@
 # Live Blender session
 
-Read when: connecting to, starting, leasing or recovering a live Blender, or when something works
-only live. Source authority is `model-workflow.md`; this file sets no source policy.
+Use for live inspection, connection, editing, recovery and faults seen only in Blender.
+
+## Live inspection
+
+1. After verifying the candidate, start with the affected objects. Use
+   `get_object_detail_summary(name="…")` for transforms, parent, modifiers, materials and
+   visibility. Use `get_objects_summary()` once if you need the hierarchy. Reuse it until
+   membership changes. For a large scene or a measurement these tools omit, return just the
+   relevant names, counts, evaluated bounds or clearances from a short read-only MCP query.
+2. Inspect `get_screenshot_of_area_as_image(area_ui_type="VIEW_3D")` before changing an
+   unfamiliar shape and after each related group of edits. Inspect the returned image itself.
+   Check that it shows the intended objects and pose. Use the game camera for proportions
+   when available, a close view for joints, Solid for shape and Material Preview for assignments.
+   Compare the same view before and after. For motion, check contact poses and the loop seam.
+3. If the area is unavailable, check the Blender layout with
+   `get_screenshot_of_window_as_image()` and retry on the visible 3D view. If capture still
+   fails, use targeted measurements, flag the missing visual check and retry when available.
+   Avoid a render fallback for a routine edit. A viewport render or thumbnail costs a render.
+4. Respect the owner's view and edits. Restore any temporary camera view, isolation, shading
+   or frame you changed. Recheck the live state if the owner has been editing. Save a separate
+   candidate copy if changes could be lost. Reopen only to switch source, recover a session or
+   diagnose a persistence issue. Never discard unsaved work to inspect a saved checkpoint.
+
+When the owner needs to see progress, share a fresh viewport image labelled with the view and
+what changed. Reserve judgements of final tone, lighting, pixel coverage and runtime layers for
+the saved-source checkpoint. Inspect a disposable rig copy with
+`forge scene standard <build> --source <candidate.blend>` if the shipping camera needs diagnosis.
+
+## Connection and recovery
 
 The registered provider is `blender` in the engine's `.mcp.json`, or the file `mcp_config` names
 (`forge setup --live` reports which, and what is missing): the official Blender Lab MCP server, pinned to a projects.blender.org release tag. Blender needs the matching Blender Lab

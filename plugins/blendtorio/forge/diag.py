@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from . import worker_admission as workers
 import subprocess
 from typing import Callable, Sequence
 
@@ -68,8 +69,9 @@ TOOLS: tuple[Tool, ...] = (
          "[--ground r,g,b] \"<label>|<base dir>[|<mask dir>[|<tint>]]\" ...",
          "Options for a player-coloured part, one row each, at game size with the runtime tint "
          "applied."),
-    Tool("vanilla-band", PYTHON, "vanilla_band.py", "[--data <Factorio data dir>]",
-         "The building tone band re-sampled from vanilla machines."),
+    Tool("vanilla-band", PYTHON, "vanilla_band.py",
+         "[--class building|item|tree] [--data <Factorio data dir>]",
+         "The building or item tone band, or the tree-shape limits, re-sampled from vanilla."),
     Tool("grade-compare", PYTHON, "grade_compare.py",
          "match <replay.png> <frame.png> | regions <replay-dir> <ids-dir> <name=glob> ...",
          "A grade replay against a rendered frame, or region luminance through the grade stages.",
@@ -108,8 +110,13 @@ TOOLS: tuple[Tool, ...] = (
          "by day and night, with each junction cut out."),
     Tool("candidate-payload", PYTHON, "ingame/candidate_payload.py",
          "<build> [--packet <dir> | --source <candidate.blend>] [--out <dir>] [--force]",
-         "A review packet's candidate rendered and packed as the runtime's sheets, a payload the "
-         "in-game tools lay over their snapshot with --payload."),
+         "A review packet's candidate packed as the runtime's sheets, from its own frames or a "
+         "render: a payload the in-game tools lay over their snapshot with --payload."),
+    Tool("split-sheet", PYTHON, "split_sheet.py",
+         "<sheet.png> ... --frame W H --frames N --scale S --speed A --shift X Y --mod <mod> "
+         "--entity <id> --out <new dir> [--additive] [--draw-as <field>] [--repeat N]",
+         "An animated sheet made outside Forge as one held frame, animated tiles and their Lua "
+         "layers, with the sprite memory each version loads."),
     Tool("richness", PYTHON, "richness.py",
          "<build> [--source <candidate.blend>] [--frame <base.png>] [--out <file>]",
          "Model richness: unbevelled hard edges, untouched primitives, straight outline, detail "
@@ -178,7 +185,7 @@ def run(name: str, args: Sequence[str], source: str | None = None, *,
     except (DiagError, LookupError) as exc:
         print(f"forge diag {name}: {exc}")
         return 2
-    code = (runner or (lambda a: subprocess.run(a, cwd=ROOT, check=False).returncode))(command)
+    code = (runner or (lambda a: workers.run(a, cwd=ROOT, check=False).returncode))(command)
     if code in tool.findings:
         print(f"[diag] {name} reported a finding (exit {code}); a diagnostic is not a verdict")
         return 0

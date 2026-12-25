@@ -55,7 +55,7 @@ class Stage:
     fails_via: str = ""
     """WHERE the failure comes from, because it is often not `run.py`.
 
-    `clearance` raises in run.py's own branch; `digest`, `belt-geometry` and
+    `clearance` raises in run.py's `_sweep_clearance`; `digest`, `belt-geometry` and
     `structure-geometry` raise inside the code they call, so reading run.py's
     dispatch alone scores them as unable to fail. That is exactly what the
     verification test found when this table first claimed otherwise. Naming the

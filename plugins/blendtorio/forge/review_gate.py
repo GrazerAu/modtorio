@@ -223,13 +223,15 @@ def target_identity(build: str, spec, *, form: bool = False) -> str:
     # A peer is the whole entity the game draws: the game's version, the row and the bytes of the
     # sprite it names identify it, and the capture code is hashed below with the pipeline.
     vanilla = vanilla_peers.identity(data["vanilla_peers"], paths.factorio_data())
-    for name in ("run.py", "forge/contract.py", "forge/bl/render.py",
+    for name in ("run.py", "forge/contract.py", "forge/bl/render.py", "forge/bl/line_shaft.py",
                  "forge/bl/rig.py", "forge/bl/sources.py", "forge/sheet.py",
                  "forge/composite.py", "forge/review.py", "forge/review_gate.py", "forge/review_flow.py",
                  "forge/review_packet.py", "forge/review_critique.py", "forge/promote.py",
                  "forge/construction.py", "forge/bl/construction.py", "forge/bl/evidence.py",
                  "forge/views.py", "forge/lights.py", "forge/sun.py", "scripts/context.py",
-                 "forge/vanilla_peers.py"):
+                 "forge/vanilla_peers.py", "forge/footprint_fill.py", "forge/loop_gif.py",
+                 "scripts/footprint_fill.py", "forge/tree_shape.py", "scripts/tree_shape.py",
+                 "forge/owner_tag.py"):
         files.append(ROOT / name)
     # Capturing new peers needs the workspace tools. The standalone plugin supports cached
     # captures and labelled partial sprites.

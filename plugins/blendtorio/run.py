@@ -58,6 +58,7 @@ from forge.views import (  # noqa: E402
     effective_footprint,
     output_names,
     resolve as resolve_views,
+    same_source,
     source_yaw,
 )
 
@@ -270,6 +271,23 @@ def _prepared_view(mod, spec, view=None):
     _prepare(mod, spec, view)
     with turned(source_yaw(view) if view is not None else 0.0):
         yield _view_spec(spec, view)
+
+
+def _sweep_clearance(clearance, mod, spec, views, *, stride) -> None:
+    """Sweep each distinct source scene among `views` once, or the build's one scene for None.
+
+    An allow-list entry may earn its place in one view's scene only (a variant source), so
+    staleness is judged across every scene swept."""
+    used: set[int] = set()
+    for group in ([(None,)] if views is None else same_source(views)):
+        facings = [view.factorio_key or view.name for view in group if view is not None]
+        label = f" ({', '.join(facings)})" if facings else ""
+        print(f"[forge] clearance{label}")
+        with _prepared_view(mod, spec, group[0]) as view_spec:
+            if clearance.check(view_spec, mod, stride=stride, show_allowed=True, used=used):
+                raise SystemExit(f"[forge] clearance{label} FAILED")
+    if clearance.stale_entries(mod, used):
+        raise SystemExit("[forge] clearance FAILED: stale allow-list entries")
 
 
 def _review_failures(results, required, direction):
@@ -622,19 +640,8 @@ def main() -> None:
         # another part fails in seconds rather than after a full sheet.
         from forge.bl import clearance
 
-        # An allow-list entry may earn its place in one view's scene only (a variant source),
-        # so staleness is judged across every view swept.
-        rows = view_rows if authored_views is not None else (None,)
-        used: set[int] = set()
-        for view in rows:
-            direction = getattr(view, "factorio_key", None) or getattr(view, "name", None)
-            label = f" ({direction})" if direction else ""
-            print(f"[forge] clearance{label}")
-            with _prepared_view(mod, spec, view) as view_spec:
-                if clearance.check(view_spec, mod, stride=a.stride, show_allowed=True, used=used):
-                    raise SystemExit(f"[forge] clearance{label} FAILED")
-        if clearance.stale_entries(mod, used):
-            raise SystemExit("[forge] clearance FAILED: stale allow-list entries")
+        _sweep_clearance(clearance, mod, spec, view_rows if authored_views is not None else None,
+                         stride=a.stride)
         return
     if a.stage == "occlusion":
         # Diagnostic, never a pass/fail: it says which part drew which pixel.

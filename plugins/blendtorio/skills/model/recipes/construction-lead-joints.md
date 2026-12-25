@@ -69,5 +69,5 @@ VERIFY
   and the preview keeps `hot_saturated` under the style ceiling.
 
 PROMOTE
-: A second lead asset built to it triggers a canonical review of the bead and
-  wiped-joint helpers under [model-workflow.md](../../forge/references/model-workflow.md).
+: When a second lead asset is built to it, propose the bead and wiped-joint helpers in the
+  [lookback](../SKILL.md#lookback-after-promotion).

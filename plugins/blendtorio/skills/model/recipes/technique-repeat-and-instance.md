@@ -2,7 +2,7 @@
 name: technique/repeat-and-instance
 kind: technique
 status: canonical
-intents: array, repeat geometry, many copies, instancing, duplicate, a row of, a ring of, courses, bricks, planks, palings, tiles
+intents: array, repeat geometry, many copies, instancing, duplicate, a row of, a ring of, planks, palings, tiles
 impl: forge/bl/bm.py
 last_verified: 2026-08-13 (exemplar repointed 2026-11-08 after reading shed.py:264; against bm.loft_shells / bm.log_row / bm.brick_run and forge/build_audit.py)
 summary: One aggregate mesh or one repeat modifier holding many units, not one modified object per unit. In code, a generator loop. In a live session, Array, linked duplicates or a scatter.
@@ -19,6 +19,8 @@ APPLIES WHEN
 DO NOT APPLY
 : To something that only looks repeated. Four walls of one hopper are four
   surfaces at four angles to the key, not one wall four times.
+: Masonry courses — use `construction/masonry-course`; never use Array or
+  Curve/Simple Deform modifiers to bend or repeat rigid brick or stone units.
 
 ## PREFERRED METHOD in code: one aggregate mesh, built in a loop inside the generator
 

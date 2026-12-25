@@ -576,7 +576,7 @@ def uv_member(ob, axis, *, scale: float = 1.0, grain: str = "v",
     """Write per-member UVs on a STRAIGHT member, from its own frame.
 
     Promoted from an overseer's post build (revs 3.4-3.5) on its second
-    consumer, per `references/model-workflow.md`.
+    consumer, per `skills/forge-model/SKILL.md`.
 
     The mechanism for every direction-critical squared surface: squared timber,
     planking, anything with grain. Box projection cannot do this job -- it
@@ -1234,6 +1234,8 @@ def spur_gear(*, teeth: int, module: float, width: float, z: float = 0.0,
       hands (equal and opposite `twist_deg`), because the section phases sum to
       a constant. This is how a long roll avoids projecting its whole length as
       one straight vertical ridge -- see LEARNINGS on the picket fence.
+    * `spokes` spaces bars that run right across the wheel, so an even N gives N
+      arms and an odd N gives 2N arms.
 
     The cap is a **one-to-one quad strip** onto an inner ring at the same polar
     angles. The old bridge indexed the inner ring with `int(i*seg/n)`, which
@@ -1342,7 +1344,8 @@ def spur_gear(*, teeth: int, module: float, width: float, z: float = 0.0,
         # and wrong for a 1 m wheel -- there it gives fat blades that read as
         # a turbine. Pass `spoke_w` to set it absolutely.
         strap_w = spoke_w if spoke_w > 0 else r_inner * 0.28
-        for i in range(spokes):
+        # The second half of an even count would lie on the first half's bars.
+        for i in range(spokes if spokes % 2 else spokes // 2):
             a = phase + TAU * i / spokes
             strap = box(r_inner * 2.0, strap_w, width, centre=(0, 0, z),
                         name=f"{name}_Spoke{i}", collection=collection)

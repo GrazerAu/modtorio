@@ -56,14 +56,9 @@ fails only contract problems, as the production gate does.
 
 ### Colour standard
 
-| Render | View transform / look / exposure | Compositor |
-|---|---|---|
-| Scene resting view, and a building base pass without `khronos_ao` | `Standard` / `Medium High Contrast` / 0.30 | the project's body grade, if any |
-| Building `base` and `mechanism` under `bands.building.grade.preset = "khronos_ao"` | `Khronos PBR Neutral` / `None` / +0.22 EV | shared linear AO and sharpen compositor (`render-compositing.md`) |
-| Every item still | `Khronos PBR Neutral` / `None` / +0.22 EV | shared linear compositor and the item studio |
-| `shadow`, `glow`, `tint`, an item's mask and contact | `Standard` / `None` / 0.0 (`LINEAR_VIEW`) | none |
-
-The building sun, fill and world never change with the view, so shadows stay vanilla's.
+The resting scene and building base without `khronos_ao` use `Standard`, `Medium High Contrast`
+and exposure 0.30. Keep any project body grade. Pass-specific settings belong to the compositor
+standard. Keep sun, fill and world constant across views.
 
 ## Render controls
 
@@ -86,6 +81,9 @@ The bundle's `review.json`:
   `entity` (with optional `direction`) or a `sprite` under the Factorio data folder with `frame`,
   `scale`, `tiles` and optional `crop`. A peer with no whole-entity capture draws as a labelled
   `(partial sprite)`. Give each a `role`.
+- `design_reference_scale`: `{"<design reference image>": <pixels per tile>}` draws that
+  reference at the candidate's scale on `references.png`; the form proof reference defaults to
+  its `_scale`. A reference without one is fitted to the candidate's height.
   The capture tool needs the Factorio workspace's launcher and does not ship with the plugin, so
   an uncached peer draws as a partial sprite. Name a peer whose single sprite shows the whole
   entity where you can, and read each `(partial sprite)` label before judging.
@@ -99,19 +97,37 @@ The bundle's `review.json`:
   nothing. Untagged materials (no `forge_look`) are advisory unless the style's
   `materials` table sets `library_required`.
 - `part_focus`: `{"<slug>": {"materials": [...], "direction": "south"}}` to aim a close-up.
+- `footprint_fill`: `{"reason": "<owner's words> [owner YYYY-MM-DD]", "max_tiles": <tiles>}`
+  records the owner's acceptance of a ground building whose art starts more than the
+  `footprint-fill` gate's limit below its north edge (a canal, a panel field, a pit). A reason
+  without words, the owner tag or a real date excuses nothing, and a view past `max_tiles` still
+  fails; the figure prints either way.
+- `footprint_south`: the same shape, for a view whose lowest art stops further than the gate's limit
+  from its south edge.
+- `stretched_views`: `"<owner's words> [owner YYYY-MM-DD]"` records the owner's acceptance of a
+  building view whose `source_plane_scale` is not (1, 1).
+- `tree_shape`: `{"<build id>": {"reason": "<owner's words> [owner YYYY-MM-DD]", "min_depth":
+  <share>, "min_trunk_tiles": <tiles>}}` records the owner's acceptance of a `flora` build that the
+  `tree-shape` gate finds flat (an umbrella crown) or thin in the trunk (a sapling). Give each
+  accepted build of the bundle its own entry, with one floor or both. A figure under its floor
+  still fails, as does a reason without words, the owner tag or a real date. `min_trunk_tiles` 0
+  accepts wood that stops below 1.1 tiles. The gate judges figures to two decimals. Its limits are
+  the 10th percentile of vanilla's standing trees rounded down, so some vanilla trees fall below
+  them.
 - `supplied_geometry`: `{"file", "changed": {obj: reason}, "replaced": {obj: reason}}` locks an
   owner-supplied file's objects; review and `--preview` compare data, world matrix and modifiers
   and print the kept, changed and replaced table.
 - `review_frames`, `review_variants` (`{"<name>": {"VARIABLE": "value"}}`).
-- `construction_parts` (optional, defaults by collection; `model-workflow.md`) and
+- `construction_parts` (optional, defaults by collection; the `blendtorio:model` skill) and
   `construction_evidence`.
 - `review_helpers`: every file a callback imports that the target identity does not hash.
-- `connections`: `[]` for none, else `{"connections", "rotatable", "hosts"}` with optional
+- Entity `connections` is required before form or full review. Verify the prototype. Use `[]` for no fluid or heat ports, else `{"connections", "rotatable", "hosts"}` with optional
   `heights`, `sockets`, `kit_vessels`, `ground` (`model-connections.md`).
 - `required_checks` with `review_checks(spec, frames)` and `review_evidence(spec, frames)`
   callbacks in the adapter.
 
-Review supports one `BlendSource`. Exemplars come from the project's `style.json` `exemplars`.
+Review supports one saved `.blend`: a `BlendSource`, or a `VariantSource` whose variants are scenes
+of that file under one digest. Exemplars come from the project's `style.json` `exemplars`.
 Advisories (missing exemplar, unused waiver, unplanned parts) never block.
 
 The packet's `richness.json` holds `sharp_edge_share`, `primitive_objects`,

@@ -503,6 +503,21 @@ def review_config(build: str) -> Path:
     return asset_dir(build) / "review.json"
 
 
+def review_data(build: str) -> dict:
+    """The build's `review.json`, or nothing when it has none. A file that is not a JSON object
+    raises ValueError, so it never reads as a build that declares nothing."""
+    try:
+        path = review_config(build)
+    except (LookupError, NoBundle):
+        return {}
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected a review object")
+    return data
+
+
 def _review_slot(build: str) -> Path | None:
     """A build's own review folder, `review/<build-id>/`, or None for the bundle's primary
     build, whose id is the folder name and whose review files sit at the bundle level. A bundle

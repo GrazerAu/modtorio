@@ -5,7 +5,7 @@
 sink, warm)` with identical arithmetic, and both derived the same orientation
 split out of a project palette — deck / face_sun / wall / shade / reveal.
 Two builds sharing an implementation is the growth rule's trigger
-(`references/model-workflow.md` § Reuse decision), so it lives here once.
+(`skills/forge-model/SKILL.md` § Reuse decision), so it lives here once.
 
 **The measured numbers are NOT here.** They live in each consumer's
 `<content>/<project>/style.json`, under its tier as a `wall` block, with the note and `source` fields

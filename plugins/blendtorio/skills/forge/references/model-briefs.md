@@ -16,6 +16,8 @@ URL or attachment path in the brief, and take three to seven structural anchors 
 silhouette, proportions, openings, supports, joints and the feature that identifies the object.
 References are evidence; do not trace them or carry their marks into the asset.
 
+- For a machine, two sentences first: what enters, what acts and what leaves, and which one body
+  takes the force (`model-form.md`).
 - Purpose and how it works, from the real prototype and locale when a consumer project exists.
   A standalone asset uses the supplied brief without inventing a recipe.
 - The three dominant visual reads, ranked. Two to five vanilla peers, each for a named comparison:
@@ -35,9 +37,11 @@ References are evidence; do not trace them or carry their marks into the asset.
   nearest family member's. Check each allow-list row in the game-camera image against the rubric
   (`review-gate.md`) before the owner sees it. The request lists each row's job, where the
   blockout shows it, and each state the prototype shows the player with its part or "not shown".
-  Get the massing approved before the technique plan.
+  Get the massing approved before the technique plan. For a new machine the request is the
+  three clay bodies in `model-form.md`. A draft being refined needs no blockout: show it beside
+  its refined version.
 - Family: the project's accepted builds of similar structure, in `review.json` `family`, with the
-  parts, proportions and materials shared. A building without one says so.
+  parts and materials shared. A building without one says so.
 - References by exact file and what each establishes: form, palette or finish. An owner-supplied
   image stays the reference for what they named unless they say otherwise.
 
@@ -85,8 +89,8 @@ bevel, seam, shadow and highlight take. Exemplars are listed in `<content>/<proj
 `exemplars`; without them the vanilla peers are the bar. Propose an accepted build's frame as an
 exemplar.
 
-Build the hardest element first to finished quality (form checkpoint, `model-workflow.md`). When
-its proof falls short, change the technique rather than polishing a weak one later.
+Once the body is agreed, build the hardest element first to finished quality (form checkpoint, the
+`blendtorio:model` skill). When its proof falls short, change the technique rather than polishing a weak one later.
 
 ## Working cycle
 
@@ -122,6 +126,25 @@ End each decision item (a `-` or numbered list line) with its source tag:
 - `[project: <guidance file>]` for project guidance;
 - `[agent proposal]` or `[agent proposal: <note>]` for an agent's choice, including a subagent's.
 
+Record the owner's words verbatim, typing errors included, as a `>` quote block in the bundle's
+`log.md` before you tag them, and put nothing but the owner's own words in a `>` block. Put each
+message in its own block directly under a dated heading, with only blank lines between:
+
+```markdown
+## Owner (2026-12-19)
+
+> Rebuild as gp-f
+```
+
+The tag's first quote must appear in one block as whole words, at least two words or eight
+characters around each `...` that stands for words left out; a shorter quote must be the whole
+of a block directly under a dated heading. Case, line wrapping and end punctuation do not
+matter. A quoted question the
+owner answered goes after the quote: `[owner YYYY-MM-DD: "Approve all", answering "..."]`.
+`forge review` makes a finding of each owner item that fails this, except an item unchanged
+since the last accepted review, which is one advisory until it changes. The check
+shows that a tag agrees with the log, not that the owner said the words.
+
 Change a tag to `owner` only when the owner approves that item. `forge review` lists every
 decision by source; an untagged item counts as unknown. Record each defect the owner raises as an
 open objection until the design is revised or the owner resolves it.
@@ -129,3 +152,20 @@ open objection until the design is revised or the owner resolves it.
 When the owner says an element looks right, tag it `owner` with their words and add that frame to
 `review.json` `design_references` as the regression baseline. A critique finding that would change
 an `owner` item goes to the owner as a question; do not apply it.
+
+## Reuse decision
+
+Name in the brief the reused asset, function or collection, the missing parameter for
+extension, or why nothing fits. Get approval before extending shared parts. Keep new parts
+local. Save a part the owner adopts in
+`<content>/[<project>/]_library/models/<cat>/<id>/` as `<id>.blend`,
+`preview.png` and `receipt.json` (sha256, donor, catalog, origin at plan centre Z=0, bounds_tiles,
+ground_contact, moving_safe, required UVs and attributes). Remove host coordinates, cameras,
+lights and unrelated data. Test placement, scale, materials and topology in a fresh scene.
+
+## Save a rule or finding
+
+Use a check for measurable defects, a docstring for one function, project style for its look
+and the brief or log for one build. For a class judgement quote owner approval in the commit.
+Search recipes before adding one for a component. Follow `RECIPE-FORMAT.md`, aim for 300 words,
+keep candidate status until adoption and run `forge find --recipes check`.

@@ -240,6 +240,23 @@ def material_inputs(modules: list[Path]) -> list[Path]:
                                         *(MATERIALS / "schema").glob("*.toml")))
 
 
+def project_material_inputs(modules: list[Path]) -> list[Path]:
+    """`materials-spec.json` of each project whose material loader,
+    `<content>/<project>/_shared/materials.py`, is an imported module. The loader takes its
+    numbers from that file, beside it or in the project folder above, by a path that no literal
+    scan here follows."""
+    content = paths.content_root()
+    if content is None:
+        return []
+    found: set[Path] = set()
+    for module in {m.resolve() for m in modules}:
+        shared, project = module.parent, module.parent.parent
+        if (module.name, shared.name, project.parent) == ("materials.py", "_shared", content.resolve()):
+            found.update(p for p in (shared / "materials-spec.json", project / "materials-spec.json")
+                         if p.is_file())
+    return sorted(found)
+
+
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".hdr")
 
 
@@ -283,7 +300,7 @@ def texture_inputs(modules: list[Path]) -> list[Path]:
 
 
 CORE = ("run.py", "forge/contract.py", "forge/sources.py", "forge/views.py", "forge/lights.py",
-        "forge/bl/render.py", "forge/bl/rig.py", "forge/bl/sources.py", "forge/sun.py")
+        "forge/bl/render.py", "forge/bl/line_shaft.py", "forge/bl/rig.py", "forge/bl/sources.py", "forge/sun.py")
 
 
 def evidence_names(build: str) -> tuple[str, ...]:
@@ -378,7 +395,7 @@ def render_inputs(build: str, spec: EntitySpec) -> tuple[list[Path], list[str]]:
         problems += missing
     files = list(dict.fromkeys(p.resolve() for p in sources + core + modules
                                + library_inputs(modules, root) + material_inputs(modules)
-                               + textures + externals + recorded))
+                               + project_material_inputs(modules) + textures + externals + recorded))
     return files, problems
 
 

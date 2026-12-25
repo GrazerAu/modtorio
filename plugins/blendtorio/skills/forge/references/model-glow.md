@@ -32,7 +32,9 @@ Every pass refuses to start while a renderable light is neither `FORGE_*` nor ta
    `render.SURFACE_EMISSION` (a surface colour, not a light); its material carries
    `render.SURFACE_VIEW` for the scene's view.
 3. Place the source where its own body is visible to the camera.
-4. Animate with `mat.pulse`, one material per lamp, phases staggered.
+4. Animate with `mat.pulse`, one material per lamp, phases staggered. Hot metal that moves carries
+   its own heat instead
+   ([finish-cooling-metal.md](../../model/recipes/finish-cooling-metal.md)).
 5. Author brightness by rendering and measuring, never by computing `color * strength`.
 
 A lit opening is warmer than the material round it, not only brighter: author the emitter hue

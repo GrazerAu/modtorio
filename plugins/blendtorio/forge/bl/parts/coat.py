@@ -1,6 +1,6 @@
 """Coat: a film caked onto a moving part, such as ore dust on a millstone or slurry on a roller.
 
-A coat is a **detachable object** in `model-workflow.md`'s sense: what lies on a turning
+A coat is a **detachable object** in `skills/forge-model/SKILL.md`'s sense: what lies on a turning
 stone reads no datum of the building, only the part it rides on. Its first consumer is
 a stone crusher's pass 08, whose millstones carry the ore's dust.
 

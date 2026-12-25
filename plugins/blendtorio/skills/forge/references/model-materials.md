@@ -135,6 +135,33 @@ heat tint. Bare metal, heat tint and thin tarnish are metallic 1; thick tarnish 
 steel), patina, grime, soot and dust are metallic 0. Builds on the legacy `FORGE_WornMetal` group
 follow the `technique-machine-grime` recipe.
 
+## Adding or revising a material
+
+Answer these eight checks before adding a library finish or revising an existing one:
+
+1. **Family and tier role:** Pick a `FORGE_*` family group (`metal`, `brick`, `masonry`, `timber`,
+   `ceramic`, `plaster`, `glass`, `fibre`) — explain why if none fits. Check tier rules and banned
+   hues or effects (e.g. no grey primary, no verdigris on L&S copper).
+2. **Clean base and forming relief:** Set linear `Bare Color`, strict `Metallic` (`0.0` or `1.0`),
+   `Roughness` range, dielectric `Specular IOR` (`0.05`–`0.20` for matte), and forming relief
+   (sand-cast, hammered, turned, sawn, fired clay) under the 16 cells/tile ceiling.
+3. **Oxidation and ageing film:** Decide whether tarnish or scale is thin and metallic or thick
+   and matte (`tarnish_metallic` per § Wear by cause above).
+4. **Edge, contact and coating wear:** Define how exposed convex edges read (rubbed metal,
+   restrained dark gunmetal, sun-silvered wood, dark oiled grip, or a chipped paint/glaze coating
+   revealing a substrate). Check `Edge Color` and `Bevel Radius` on thin members (`< 0.10` tiles)
+   so narrow bands, bolts and rims do not turn solid `Edge Color`.
+5. **Cause-driven responses (`SRC_*` empties):** Specify reactions to `HEAT` (tint, scale or scorch,
+   plus drying water/patina), `SOOT` (matte carbon), and `PATINA` / `LEAK` / `SWEAT` (rust,
+   verdigris, carbonate, salt bloom, damp darkening — or explicitly `0`).
+6. **Gravity and operational grime:** Set AO cavity darkening, overhang runs (`shelter="ray"`),
+   upward-facing dust/settled soot, ground splash (`Dirt Height`), and any oil/grease or tar layer.
+7. **Animation and per-part reuse:** Confirm whether moving parts need a `moving=True` local twin
+   (`finish-certified`) and which hooks the model supplies (`anchor_objects`, `forge_tone_offset` /
+   `forge_tarnish_offset` / `forge_patina_offset`, `forge_clean`, `Grain` UV, `owner_bare`).
+8. **Game-size proof:** Verify every active layer reads at 32 and 64 px/tile beside vanilla peers
+   within the tonal band, with `wear_*` AOV masks confirming placement.
+
 ## Checking it
 
 - At the finish checkpoint, render the saved candidate at game size beside the vanilla peers
@@ -161,13 +188,3 @@ follow the `technique-machine-grime` recipe.
   existing materials; a new mask needs schema `masks` and `layers` rows, a group output and a
   `LAYERS` row in `tests/test_materials_placement.py`. Run that test,
   `tests/test_materials_families.py` and `tests/test_materials_schema.py`.
-
-## Procedural helpers
-
-`forge.bl.mat` keeps the legacy procedural treatments for existing builds: `rubble_stone` (cells
-per tile; call `matte(m, 0.07)` after it, `variation` near 0.20), `stone_brick`, `firebrick`,
-`timber` and `palm_boards` (check grain against shipped px), `wood_grain` (grain from the
-cross-section; pass the measured axis vector; derive `rings` from the section), `waterline`
-(world-space wet band; `band` stays 0 on moving parts; `moss_level` above the game's water
-tile), `metal`, `ember` (dark when cold), `emissive` (always lit) and `pulse` (looping emission).
-Read a helper's docstring with `forge find "<name>" --details --limit 1` before using it.

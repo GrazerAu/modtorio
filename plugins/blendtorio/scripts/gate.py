@@ -122,7 +122,8 @@ def _print_summary(results: list[gates.Result]) -> None:
 
     A worker running a profile wants the verdict and where to read the output, not
     the output itself -- which is already on disk at `log_path` and is the part
-    that floods a context window. An N/A line carries its reason in place of a log.
+    that floods a context window. An N/A line carries its reason in place of a log, and a gate
+    stopped for printing nothing says so after its log, since its build was never judged.
     """
     words = (gates.PASS, gates.ACCEPTED_EXPERT, gates.FAIL, "ADVISORY", SUMMARY_SKIPPED,
              gates.INAPPLICABLE)
@@ -131,7 +132,8 @@ def _print_summary(results: list[gates.Result]) -> None:
         verdict = _summary_verdict(res)
         counts[verdict] += 1
         where = res.detail if verdict == gates.INAPPLICABLE else res.log_path or "-"
-        print(f"{verdict} {res.gate.key} {where}")
+        stalled = " (stalled, not judged)" if res.detail == "stalled" else ""
+        print(f"{verdict} {res.gate.key} {where}{stalled}")
     print(f"TOTAL {len(results)} gate(s): {counts[gates.PASS]} pass, "
           f"{counts[gates.ACCEPTED_EXPERT]} accepted-expert, "
           f"{counts[gates.FAIL]} fail, {counts['ADVISORY']} advisory, "
@@ -151,16 +153,33 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"[gate] {build or 'repository'} is {'+'.join(build_classes or ()) or 'any'}; "
               f"{len(rows)} gate(s) in profile {args.profile!r}, set {args.set!r}")
 
-    if args.dry_run and args.json:
-        print(json.dumps([{"key": g.key, "inapplicable": reason,
-                           "argv": g.argv(ctx) if not reason and not g.missing(ctx) else [],
-                           "missing": g.missing(ctx)} for g, reason in rows]))
-        return 0
     if args.dry_run:
+        # A gate whose command decides it does not apply (`gates.Inapplicable`) reports N/A, and
+        # one whose input cannot be resolved (`gates.Unresolved`) FAIL with the reason, as
+        # `run_gate` would, rather than stopping the listing.
+        listed = []
         for gate, reason in rows:
+            unresolved = None
+            if not reason and not gate.missing(ctx):
+                try:
+                    gate.argv(ctx)
+                except gates.Inapplicable as exc:
+                    reason = str(exc)
+                except gates.Unresolved as exc:
+                    unresolved = str(exc)
+            listed.append((gate, reason, unresolved))
+        if args.json:
+            print(json.dumps([{"key": g.key, "inapplicable": reason, "unresolved": unresolved,
+                               "argv": (g.argv(ctx) if not reason and not unresolved
+                                        and not g.missing(ctx) else []),
+                               "missing": g.missing(ctx)} for g, reason, unresolved in listed]))
+            return 0
+        for gate, reason, unresolved in listed:
             missing = gate.missing(ctx)
             if reason:
                 print(f"[gate] N/A {gate.key}: {reason}")
+            elif unresolved:
+                print(f"[gate] FAIL {gate.key}: {unresolved}")
             elif missing:
                 print(f"[gate] MISSING {gate.key}: needs {', '.join(missing)}")
             else:

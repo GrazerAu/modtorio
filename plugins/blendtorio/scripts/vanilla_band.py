@@ -1,7 +1,7 @@
-"""Re-sample a project's `building` or `item` band off vanilla.
+"""Re-sample a project's `building` or `item` band, or the tree-shape limits, off vanilla.
 
     python scripts/vanilla_band.py
-    python scripts/vanilla_band.py [--data <Factorio data dir>] [--class building|item]
+    python scripts/vanilla_band.py [--data <Factorio data dir>] [--class building|item|tree]
 
 Frame 0 of each crafting machine's main body sprite, measured with
 `tone.measure`, the same method `tone.py` applies to a rendered build. The
@@ -17,10 +17,16 @@ from the machine's tiles and its prototype's shift.
 
 `--class item` measures the 64 px mip of each icon in `ITEMS` the same way, the mip an item
 strip (`forge.item`) carries at x 0, so a modelled item's icon is judged at the size it ships.
+
+`--class tree` measures every standing vanilla tree variation with `forge.tree_shape.layers`, the
+measure of the `tree-shape` gate, and prints each measure's 10th percentile, median and 90th
+percentile and the limit they give. Copy them into `VANILLA` and `CHECKS` there when a game update
+changes them.
 """
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -31,7 +37,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from forge import paths  # noqa: E402
+from forge import paths, tree_shape  # noqa: E402
 from forge.style import envelope  # noqa: E402,F401  the band rule; tests import it from here
 from tone import measure, overhang_rows  # noqa: E402
 
@@ -103,11 +109,55 @@ def item_rows(data: Path) -> list[dict]:
     return out
 
 
+TREES = "base/prototypes/entity/trees.lua"
+TREE_ART = "base/graphics/entity/tree"
+_TREE_TYPE = re.compile(r"^  \{ -- tree-(\d+)$", re.M)
+_TREE_VARIATION = re.compile(r"^    \{ -- (\w)$", re.M)
+_TREE_LAYER = re.compile(r"(trunk|leaves|shadow) =\s*\{\s*width = (\d+),\s*height = (\d+),\s*"
+                         r"shift = util\.by_pixel\([^)]*\),\s*scale = 0\.5\s*\}")
+FALLEN = frozenset(f"{number}-{letter}" for number in ("01", "02", "04", "05", "07", "08")
+                   for letter in "kl")
+"""The variations drawn lying on the ground, seen on their sprites: the table does not mark them."""
+
+
+def _blocks(text: str, opening: re.Pattern) -> list[tuple[str, str]]:
+    """Each commented table `opening` starts, by its name, up to the next one."""
+    starts = list(opening.finditer(text))
+    ends = [match.start() for match in starts[1:]] + [len(text)]
+    return [(match[1], text[match.end():end]) for match, end in zip(starts, ends)]
+
+
+def tree_rows(data: Path) -> list[dict]:
+    """`tree_shape.layers` of each standing variation, of any height, in the base game's
+    `tree_types` table, on its frame with every leaf. The table gives each layer's frame size; the
+    sheets hold 64 px a tile. The coloured trees reuse these sprites, and the dead trees have no
+    leaves."""
+    text = (data / TREES).read_text(encoding="utf-8")
+    text = text[text.index("local tree_types"):text.index("\nfunction tree_01_reflection")]
+    out = []
+    for number, kind in _blocks(text, _TREE_TYPE):
+        for letter, body in _blocks(kind, _TREE_VARIATION):
+            if f"{number}-{letter}" in FALLEN:
+                continue
+            size = {name: (int(w), int(h)) for name, w, h in _TREE_LAYER.findall(body)}
+            if set(size) != {"trunk", "leaves", "shadow"}:
+                raise ValueError(f"tree-{number}-{letter}: no trunk, leaves and shadow in {TREES}")
+            alpha = {}
+            for name, (w, h) in size.items():
+                path = data / TREE_ART / number / f"tree-{number}-{letter}-{name}.png"
+                with Image.open(path) as sheet:
+                    frame = sheet.convert("RGBA").crop((0, 0, w, h))
+                alpha[name] = np.asarray(frame.getchannel("A"))
+            out.append({"entity": f"tree-{number}", "variation": letter,
+                        **tree_shape.layers(alpha["trunk"], alpha["leaves"], alpha["shadow"], PPT)})
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--data", type=Path, default=None,
                     help="the Factorio data directory; default: the configured one (forge.paths)")
-    ap.add_argument("--class", dest="asset_class", choices=("building", "item"),
+    ap.add_argument("--class", dest="asset_class", choices=("building", "item", "tree"),
                     default="building")
     args = ap.parse_args()
     if args.asset_class == "item":
@@ -117,6 +167,17 @@ def main() -> None:
                   f"p95 {row['p95']:6.1f}  saturation {row['saturation']:.3f}  "
                   f"hot_saturated {row['hot_saturated']:.4f}")
         print("band  " + "  ".join(f"{k} {v}" for k, v in envelope(measured).items()))
+        return
+    if args.asset_class == "tree":
+        measured = tree_rows(args.data or paths.factorio_data())
+        for row in measured:
+            trunk = "too low" if row["trunk_tiles"] is None else f"{row['trunk_tiles']:.2f}"
+            print(f"{row['entity']}-{row['variation']}  crown {row['crown_tiles']:.2f}  "
+                  f"depth {row['depth']:.2f}  trunk {trunk}")
+        for key, found in tree_shape.derive(measured).items():
+            low, middle, high = found["range"]
+            print(f"{key} over {len(measured)} trees: p10 {low:.2f}  median {middle:.2f}  "
+                  f"p90 {high:.2f}  limit {found['limit']:.2f}")
         return
     measured = rows(args.data or paths.factorio_data())
     for row in measured:

@@ -91,7 +91,10 @@ mat.wear_sources()
   defaults, and `forge/materials/schema/<family>.toml` lists every key a family
   takes, with its range. Pass a key inline to change it for one look:
   `materials.get("iron-rusted", "MY_FrameIron", drip=0.9)`. When two builds
-  override the same key the same way, add a library material instead.
+  override the same key the same way, add a library material instead — run the
+  8-point checklist in
+  [model-materials.md](../../forge/references/model-materials.md#adding-or-revising-a-material)
+  before adding or revising a library finish.
 - A source empty is an ellipsoid on its own axes: full strength inside half its
   scale, nothing beyond its scale, times `forge_strength` (default 1). Several
   of one kind combine by maximum. The kinds are `SOOT`, `HEAT`, `PATINA`,

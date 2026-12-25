@@ -9,7 +9,9 @@ The camera is orthographic, tilted `tilt_deg` (45) from vertical, with no stretc
 world point `(x, y, z)` in tiles lands at `u = x`, `v = y * cos(tilt) + z * sin(tilt)`; smaller
 `y` is nearer the viewer. `render.pixel_aspect_y` stays 1.0: stretching a model to make a footprint
 look square makes every sprite 1.41 times too tall
-(`tests/test_contract.py::test_ground_depth_is_foreshortened_not_stretched`). The tilt was
+(`tests/test_contract.py::test_ground_depth_is_foreshortened_not_stretched`). `View.source_plane_scale`
+stretches one view's plan the same way, and is for rolling stock and animal teams only
+(`model-form.md`, Rotating machines). The tilt was
 measured from vanilla's storage-tank lid ellipse (minor over major about 0.73).
 
 Forge renders at `Projection.ppt` = 64 px a tile directly, `scale` 0.5, vanilla 2.0's density, and
@@ -39,7 +41,11 @@ excluded collection, renders empty.
 - Turning a part in plan moves its back corner up the screen: re-check `y + z` on evaluated
   vertices after every turn. Do not scale a building to fit unless the owner asked.
 - At the form checkpoint and after a proportion change, inspect each shipping view's base sprite
-  on the registered grid, and fix or record bare strips inside the footprint.
+  on the registered grid, and fix or record bare strips inside the footprint. The
+  `footprint-fill` gate measures the strip below the north edge, the gap at the south edge and any
+  stretched view on the same base grid. It fails only in `forge review`, `--form` and `--preview`;
+  `forge run` and `forge verify` print it. A build past a limit needs the owner's acceptance in
+  `review.json` (`render-contract.md`, Review declaration).
 - Each side margin pads its own side. Code mapping a sheet pixel to the scene starts from
   `geometry(spec).u_centre` and `v_centre`, never the entity origin.
 - The rendered frame is the hard bound: geometry outside it is silently clipped. The selection box

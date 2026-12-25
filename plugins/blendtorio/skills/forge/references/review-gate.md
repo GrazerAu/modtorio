@@ -3,17 +3,19 @@
 Read when: preparing a candidate for the owner's approval, running or recording a critique,
 capturing the approval preview, or dispatching a native review.
 
-Production output needs no native review, but the critique loop runs before a new model, or a
-revised model at the end of a batch, reaches the owner. Previews during owner-directed iteration
-(`model-workflow.md`) skip it. The rubric applies to every critique; native capture only to a
-requested full native review. A critique grants no acceptance or promotion and does not count
-toward the native failure limit. The owner may instead accept a prepared packet after looking at
-its board and its preview with `forge review <build> --accept-owner`, which records no gate
-verdict and permits promotion.
+Live screenshots and checkpoint previews can guide edits without starting a critique. They
+cannot establish approval. Run the critique loop at the entity form checkpoint and before
+presenting a finished entity or item for final approval. Production output needs no native
+review. The rubric applies to every critique. Native capture applies only to a requested full
+native review. A critique grants no acceptance or promotion and does not count toward the native
+failure limit. The owner may accept a prepared packet after inspecting its board and bound
+preview with `forge review <build> --accept-owner`, which records no gate verdict and permits
+promotion.
 
 ## Approval preview
 
-No candidate is accepted or promoted without a day and night preview bound to its packet.
+Items use full review only. Ore uses labelled resource-stage evidence.
+Packet acceptance requires a bound preview.
 `forge capture <build> [--mode consumer|preview-mod|blender]` writes it to
 `out/<id>/ingame/<review key[:20]>/`, outside the packet so its manifest stays hash-stable:
 `preview-day.gif` and `preview-night.gif` (`.png` for a still; night when the build has a glow
@@ -25,16 +27,17 @@ preview's digest.
 |---|---|
 | `consumer` | the candidate's sheets over the consumer runtime that already defines the entity |
 | `preview-mod` | a building with no consumer prototype yet, wired into a generated mod |
-| `blender` | the packet's own game-size render, labelled so: an item, ore patch or flora, a bundle outside a registered project, or the standalone plugin |
+| `blender` | the packet's own game-size render, labelled so: an item or flora, a bundle outside a registered project, or the standalone plugin |
 
 `--accept-owner` and a recorded native capture require a capture matching the packet and take one
-when there is none. Show the owner both GIFs beside the board, at game speed: a seam, a popping
-layer, a glow that is wrong at night or a loop that does not close is a finding. A changed sheet
-or candidate makes the capture stale. Promotion moves the previews beside the master.
+when there is none. Show the owner both GIFs beside the board and grid, at game speed: a seam, a
+popping layer, a glow that is wrong at night or a loop that does not close is a finding. A changed
+sheet or candidate makes the capture stale. Promotion moves the previews beside the master.
 
 ## Review rubric
 
-The reviewer specializes in Factorio art direction. Judge design fidelity (G1) and Factorio fit
+Use the requested gates. Item packets request G2 through G5 on their board, orbit and icons.
+For entity packets judge design fidelity (G1) and Factorio fit
 (G9) separately at actual game size, using `context.png` at game size, `peers.png` at 64 px a tile
 and `family.png` for accepted family builds. Full native acceptance needs every applicable visual
 gate to PASS and the modeller's measured checks to pass; a technical PASS cannot clear a visual
@@ -57,10 +60,10 @@ lists it.
 | G1 | Each brief feature and built detail against the concept, references and baseline: theme, period, proportions, fabrication, materials. Flag lost detail or weaker forms against the family. |
 | G2 | Silhouette, depth, overlaps and dominant features legible in every shipping view. A footprint-filling box fails. |
 | G3 | Each element convincingly built: bevels, coping, opening depth, supports under every span, transitions, joints. Flag faceting, floating parts and unexplained details. Judge density and moving-part size against `model-buildings.md` § At 64 pixels. |
-| G4 | Parts and connections have visible purposes and credible endpoints; process flow reads where the brief asks. A pipe stub or flange baked into the body at a fluid connection fails (`model-connections.md`). |
+| G4 | Parts and connections have visible purposes and credible endpoints; process flow reads where the brief asks. A visible moving liquid fails when the brief names no fluid simulation for it, or when it looks like a sliding pattern or a fixed shape (`blendtorio:model` § Rules). Water drawn on a belt or a belt structure is exempt. A pipe stub or flange baked into the body at a fluid connection fails (`model-connections.md`). |
 | G5 | Materials, seams and joints read at game size and match references and family. Wear has a visible cause; cracks or noise spread evenly are a defect. |
 | G6 | Motion communicates its action with convincing pivots, timing and loads, against the supplied vanilla poses or the named closest analogue. |
-| G7 | Perspective, occupied mass, ground contact, light and shadow fit Factorio in every view. Scene metadata cannot establish it. |
+| G7 | Perspective, occupied mass, ground contact, light and shadow fit Factorio in every view. Scene metadata cannot establish it. On each grid the art reaches near the footprint's north and south edges; a form packet's and a preview's base grids draw the building at rest that the `footprint-fill` gate measures. The review has already failed a median bare strip at the north, a gap at the south and a stretched view past the gate's limits unless the owner accepted it, so judge what it cannot: a bare corner or courtyard that reads squat, or a south edge met only by a plate, a shaft stub or one narrow part. |
 | G8 | The images cover the brief's visual requirements, every shipping view and state, and the comparisons needed. |
 | G9 | Mass, gaps, part sizes, materials, palette, wear and light against named vanilla peer features. Justify differences by brief, scale or tier, never less surface detail than `peers.png` shows. |
 
@@ -70,52 +73,60 @@ Keep hidden topology, measured engine behaviour and clearance with the technical
 
 Every critique and native review receives only the packet's `native-review-request.json`, the
 files it names and this rubric: the brief with source tags and open owner objections, the design
-references, and the packet images, including `family.png` and any exemplars. Inspect the
-game-size composite in every shipping state and view, declared runtime layers included; use the
-base render and close-ups to diagnose. The author names the version and the objects it changed.
-Measured results, tone figures, scratch renders, the author's reasoning, earlier verdicts and
-instructions on harshness stay out. A re-check also receives the previous findings as written.
+references, and the packet images, including `family.png`, `references.png` and exemplars when supplied.
+`references.png`, in every packet whose `design_references` holds an image, draws the
+candidate beside each reference image cropped to its visible pixels: an entity at game size over
+render size, an item's icons at 64 over 32 px. A reference without a declared scale
+(`render-contract.md`) is fitted to the candidate's height and labelled so; an entity packet
+advises of it. The author names the version and the objects it changed.
+Measured results, tone figures, scratch renders, the author's reasoning, earlier verdicts,
+instructions on harshness and any word on what to skip or what is settled stay out. The critic
+ignores them if sent. Only an `owner` item in the brief settles anything. A re-check also receives
+the previous findings as written.
 
 ## Critique loop
 
-A critique applies the rubric without native capture and judges the whole candidate; a re-check
-also judges the previous findings but never narrows to them.
+The independent critic follows `blendtorio:critic`. A critique is separate from native capture.
 
-- When: a form-only critique at the form checkpoint, a full critique of the finished candidate,
-  and a re-check after each revision that answers findings. Owner-directed changes get one
-  re-check, when the owner approves the batch.
+- Recheck a revised packet that answers findings. Group owner-directed changes into one
+  recheck when the batch is ready for approval. Wait for a verdict before reporting a critique.
+  Keep viewport images and diagnostic foreground markers out of the packet.
 - Who: an agent that did not model the candidate, with a fresh context and only the review input.
   The modeller first self-checks against the brief, references and previous findings and fixes
   what it finds.
   Start a subagent with no forked context, give it the `blendtorio:critic` skill and the packet
   folder, and wait for its record. Where the host cannot start one, tell the owner the critique
   was not independent.
-- Form: mass, footprint, silhouette, central read, proportions, scale and visible assembly beside
-  the peers; whether openings and supports can carry their construction; the proof element
-  against its technique target.
-- Full: each concept element, detail, technique and material against references, peers and the
-  family; how parts, flow, motion and external layers work together; every applicable gate; each
-  row of the brief's technique plan.
-- Findings: the complete list needed to perfect the model. Mark what cannot yet be judged as an
-  input failure naming the evidence needed. Each finding names its image and region, what the
-  owner would see at game size and a specific fix. Rank:
-  1. A breached `owner` item or objection, a regression, a missing or substituted concept
-     element, a footprint-filling box, or a surface plainer than its named peer on `peers.png`.
-  2. A modelling-quality or family defect, or another gate failure visible at game size.
-  3. Tone, colour balance and polish. A tone finding is always tier 3.
-
-  Merge repeats and name each region. Within a tier order by effort, largest first: `large`,
-  `moderate` or `small`. Record whether the change needs owner approval and why.
-- Output: findings, input failures and, for a re-check, each previous finding marked fixed, partly
-  fixed or open. Advise `present`, `approve with fixes` or `revise`; an open tier 1 finding
-  requires `revise`; missing evidence gives `input failure`.
-- Record: JSON with `stage` (`form` or `full`), `verdict`, `reviewer`, `input_failures` and
-  `findings`, each with `tier`, `image`, `region`, `text`, `effort`, `owner_approval_required` and
-  `owner_approval_reason`. `forge review <build> --critique <file.json>` binds it to the packet.
+- Binding: collect the critic's unchanged JSON or record path. For a read-only critic save the
+  returned object verbatim, without re-check commentary. The caller binds it with
+  `forge review <build> --critique <file.json> --packet <packet>`. Never edit a bound record.
 - Stop: `present` or `approve with fixes` ends the loop. Fix items needing no judgment, capture the
-  approval preview, then bring the owner the package with the remaining findings. A finding that
+  approval preview, then bring the owner the package with the remaining findings. Every message that
+  asks the owner to approve, at massing, form or full review, lists each open tier 1 and tier 2
+  finding and each finding Forge printed, in plain words. If the owner delegated approval, put the
+  same list in the message that reports it. A finding that
   would change an `owner` item goes to the owner as a question. Each stage caps at 3 non-passing
   rounds; at the cap, compare against the last good capture and escalate.
+
+## Critique record
+
+- Verdict: `present`, `approve with fixes`, `revise` or `input failure`. Nonempty `input_failures`
+  require `input failure` and vice versa. A tier 1 finding prevents a passing verdict.
+- References: per design reference image, sort each concept element the brief names, in its
+  words, into `kept_elements`, `weakened_elements` or `lost_elements`, and judge: `faithful`
+  (kept, none weakened or lost), `drifted` (still reads as it; some kept, some weakened or lost)
+  or `departed` (no longer reads as it). Name each lost element, as whole words, in a tier 1
+  finding and each weakened one in a tier 1 or 2 finding, or end it with the owner tag of an
+  `owner` item whose text names it.
+- Finding fields: `tier` is 1, 2 or 3. `effort` is `large`, `moderate` or `small`.
+  `region` is text or a pixel box [left, top, right, bottom]. Approval requires a boolean
+  and a nonempty reason even when the boolean is false.
+- Record: JSON with `stage` (`form` or `full`), `verdict`, `reviewer`, `input_failures`,
+  `findings`, each with `tier`, `image`, `region`, `text`, `effort`, `owner_approval_required` and
+  `owner_approval_reason`, and `references`, one `{image, verdict, kept_elements,
+  weakened_elements, lost_elements}` per design reference image of the request (`[]` for none;
+  an `input failure` may omit some). Use only these fields. The binder checks reference verdicts.
+  Older records still read.
 
 ## Native capture
 

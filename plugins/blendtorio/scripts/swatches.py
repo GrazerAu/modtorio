@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from forge import worker_admission as workers  # noqa: E402
 from forge import gates, paths  # noqa: E402
 from forge import materials as library  # noqa: E402
 
@@ -81,7 +82,7 @@ def verdict(stats: dict, band) -> str:
 def render(ids: list[str], out: Path, samples: int) -> None:
     command = [gates.blender(), "-b", "--factory-startup", "--python-exit-code", "1",
                "--python-expr", EXPR.format(root=str(ROOT)), "--", str(out), str(samples), *ids]
-    run = subprocess.run(command, capture_output=True, text=True)
+    run = workers.run(command, stage="swatches", capture_output=True, text=True)
     if run.returncode != 0:
         tail = (run.stdout + run.stderr)[-3000:]
         raise RuntimeError(f"Blender exited {run.returncode}:\n{tail}")

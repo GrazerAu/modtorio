@@ -22,7 +22,7 @@ allows no rivets: a lead run joins by wiped joints (`leadwork`), never rivets (K
 from __future__ import annotations
 
 from bisect import bisect_right
-from math import ceil, cos, pi, radians, sin, sqrt, tau
+from math import ceil, cos, pi, radians, sin, sqrt, tan, tau
 from zlib import crc32
 
 
@@ -256,6 +256,9 @@ FLANGE_CHAMFER = 0.03
 TURNS = {"up": (0.0, 0.0, 1.0), "down": (0.0, 0.0, -1.0),
          "left": (0.0, 1.0, 0.0), "right": (0.0, -1.0, 0.0)}
 """Where `flanged_elbow` bends to, in its local frame, where the flow enters along +X."""
+
+BEND_GAP = 0.01
+"""Tiles `flanged_elbow` adds to its default bend radius, so its two flanges never touch."""
 
 
 def flange_size(r_outer: float) -> dict:
@@ -534,18 +537,35 @@ def _flange_into(msh, size, matrix, r_in):
                            segments=32, matrix=matrix)
 
 
+def _bolt_head(r):
+    """The domed head's profile, `(radius, height)` from the flange's back face, for bolt radius `r`."""
+    h = 0.6 * r
+    return [(0.0, h), (r * 0.7, h * 0.92), (r, h * 0.5), (r, -0.004)]
+
+
+def _least_bend(size, count, angle_deg):
+    """The bend radius at which an elbow's flange, with its `count` bolt heads, reaches the plane
+    that halves the bend. The other end mirrors it there, so below this the two run together."""
+    t = size["flange_t"]
+    reach = [(size["flange_r"], t)]          # (toward the bend's centre, along the pipe)
+    if count > 0:
+        lean = size["bolt_ring"] * cos(pi / count)       # the bolts nearest the bend's centre
+        reach += [(lean + x, t + z) for x, z in _bolt_head(size["bolt_r"])]
+    slope = tan(radians(angle_deg) / 2.0)
+    return max(x + z / slope for x, z in reach)
+
+
 def _bolts_into(msh, size, matrix, count):
     """`count` domed bolt heads on a flange's back face (local z `flange_t`), pointing +z."""
     from mathutils import Matrix
 
     from .. import bm
 
-    r, h, ring, t = size["bolt_r"], 0.6 * size["bolt_r"], size["bolt_ring"], size["flange_t"]
+    ring, t = size["bolt_ring"], size["flange_t"]
     for i in range(count):
         a = tau * i / count + pi / count
         place = matrix @ Matrix.Translation((ring * cos(a), ring * sin(a), t))
-        bm.revolve_into(msh, [(0.0, h), (r * 0.7, h * 0.92), (r, h * 0.5), (r, -0.004)],
-                        segments=10, matrix=place)
+        bm.revolve_into(msh, _bolt_head(size["bolt_r"]), segments=10, matrix=place)
 
 
 def _emit(msh, place, name, collection, smooth=True):
@@ -575,10 +595,13 @@ def flanged_elbow(radius, *, bend_radius=None, angle_deg=90.0, turn="up", wall=N
     """A bent pipe of outer `radius` with a bolted flange at each end.
 
     The flow enters at `at` along +X turned by `yaw` about Z, and bends through `angle_deg` on
-    `bend_radius` (default 1.5 x `radius`, the tightest a cast bend reads as a bend rather than
-    a kink) toward `turn`: "up", "down", "left" or "right". `matrix` places it anywhere instead
-    of `at` and `yaw`. The body is a hollow swept tube `wall` thick; each flange is chamfered at
-    `FLANGE_CHAMFER` and carries a bolt ring on its back face, sized by `flange_size`.
+    `bend_radius` toward `turn`: "up", "down", "left" or "right". The default is 1.5 x
+    `radius`, the tightest a cast bend reads as a bend rather than a kink, or larger where the two
+    flanges and their bolt heads need it to clear each other inside the bend with a small gap
+    (`BEND_GAP`). A radius you give is taken as it is. `matrix` places the elbow
+    anywhere instead of `at` and `yaw`. The body is a hollow swept tube `wall` thick; each flange
+    is chamfered at `FLANGE_CHAMFER` and carries a bolt ring on its back face, sized by
+    `flange_size`.
 
     Returns `[body, flanges, inlet_bolts, outlet_bolts]`, built in mesh space. The body carries
     `pipe_start`, `pipe_end`, `pipe_end_dir` and `pipe_outer_radius` so the next run can join it.
@@ -591,17 +614,19 @@ def flanged_elbow(radius, *, bend_radius=None, angle_deg=90.0, turn="up", wall=N
 
     if turn not in TURNS:
         raise ValueError(f"turn is one of {sorted(TURNS)}, not {turn!r}")
+    size = flange_size(radius)
+    host = {"host_r": radius}
+    count = int(tags.size(tag, "bolt_count", bolts, size["bolts"], dims=host))
+    size["bolt_r"] = tags.size(tag, "bolt_r", None, size["bolt_r"])
     bend = 1.5 * radius if bend_radius is None else bend_radius
+    if bend_radius is None and 0.0 < angle_deg <= 180.0:    # `elbow_centreline` refuses the rest
+        bend = max(bend, _least_bend(size, count, angle_deg) + BEND_GAP)
     if bend <= radius:
         raise ValueError(f"bend radius {bend} must exceed the pipe radius {radius}")
     wall = max(0.03, 0.22 * radius) if wall is None else wall
     if not 0.0 < wall < radius:
         raise ValueError(f"wall {wall} must be inside the pipe radius {radius}")
     steps = max(4, int(angle_deg / 7.5)) if steps is None else int(steps)
-    size = flange_size(radius)
-    host = {"host_r": radius}
-    count = int(tags.size(tag, "bolt_count", bolts, size["bolts"], dims=host))
-    size["bolt_r"] = tags.size(tag, "bolt_r", None, size["bolt_r"])
     place = matrix if matrix is not None else Matrix.Translation(at) @ Matrix.Rotation(yaw, 4, "Z")
 
     stations = elbow_centreline(bend, angle_deg, steps, TURNS[turn])

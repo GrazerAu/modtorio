@@ -13,6 +13,8 @@ whole setup and a rebuild reproduces it.
 * `ground_grime_attr` stores a 0 to 1 height-from-ground mask for base grime.
 * `seeded_scatter` scatters a collection's pieces over the faces with a fixed seed and realizes
   them.
+* `flipbook` makes its own object: one mesh that holds a shape for every frame of a loop, such as a
+  simulated liquid, and shows each on its own frame alone.
 
 Instances are always realized (`GeometryNodeRealizeInstances`): the construction, clearance and
 digest checks read the evaluated mesh, and unrealized instances escape them.
@@ -39,6 +41,8 @@ DEFAULT_EDGE_ANGLE_DEG = 60.0
 DEFAULT_CURVATURE_ATTR = "forge_curvature"
 DEFAULT_GRIME_ATTR = "forge_ground_grime"
 DEFAULT_GRIME_HEIGHT = 0.35
+
+FLIPBOOK_ATTR = "forge_loop_frame"
 
 DEFAULT_SCATTER_DENSITY = 20.0
 DEFAULT_SCALE_RANGE = (0.8, 1.2)
@@ -113,6 +117,31 @@ def check_scatter(density: float, seed: int, scale_range) -> tuple[float, int, t
     if not 0.0 < lo <= hi:
         raise ValueError(f"scale range {scale_range!r} must be positive and ordered")
     return float(density), seed, (float(lo), float(hi))
+
+
+def check_flipbook(meshes) -> list[tuple]:
+    """`meshes` as `(points, faces, {attribute: values})` rows; ValueError naming the frame at fault."""
+    rows = [(m[0], m[1], dict(m[2]) if len(m) > 2 else {}) for m in meshes]
+    if not any(len(points) for points, _, _ in rows):
+        raise ValueError("a flipbook needs at least one frame with a shape in it")
+    names = set().union(*(attrs for points, _, attrs in rows if len(points)))
+    for name in names:
+        if check_attr_name(name) == FLIPBOOK_ATTR:
+            raise ValueError(f"attribute {name!r} is the flipbook's own")
+    for i, (points, faces, attrs) in enumerate(rows):
+        if not len(points):
+            if len(faces):
+                raise ValueError(f"flipbook frame {i}: faces without points")
+            continue
+        if set(attrs) != names:
+            raise ValueError(f"flipbook frame {i}: attributes {sorted(attrs)}, "
+                             f"others have {sorted(names)}")
+        if any(len(values) != len(points) for values in attrs.values()):
+            raise ValueError(f"flipbook frame {i}: an attribute needs one value for each of its "
+                             f"{len(points)} points")
+        if any(not 0 <= v < len(points) for f in faces for v in f):
+            raise ValueError(f"flipbook frame {i}: a face names a point the frame does not have")
+    return rows
 
 
 # ------------------------------------------------------------------ node plumbing
@@ -368,3 +397,59 @@ def seeded_scatter(ob, collection, *, density: float = DEFAULT_SCATTER_DENSITY, 
     link(_socket(real.outputs, "Geometry"), join.inputs[0])
     link(join.outputs[0], go.inputs[0])
     return _attach(ob, ng, name)
+
+
+def flipbook(name: str, meshes, *, first: int, material=None, collection=None):
+    """An object that shows `meshes[0]` on frame `first`, each next one a frame later, and then
+    starts again: the loop is as long as the list. `first` must be the loop's first source frame,
+    or the liquid runs early or late against the parts that move it: 0, or the start of the build's
+    `source_frame_range` when it sets one.
+
+    For a surface made afresh for every frame, whose shapes share no points, such as a simulated
+    liquid. Each mesh is `(points, faces)` or `(points, faces, {attribute: one value a point})`, in
+    the object's space, and an empty one shows nothing on its frame. The modifier deletes the other
+    frames' points, so the construction, clearance and digest checks see one frame's shape. Between
+    two whole frames the nearer one shows. Shapes are smooth shaded. Returns the object.
+    """
+    import bpy
+
+    rows = check_flipbook(meshes)
+    points, faces, frames, values = [], [], [], {}
+    for i, (pts, fcs, attrs) in enumerate(rows):
+        start = len(points)
+        points += [tuple(float(c) for c in p) for p in pts]
+        faces += [tuple(int(v) + start for v in f) for f in fcs]
+        frames += [float(i)] * len(pts)
+        if len(pts):
+            for key, vals in attrs.items():
+                values.setdefault(key, []).extend(float(v) for v in vals)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(points, [], faces)
+    for key, vals in {**values, FLIPBOOK_ATTR: frames}.items():
+        me.attributes.new(key, "FLOAT", "POINT").data.foreach_set("value", vals)
+    me.shade_smooth()
+    if material is not None:
+        me.materials.append(material)
+    ob = bpy.data.objects.new(name, me)
+    (collection or bpy.context.scene.collection).objects.link(ob)
+
+    ng, gi, go = _group("FORGE_flipbook")
+    n, link = ng.nodes.new, ng.links.new
+    now = _socket(n("GeometryNodeInputSceneTime").outputs, "Frame")
+    whole = _math(ng, "FLOOR", _math(ng, "ADD", now, 0.5 - first))
+    shown = _math(ng, "FLOORED_MODULO", whole, len(rows))
+    own = n("GeometryNodeInputNamedAttribute")
+    own.data_type = "FLOAT"
+    _socket(own.inputs, "Name").default_value = FLIPBOOK_ATTR
+    other = n("FunctionNodeCompare")
+    other.data_type, other.operation = "FLOAT", "NOT_EQUAL"
+    link(_socket(own.outputs, "Attribute"), _socket(other.inputs, "A", "VALUE"))
+    link(shown, _socket(other.inputs, "B", "VALUE"))
+    _socket(other.inputs, "Epsilon").default_value = 0.25
+    drop = n("GeometryNodeDeleteGeometry")
+    drop.domain = "POINT"
+    link(gi.outputs[0], _socket(drop.inputs, "Geometry"))
+    link(_socket(other.outputs, "Result"), _socket(drop.inputs, "Selection"))
+    link(drop.outputs[0], go.inputs[0])
+    _attach(ob, ng, "Flipbook")
+    return ob

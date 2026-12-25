@@ -10,70 +10,92 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 
 
-You own the mapping from a resolved scene to Factorio graphics. Never choose or recreate the
-model; return a visible design failure to `blendtorio:model`.
+## Rules
 
-## Read for the task
-
-| Condition | Read |
-|---|---|
-| Any render: source, views, frames, scene and colour standard | [render-contract.md](../forge/references/render-contract.md) |
-| Framing, footprint occupancy, seeing inside, the sun, calibration | [render-projection.md](../forge/references/render-projection.md) |
-| A pass's lights, the colour standard's compositor, combining layers, a tonal miss | [render-compositing.md](../forge/references/render-compositing.md) |
-| Lua graphics, sheets, sprite memory, consumer handoff, in-game checks, choosing checks | [render-output.md](../forge/references/render-output.md) |
-| A belt set or a belt structure | [class-belts-structures.md](../forge/references/class-belts-structures.md) |
-| An 8x8 ore resource sheet | [class-ore-patches.md](../forge/references/class-ore-patches.md) |
-| The approval preview or a candidate's review | [review-gate.md](../forge/references/review-gate.md) |
-
-## Colour standard (D9: B)
-
-Items and building `base` passes render through `Khronos PBR Neutral`, look `None`, +0.22 EV, and
-one linear compositor (`forge.bl.grade.linear`): Forge AO multiplied in, then a coverage-aware
-interior sharpen inside a clamp. Buildings take it when the project sets
-`bands.building.grade.preset = "khronos_ao"` (AO 0.25, sharpen 0.65, blur 2.5 px, AO distance
-0.35 m); items always take it (0.45, 0.90, 4.5 px, plus the four-light item studio). The
-`mechanism` pass matches the base.
-
-These stay linear under the `Standard` view with no look, exposure 0 and no compositor: `shadow`,
-`glow`, `tint`, and an item's mask and contact. The packer reads coverage and emission from their
-values. The sun, fill and world never change with the view, so shadows stay vanilla's. Do not add
-exposure or saturation stages to recover contrast; tune the project's tunable keys or the
-materials. A project without `khronos_ao` keeps the legacy body grade under `Standard` / `Medium
-High Contrast`.
+- Render the declared source. Return design or geometry defects to `blendtorio:model`.
+  Never save the render scene over a master or hand off candidate output as production art.
+- Keep the declared colour pipeline and rig. Preserve linear coverage and emission passes.
+  Fix the material or approved tunables instead of adding exposure or saturation stages.
+- Derive scale, shift, frame dimensions and layout. Fix the scene or declaration and rerender
+  instead of adjusting generated Lua. Report clipped icons as framing faults.
+- Forge writes output only. Consumer installation, manifests, tests, versions and commits
+  follow the consumer's own policy.
 
 ## Procedure
 
-1. Run `forge validate <build>`; `<build>` is a build id such as `calib-tank`, not a path.
-2. Confirm the declared footprint, passes, animation samples, view set and source variants.
-3. Render a still of the pinned source with `forge render <build> --stage preview` (first view
-   only). A candidate's preview is `forge review <build> --source <candidate.blend> --preview`.
-4. Run `forge run <build>` for the final render, packing, Lua, the packed budget, the receipt and
-   the production checks. By class:
-   - belt, structure or rotated: `forge render <build> --stage belt|structure|rotated --pack`, then
-     `forge verify <build> --set render`;
-   - item: `forge render <build> --stage item-geometry` (no GPU), then `--stage item`;
-   - ore sheet: `forge render <build> --stage resource-geometry`, then `--stage resource`.
-5. When the build replaces sheets a mod already ships, set frame 0 of the new body sheet beside
-   the shipped one at game size. A part the change did not touch must look the same; a difference
-   there is a source regression to trace, not a render setting to tune.
-6. Before handoff, inspect the isolated packed shadow and the registered body composite. A sun
-   stamp checks lighting parameters, not the delivered layer's shift or orientation; trace a
-   mismatch through render, packing and placement before changing a light.
+### 1. Check the source
 
-`scale`, `shift`, frame dimensions and sheet layout are derived. Fix the declaration or scene and
-rerender; never hand-tune generated Lua. A diagnostic turntable does not change shipping views.
-An icon that touches its frame or misses the fit is a framing fault to report, not a scale to
-tune.
+For modelling feedback follow [live iteration and checkpoints](../model/SKILL.md#owner-directed-iteration).
+Start this procedure when a checkpoint needs rendered evidence or the task calls for output.
+Use the build ID, not a file path. Identify the output class from the adapter. A structure
+can have a building rig too. Check the source pin, variants, footprint, shipping views, passes
+and frame counts that apply. Resolve changed digests before handoff. Run affected checks while
+iterating and the full applicable pipeline once on the unchanged final build.
 
-## Reporting
+### 2. Prove and pack the selected class
 
-Report construction checks, export integrity, functional tests and visual acceptance separately.
-Name the source and images reviewed and any open defect; a successful run is not visual
-acceptance. Run focused checks while iterating and the full pipeline gate once on the final
-unchanged candidate. A failing gate does not stop delivery to the owner's review: when a model
-gate stops `forge run` before the receipt, run the render and pack stages directly and list each
-failure with one line on why.
+Run only the matching branch. Each `--stage` below belongs to `forge render <build>`.
+Stop on failed proofs and resolve findings before committing to a full render.
 
-Replacing an entity's sheets makes its consumer item and technology icons stale; the receipt names
-the `entity_art_hash` and the icon paths to regenerate. Installing into the consumer is a
-separate, resolved project operation.
+- **Building**. Run `forge validate <build>`. Use `--stage preview` for the pinned first view
+  or `forge review <build> --source <candidate.blend> --preview` for a candidate still.
+  Reuse current evidence for the same inputs. Skip a separate still when the form or final
+  review already covers the question. After promotion run `forge run <build>` for rendering,
+  packing, Lua, budget, receipt and production checks.
+  If a model gate stops the run, render and pack directly for owner review only. List each
+  failure and its cause. A diagnostic turntable cannot establish shipping coverage.
+- **Item**. Use full `forge review <build> --source <candidate.blend>` for approval evidence.
+  On the approved master run `--stage item-geometry` without GPU, then `--stage item`.
+- **Belt**. Check all rows with `--stage belt-geometry` before each render. Prove one row
+  with `--stage belt --belt-rows east`, then render `--stage belt --pack`. Inspect
+  `forge diag belt-run <build> east --tiles 6`, `forge diag belt-layout <build> --all` and
+  `forge diag belt-vs-vanilla <build>`. Inspect all joins in game, including free ends,
+  adjacent starts, tees, both rings, splitters and undergrounds in each direction.
+- **Structure**. Run `--stage structure-geometry`, prove a representative cell such as
+  `--stage structure --structure-cells direction_out:north`, then `--stage structure --pack`.
+- **Rotated**. Run `--stage rotated-geometry`, check the common envelope across yaws, then
+  `--stage rotated --pack`.
+
+For belt, structure and rotated output run `forge verify <build> --set render`.
+
+### Resource evidence
+
+For ore sheets, render a candidate only from a disposable bundle copy pinned to its digest.
+Run `--stage resource-geometry` and inspect the Clusters proof board before filling the grid.
+Run `--stage resource` for the packed sheet. Show labelled Blender evidence with the candidate
+digest, proof board, sheet, stage-0 patch and packed ripple beside vanilla. Include a generated
+map for autoplaced ore. Return the evidence to `blendtorio:model` for owner approval and repinning.
+After promotion rerun the resource stage from the canonical master. Check the output hashes
+and findings in `resource-receipt.json`. Skip entity packet, status and promotion commands.
+
+### 3. Verify delivery
+
+1. Inspect game-size output. For replacement building sheets compare frame 0 with the shipped
+   body. Trace any unintended difference to its source. Inspect the isolated packed shadow
+   and registered composite where applicable. A sun stamp cannot prove alignment.
+   For fluid ports complete [connection verification](../forge/references/model-connections.md#verification)
+   on the kit and the installed layers. A body receipt alone cannot verify a connected fitting.
+2. For buildings check `forge status <build>` and the receipt's `icon_handoff`. Regenerate
+   affected consumer item and technology icons when the `entity_art_hash` changes.
+   For items check `item.current` and the files in `item-receipt.json`. For ore use the
+   resource receipt. Hand off only the pinned output listed for that class.
+3. Have the consumer owner install receipt-listed files under the mod's own rules and check
+   the packed output in game at game zoom by day and night.
+4. After a building install run `forge status <build> --consumer <deployed-sheet-folder>`.
+   Verify `handoff.current`, check acceptance against the consumer policy and resolve
+   `handoff.consumer.stale_sheets`. Report construction, export, functional tests and visual
+   acceptance separately. Name the source, inspected images and remaining defects.
+
+## References
+
+Read only when the condition matches.
+
+| Condition | Read |
+|---|---|
+| Declare or change sources, views, frames, scene overrides or review fields | [render-contract.md](../forge/references/render-contract.md) |
+| Framing, footprint occupancy, seeing inside, the sun, calibration | [render-projection.md](../forge/references/render-projection.md) |
+| A pass's lights, the colour standard's compositor, combining layers, a tonal miss | [render-compositing.md](../forge/references/render-compositing.md) |
+| Lua, sheet layout, memory, receipt fields, in-game tools or selecting checks | [render-output.md](../forge/references/render-output.md) |
+| Belt row conventions, join tolerances, structure geometry or shadow bounds | [class-belts-structures.md](../forge/references/class-belts-structures.md) |
+| Resource layout, packing, stage metrics or ripple analysis | [class-ore-patches.md](../forge/references/class-ore-patches.md) |
+| The approval preview or a candidate's review | [review-gate.md](../forge/references/review-gate.md) |

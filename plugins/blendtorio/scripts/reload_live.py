@@ -262,7 +262,7 @@ def _capture_inspection(build, path):
                 game_size=str(directory/'game-size.png'), manifest=str(manifest))
 
 
-def _main(argv: list[str]) -> int:
+def _main(argv: list[str], report=None) -> int:
     args = [a for a in argv[1:] if not a.startswith("--")]
     if not args:
         raise SystemExit("usage: python scripts/reload_live.py <build> "
@@ -279,6 +279,8 @@ def _main(argv: list[str]) -> int:
     confirmed = check_source(build, require_session(), declared, force)
     if declared:
         print(confirmed)
+        if report is not None:
+            report["action"] = "confirmed"
         return 0
     # Gates also replace objects: refuse unrelated scenes before either path.
     print(code("""import bpy
@@ -299,6 +301,8 @@ if not FORCE and (not bpy.context.scene.get('_forge_live_owned', False)
             return 1
 
     print(code(LOAD_FRESH + SNIPPET.format(build=build, force=force, belt=belt)))
+    if report is not None:
+        report["action"] = "rebuilt"
 
     if "--preview" in argv:
         i = argv.index("--preview")
@@ -327,7 +331,7 @@ def main(argv):
     result=dict(build=argv[1] if len(argv)>1 else None,status="failed",log_path=str(log))
     try:
         with contextlib.redirect_stdout(buffer),contextlib.redirect_stderr(buffer):
-            rc=_main(argv)
+            rc=_main(argv, result)
         result['status']='success' if rc==0 else 'nonzero_exit'
         result['assertions']='passed' if rc==0 else 'failed'
         if rc==0:
@@ -341,6 +345,7 @@ def main(argv):
         traceback.print_exc(file=buffer)
         refusal=next((line for line in str(exc).splitlines() if 'REFUSED:' in line),None)
         result['status']=('refused' if refusal else
+                          'no_session' if isinstance(exc.__cause__, ConnectionRefusedError) else
                           'timeout' if isinstance(exc,TimeoutError) else
                           'missing_result' if 'missing_result:' in str(exc) else 'failed')
         if refusal:

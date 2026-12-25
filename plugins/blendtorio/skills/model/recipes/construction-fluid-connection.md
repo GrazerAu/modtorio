@@ -5,7 +5,7 @@ status: canonical
 intents: fluid connection, pipe connection, pipe stub, pipe cover, pipe cap, spout, nozzle, outlet, flange at a connection, fitting kit, pipe picture, where a pipe meets a building, tank connection, storage tank pipe, fluid box
 impl: forge/connections.py
 last_verified: 2026-11-26 (against forge/connections.py declare, from_review, body_check, fitting, build and kit_problems, and the tank pipe_picture probe)
-summary: Declare each connection, put a vessel behind it and leave the body bare there; the fitting is a kit sprite the engine draws only while a pipe is joined, and a building's free connection draws nothing.
+summary: Declare each connection and its host. Brick and stone ports need a masonry cover over the fitting. Draw the kit only where a pipe joins.
 ---
 
 # A fluid connection
@@ -31,18 +31,14 @@ DO NOT APPLY
    `forge.connections.declare(spec, prototype_connections, rotatable=..., hosts=...)` returns the
    places in every facing ([model-connections.md](../../forge/references/model-connections.md)). Draw them on
    the massing board.
-2. Put a vessel, a wall or a housing behind each place, reaching to within the fitting's depth of
-   the edge. A place with no face behind it moves the connection or the feature, or, where the
-   consumer's kit draws one, ends in the ground (`ground`,
-   [model-connections.md](../../forge/references/model-connections.md#declaring)), before the owner approves
-   the massing.
+2. Decide what each pipe joins and shape its cover to fit, before the owner approves the massing.
+   Follow [what the body sheet carries](../../forge/references/model-connections.md#what-the-body-sheet-carries).
 3. Model nothing between the vessel and the edge. No stub, spout, nozzle, collar or flange is
    baked into the body, rotatable or not: the body shows in every facing and every recipe, joined
    or not, so a baked stub shows where no pipe is joined.
-4. Build the fitting in the connection kit, `forge.connections.build(spec, records)`: a lathed
-   fitting at vanilla pipe size, anchored on the place (`anchor`, `target_ground`). It renders to
-   the prototype's `pipe_picture` with `draw_only_when_connected = true`, so the engine draws it
-   only while a pipe is joined.
+4. For a brick or stone host follow [masonry fittings](../../forge/references/model-connections.md#masonry-fittings)
+   before rendering. `forge.connections.build(spec, records)` supplies the metal core only.
+   Draw the complete fitting in `pipe_picture` with `draw_only_when_connected = true`.
 5. Leave `pipe_covers` unset. A building's free connection draws nothing.
 
 REUSABLE IMPL
@@ -75,7 +71,8 @@ VERIFY
   target tile, measured with no fitting built.
 : `kit_problems` on the rendered kit: each port's sprite reaches the edge and lies on the
   connection's place.
-: In game: a free connection shows the bare body; a joined pipe shows the fitting.
+: In game compare free and joined ports in each facing. Reject a wall that hides the cover
+  or a fitting that draws over the adjoining pipe.
 
 PROMOTE
 : Canonical at the owner's request, 2026-11-26.

@@ -150,7 +150,7 @@ CLASSES: tuple[FailureClass, ...] = (
         pass_means="the whole-scene loop-closure residual is at render-noise "
                "level. Read the number, not the exit code -- the script exits 0 "
                "whatever it finds, and 0.67 px reads as noise and is not.",
-        next_context="references/model-mechanisms.md -- the whole-number fold and aliasing rules; the gearing leaves have no sub-headings, so grep for `fold` or `turns`",
+        next_context="references/model-mechanisms.md § Gearing and aliasing",
         next_job=MODEL,
         fields=("RESIDUAL_PX", "COLLECTION"),
         note="KD-tree nearest-vertex, never a per-index diff -- a part on a "

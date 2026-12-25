@@ -469,15 +469,16 @@ def lines(profile: Profile) -> list[str]:
 def read_blend(path: Path, blender: str) -> dict:
     """Open `path` in background Blender and return its camera record
     (`forge/bl/camera_read.py`). Raises ProfileError when Blender fails."""
+    from . import worker_admission as workers
     import subprocess
     import tempfile
 
     script = Path(__file__).resolve().parent / "bl" / "camera_read.py"
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch) / "camera.json"
-        result = subprocess.run(
+        result = workers.run(
             [blender, "-b", "--factory-startup", "--python-exit-code", "1", str(path),
-             "--python", str(script), "--", str(out)],
+             "--python", str(script), "--", str(out)], stage="camera",
             capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
         if result.returncode or not out.is_file():
             tail = ((result.stdout or "") + (result.stderr or "")).strip().splitlines()[-5:]

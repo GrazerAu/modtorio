@@ -133,6 +133,8 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
 }
 
 INTERNAL: dict[str, str] = {
+    "forge.bl.mod.union": "the form page names it as the way to join a machine's main casting "
+                          "with crisp edges",
     "forge.sheet.ENGINE_SHADOW_STRENGTH": "packers bake belt and structure shadows at it and "
                                           "composites preview at it; the skill names it as where "
                                           "that strength lives",

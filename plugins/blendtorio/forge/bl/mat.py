@@ -2256,7 +2256,7 @@ def sector_swap(m, *, axis: str = "y", angle_deg: float = 0.0,
 #
 # Promoted from an overseer's post build (revs 3.4-3.5, the user-approved
 # exemplar) on its SECOND consumer, a reed boat build, per
-# `references/model-workflow.md`. The two build-local bodies were 90% identical
+# `skills/forge-model/SKILL.md`. The two build-local bodies were 90% identical
 # -- one read `TexCoord.Object -> Mapping` with BOX projection, the other
 # `TexCoord.UV` flat -- so they promote as ONE private builder with two public
 # faces rather than as two copies moved sideways.

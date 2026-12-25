@@ -6,8 +6,9 @@
 The order, and why:
 
 1. Plan (`forge.workflow.plan`) before Blender starts: a sheet the contract refuses, a smoke pass
-   under 64 samples or a directional body without `--directions` stops here in seconds. The
-   budget here is a full-canvas forecast that only warns; the packed-budget audit judges cost.
+   under 64 samples, a directional body without `--directions` or an animated pass whose split is
+   undecided (`undecided_split`) stops here in seconds. The budget here is a full-canvas forecast
+   that only warns; the packed-budget audit judges cost.
 2. The production profile's model gates (`gate.py run --profile production --set model`). They
    include the source audit and the clearance sweep, so a geometry fault stops before the render.
 3. Render, pack, packed-budget audit and placement, each skipped when the plan's fingerprints show
@@ -25,8 +26,10 @@ clearance.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 from pathlib import Path
+from . import worker_admission as workers
 import subprocess
 from typing import Callable, Sequence
 
@@ -34,6 +37,8 @@ from . import cameras, entities, gates, paths, workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE_SAMPLES = 64
+SPLIT_MIB = 1.0
+"""Forecast size from which an animated build must say whether it splits."""
 
 
 class PipelineError(RuntimeError):
@@ -55,7 +60,7 @@ Runner = Callable[[list[str]], int]
 
 
 def _subprocess(argv: list[str]) -> int:
-    return subprocess.run(argv, cwd=ROOT, check=False).returncode
+    return workers.run(argv, cwd=ROOT, check=False).returncode
 
 
 def _say(message: str) -> None:
@@ -95,6 +100,23 @@ def gate_argv(build: str, set_name: str, tiles: int | None, frame: str | None,
     return argv
 
 
+def undecided_split(build: str, spec, passes: Sequence[dict]) -> list[str]:
+    """The animated passes of a build that never states `split_passes`, when together they forecast
+    `SPLIT_MIB` or more; empty once the build's own source names the field, `()` included. A
+    warning about size alone did not stop a building shipping six times the memory it needed.
+    `passes` is the plan's budget rows. A cropped overlay is left out, since its full-canvas
+    forecast says nothing about its size, and so is a shadow, which `pass_frames` holds."""
+    rows = [row for row in passes if row["frames"] > 1 and row["name"] != "shadow"
+            and row["name"] not in spec.crop_passes]
+    if spec.split_passes or sum(row["estimated_bytes"] for row in rows) < SPLIT_MIB * 2 ** 20:
+        return []
+    for source in entities.source_files(build):
+        if any(isinstance(node, ast.keyword) and node.arg == "split_passes"
+               for node in ast.walk(ast.parse(source.read_text(encoding="utf-8")))):
+            return []
+    return [row["name"] for row in rows]
+
+
 def preflight(build: str, spec, out: Path, options: Options) -> dict:
     """The plan, or PipelineError for anything that would waste a render."""
     plan = workflow.plan(build, spec, out, options.shadow_opacity, options.samples)
@@ -105,6 +127,14 @@ def preflight(build: str, spec, out: Path, options: Options) -> dict:
                             "for a low-sample look use `forge render <build> --stage preview`")
     if plan["body_mode"] == "directional" and not options.directions:
         raise PipelineError("a multi-facing body needs --directions")
+    if options.force or not plan["reuse_raw"]:
+        if undecided := undecided_split(build, spec, plan["budget"]["passes"]):
+            raise PipelineError(
+                f"animated pass(es) {', '.join(undecided)} would load every pixel on every frame. "
+                f"Declare split_passes={tuple(undecided)!r} in the build to store still parts once, "
+                "or split_passes=() to ship full sheets: for frames that are stages or variations "
+                "and not a loop, a pass that moves almost everywhere, or shipped art keeping its "
+                "layers")
     return plan
 
 
@@ -114,8 +144,8 @@ def run_build(build: str, options: Options, *, out: Path | None = None,
     classes = gates.classes_of(build)
     if "building" not in classes:
         raise PipelineError(f"{build} is {'+'.join(classes) or 'unclassified'}; `forge run` "
-                            "exports buildings. Render a belt, structure, rotated sprite or item with "
-                            "`forge render <build> --stage belt|structure|rotated|item`")
+                            "exports buildings. Render a belt, structure, rotated sprite, item or resource with "
+                            "`forge render <build> --stage belt|structure|rotated|item|resource`")
     out = out or paths.out_dir()
     spec = entities.load(build).SPEC
     try:

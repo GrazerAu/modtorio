@@ -9,9 +9,10 @@ family = "metal"
 group = "FORGE_Metal"
 doc = "Bare metal under a tarnish film, with wear placed by cause and the vanilla grime layer."
 layers = ["edge_wear", "cavity_grime", "rim_grime", "splash", "dust", "drip_runs", "tarnish",
-          "rust", "verdigris", "carbonate", "ambient_soot", "source_soot", "heat_tint", "dents"]
+          "rust", "verdigris", "carbonate", "ambient_soot", "source_soot", "heat_tint", "dents",
+          "oil_film"]
 masks = ["edge", "rim", "cavity", "tarnish", "heat", "patina", "drip", "soot", "dirt", "dust",
-         "runs", "settled"]
+         "runs", "settled", "oil"]
 
 [look]
 bare = { kind = "rgb", socket = "Bare Color", required = true, doc = "Clean metal, scaled by tone" }
@@ -54,6 +55,9 @@ sweat = { kind = "float", socket = "Sweat", default = 0.0, min = 0.0, max = 1.0 
 weather = { kind = "float", socket = "Weather", default = 1.0, min = 0.0, max = 2.0 }
 grime = { kind = "float", socket = "Grime", default = 0.7, min = 0.0, max = 2.0 }
 grime_color = { kind = "rgb", socket = "Grime Color", default = [0.016, 0.012, 0.009] }
+oil = { kind = "float", socket = "Oil", default = 0.0, min = 0.0, max = 1.0, doc = "Glossy lubricant pooling in crevices and joints" }
+oil_color = { kind = "rgb", socket = "Oil Color", default = [0.22, 0.20, 0.18], doc = "Multiply tint for oiled crevices" }
+oil_roughness = { kind = "float", socket = "Oil Roughness", default = 0.18, min = 0.02, max = 1.0 }
 
 [wear.runs]
 kind = "choice"

@@ -237,7 +237,8 @@ def require_closed(ob, single: bool = True):
     from forge.construction import topology_metrics
 
     me = ob.data
-    m = topology_metrics([ob.matrix_world @ v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+    m = topology_metrics([ob.matrix_world @ v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons],
+                         mirrored=ob.matrix_world.is_negative)
     bad = [k for k in ("boundary_edges", "nonmanifold_edges", "inconsistent_edges", "degenerate_faces",
                        "coincident_vertices", "loose_vertices") if m[k]]
     if bad or (single and not m["closed_single_solid"]):

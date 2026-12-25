@@ -208,22 +208,24 @@ whose `graphics/entity/` ships the sheets; the Lua and the handoff need it.
 
 ### Author and revise
 
-The AI models in a running Blender, through the live session or `forge scene gui`, and saves each
-attempt as a candidate `.blend` in the bundle. It never saves over the master. Useful commands:
+The AI keeps a candidate open in Blender and uses object summaries and viewport screenshots
+to check edits with you. The master stays unchanged. Ask for a render when you need to judge
+the design at game size. Forge also checks the form and validates the finished asset before
+final approval. For the modelling steps use [live iteration](skills/model/SKILL.md#3-edit-the-candidate).
 
 | Command | Does |
 |---|---|
 | `forge find <words>` | finds existing builds, parts and recipes to start from |
 | `forge scene standard <id> [--source <candidate>]` | writes a disposable copy with the standard rig applied, to look through the shipped camera |
 | `forge scene health --source <file>` | confirms that the responding Blender has that file open |
-| `forge scene reload <id>` | reloads the build in the running Blender, with fresh modules and geometry |
+| `forge scene reload <id>` | rebuilds procedural geometry in a scratch scene or checks the open file for an authored source |
 | `forge scene lease`, `forge scene release <port>` | takes and frees another port for a subagent's own Blender ([live session](skills/forge/references/model-mcp.md)) |
 | `forge inspect <file.blend>` | lists objects, materials, images and external dependencies |
 | `forge validate <id>` | loads the declared source headless and checks its pins and dependencies |
-| `forge render <id> --stage preview` | renders one stage for a quick look |
+| `forge review <id> --source <candidate.blend> --preview` | renders a candidate still at a visual checkpoint |
+| `forge render <id> --stage preview` | renders the pinned building's first view |
 
-To ask for a revision, describe what should change. The AI edits a new candidate and keeps the
-accepted parts as they are.
+To ask for a revision, describe what should change. The AI keeps the accepted parts as they are.
 
 ### Review and accept
 
@@ -240,9 +242,9 @@ block lists the object as changed or replaced with a reason. Both print the kept
 replaced table for the handoff. The
 packet lands in `<output>/clay-kiln/review/<key>/` and review stops at `NEEDS_NATIVE_REVIEW`.
 
-You look at the board, `game.png`, `context.png` and, for an animated build, `loop.gif` (every
-frame playing as one loop) in the packet, and decide. When you accept it, the AI records your
-acceptance:
+After the independent critique, the AI runs `forge capture clay-kiln`. You review the board,
+the captured preview, `game.png`, `context.png` and, for an animated build, `loop.gif` in
+the packet. When you accept the finished candidate, the AI records your acceptance.
 
 ```powershell
 forge review clay-kiln --accept-owner

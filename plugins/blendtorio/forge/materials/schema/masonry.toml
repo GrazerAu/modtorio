@@ -7,8 +7,8 @@
 family = "masonry"
 group = "FORGE_Masonry"
 doc = "Stone blocks with per-block tone, a pitted face and dark joints."
-layers = ["edge_wear", "cavity_grime", "source_soot"]
-masks = ["edge", "cavity", "soot"]
+layers = ["edge_wear", "cavity_grime", "source_soot", "heat_tint", "efflorescence"]
+masks = ["edge", "cavity", "soot", "heat", "salt"]
 
 [look]
 base = { kind = "rgb", socket = "Base Color", required = true }
@@ -29,3 +29,7 @@ cavity = { kind = "float", socket = "Cavity", default = 0.70, min = 0.0, max = 1
 cavity_color = { kind = "rgb", socket = "Cavity Color", required = true, doc = "Joint colour" }
 soot = { kind = "float", socket = "Soot", default = 1.0, min = 0.0, max = 1.0 }
 soot_color = { kind = "rgb", socket = "Soot Color", default = [0.035, 0.032, 0.030] }
+heat = { kind = "float", socket = "Heat", default = 0.80, min = 0.0, max = 2.0 }
+heat_color = { kind = "rgb", socket = "Heat Color", default = [0.24, 0.11, 0.065], doc = "Heat-scorched stone tint inside HEAT sources" }
+salt = { kind = "float", socket = "Salt", default = 0.75, min = 0.0, max = 2.0 }
+salt_color = { kind = "rgb", socket = "Salt Color", default = [0.56, 0.50, 0.41], doc = "Chalky lime-salt efflorescence" }

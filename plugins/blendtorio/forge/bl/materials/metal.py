@@ -17,8 +17,8 @@ from .wear import (Wire, fresh_group, grime_deposits, grime_ground, grime_runs, 
 GROUP = "FORGE_Metal"
 FAMILY = "metal"
 LEGACY_MASKS = ("edge", "rim", "cavity", "tarnish", "heat", "patina", "drip", "soot", "dirt")
-MASKS = LEGACY_MASKS + ("dust", "runs", "settled")
-"""The family group's masks: the legacy nine, then dust, rust runs and settled soot."""
+MASKS = LEGACY_MASKS + ("dust", "runs", "settled", "oil")
+"""The family group's masks: the legacy nine, then dust, rust runs, settled soot and oil film."""
 
 # (socket, default). Colours are linear. Tone scales the metal colours.
 WORN_INPUTS = (
@@ -82,6 +82,12 @@ GRIME_INPUTS = (
     ("Grime Color", (0.016, 0.012, 0.009)),
 )
 
+OIL_INPUTS = (
+    ("Oil", 0.0),
+    ("Oil Color", (0.22, 0.20, 0.18)),
+    ("Oil Roughness", 0.18),
+)
+
 
 def build(name=GROUP, *, grime=True, masks=MASKS, family=FAMILY, shelter="ray"):
     """Build or rebuild group `name` in place and return it.
@@ -95,14 +101,15 @@ def build(name=GROUP, *, grime=True, masks=MASKS, family=FAMILY, shelter="ray"):
     """
     ng = fresh_group(name)
     had = {item.name for item in ng.interface.items_tree if item.item_type == "SOCKET"}
-    worn_interface(ng, WORN_INPUTS + (GRIME_INPUTS if grime else ()), masks)
+    extra = (GRIME_INPUTS if grime else ()) + (OIL_INPUTS if family is not None else ())
+    worn_interface(ng, WORN_INPUTS + extra, masks)
     # A socket new to the group reads 0 on the nodes already using it.
     for m in bpy.data.materials:
         for n in (m.node_tree.nodes if m.node_tree else ()):
             if n.type == "GROUP" and n.node_tree == ng:
-                for name, value in GRIME_INPUTS if grime else ():
-                    if name not in had:
-                        n.inputs[name].default_value = rgba(value) if isinstance(value, tuple) else value
+                for sname, value in extra:
+                    if sname not in had:
+                        n.inputs[sname].default_value = rgba(value) if isinstance(value, tuple) else value
     w = Wire(ng)
     i = w.node("NodeGroupInput").outputs
     out = w.node("NodeGroupOutput")
@@ -239,6 +246,13 @@ def build(name=GROUP, *, grime=True, masks=MASKS, family=FAMILY, shelter="ray"):
         color, rough, metal, deposit_masks = grime_deposits(
             w, f, color, rough, metal, grime=amt("Grime"), grime_color=i["Grime Color"])
         color, _ = grime_ground(w, f, color, i["Weather"])
+    if family is not None:
+        oil_crevice = w.remap(w.ao(0.14), 0.90, 0.35)
+        oil_break = w.add(0.45, w.mul(w.remap(w.noise(p, cells(3.5), 3.0, 0.55), 0.25, 0.72), 0.55))
+        oil = w.clamp(w.mul(w.mul(oil_crevice, oil_break), i["Oil"]))
+        color, rough, metal = stack(w, color, rough, metal, (
+            (oil, i["Oil Color"], i["Oil Roughness"], 0.15, "MULTIPLY"),
+        ))
     bsdf = w.node("ShaderNodeBsdfPrincipled")
     bsdf.location = (1150, 0)
     w.feed(bsdf.inputs["Base Color"], color)
@@ -258,6 +272,8 @@ def build(name=GROUP, *, grime=True, masks=MASKS, family=FAMILY, shelter="ray"):
                                       drip, soot, dirt)), dust=dust)
     if grime:
         sockets.update(runs=run_masks["runs"], settled=deposit_masks["settled"])
+    if family is not None:
+        sockets["oil"] = oil
     for mask in masks:
         ng.links.new(sockets[mask], out.inputs[mask.title()])
     ng["forge_grime"] = grime

@@ -31,6 +31,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+from . import worker_admission as workers
 import subprocess
 import sys
 
@@ -143,9 +144,37 @@ def _brief_identity(data: dict, base: Path) -> str:
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
-def _images(spec: itemmod.ItemSpec) -> list[str]:
-    """The packet images the critic reads, in order."""
-    return [itemmod.BOARD, itemmod.ORBIT, *itemmod.icon_names(spec)]
+def _images(spec: itemmod.ItemSpec, data: dict | None = None) -> list[str]:
+    """The packet images the critic reads, in order: `references.png` last when `data` names a
+    design reference image."""
+    from .review_packet import REFERENCE_BOARD, reference_images
+
+    references = reference_images((data or {}).get("design_references", []))
+    return [itemmod.BOARD, itemmod.ORBIT, *itemmod.icon_names(spec),
+            *((REFERENCE_BOARD,) if references else ())]
+
+
+def _reference_board(spec: itemmod.ItemSpec, data: dict, base: Path, packet: Path) -> list[dict]:
+    """`references.png` for an item: each pose's icon at the 64 px it ships at over the 32 px an
+    inventory slot shows, beside each design reference image cropped to its visible pixels and
+    fitted to the icon's height. Returns the manifest's `reference_board` rows."""
+    from PIL import Image
+
+    from .review_packet import (REFERENCE_BOARD, _reference_columns, _rescaled, _two_row_board,
+                                reference_images)
+
+    icons = []
+    for name in itemmod.icon_names(spec):
+        with Image.open(packet / name) as image:
+            image = image.convert("RGBA")
+        icons.append((f"{Path(name).stem} (64 px over 32 px)", [image, _rescaled(image, 0.5)]))
+    if not icons:
+        raise ValueError("the item declares no icon or picture to draw beside its references")
+    columns, rows = _reference_columns(
+        base, reference_images(data.get("design_references", [])), {},
+        [cell.height for cell in icons[0][1]], fitted="fitted to icon height")
+    _two_row_board([*icons, *columns], packet / REFERENCE_BOARD)
+    return rows
 
 
 def expected_request(packet: Path, data: dict, manifest: dict) -> dict:
@@ -159,7 +188,8 @@ def expected_request(packet: Path, data: dict, manifest: dict) -> dict:
     return {"provider": "collaboration.spawn_agent", **selected,
             "review_key": manifest["key"],
             "manifest_sha256": digest(packet / "manifest.json"),
-            "manifest": {key: manifest[key] for key in ("build", "key", "class", "checks")},
+            "manifest": {key: manifest[key] for key in ("build", "key", "class", "checks",
+                                                        "reference_board") if key in manifest},
             "role": "Factorio art direction and visual design reviewer",
             "brief": str(paths.resolve(base, data["brief"])),
             "design_references": [str(paths.resolve(base, name))
@@ -216,7 +246,7 @@ def _render_stills(build: str, snapshot: Path, source_hash: str, raw: Path, pack
     argv = [str(executable), "-b", "--python-exit-code", "1", "-P", str(ROOT / "run.py"), "--",
             "--build", build, "--stage", "item", "--samples", "128", "--out", str(raw),
             "--review-source", str(snapshot), "--review-sha256", source_hash]
-    result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, check=False)
+    result = workers.run(argv, stage="item-review", cwd=ROOT, capture_output=True, text=True, check=False)
     log = result.stdout + result.stderr
     if result.returncode:
         (packet / "blender.log").write_text(log, encoding="utf-8", newline="\n")
@@ -242,7 +272,9 @@ def _pack(build: str, raw: Path, packet: Path, log: str) -> None:
 def review(build: str, source: Path) -> dict:
     """Render and check a saved item candidate into a review packet keyed by its bytes and the
     review target, as `forge.review_flow.review` does for an entity."""
-    from .review_packet import ReviewFindings, _Stages, _brief_decisions, _candidate, _snapshot
+    from .review_packet import (OWNER_LOG, ReviewFindings, _Stages, _brief_decisions, _candidate,
+                                _accepted_owner_items, _owner_quote_check,
+                                _snapshot)
 
     with _Stages() as clock:
         module = entities.load(build)
@@ -297,7 +329,10 @@ def review(build: str, source: Path) -> dict:
             findings = [f"item-strip: {line}" for line in checks["item-strip"]]
             if checks["item-fit"].get("problem"):
                 findings.append(f"item-fit: {checks['item-fit']['problem']}")
-            advisories: list[str] = []
+            brief = paths.resolve(base, data["brief"])
+            quoted, advisories = _owner_quote_check(
+                brief, base / OWNER_LOG, _accepted_owner_items(build, brief, brief_hash))
+            findings += quoted
             try:
                 library, failed, notes = _library(build, record, data)
                 (packet / LIBRARY).write_text(json.dumps(library, indent=2) + "\n",
@@ -306,8 +341,14 @@ def review(build: str, source: Path) -> dict:
                 advisories += notes
             except (RuntimeError, KeyError, ValueError) as exc:
                 findings.append(f"library material check not measured: {exc}")
-            input_failures = [f"required review evidence missing: {name}"
-                              for name in _images(spec) if not (packet / name).is_file()]
+            references, input_failures = [], []
+            if _images(spec, data) != _images(spec):
+                try:
+                    references = _reference_board(spec, data, base, packet)
+                except (OSError, ValueError) as exc:
+                    input_failures.append(f"review image not written: references.png: {exc}")
+            input_failures += [f"required review evidence missing: {name}"
+                               for name in _images(spec, data) if not (packet / name).is_file()]
             if findings or input_failures:
                 timings = clock.record()
                 (packet / "findings.json").write_text(json.dumps(
@@ -340,8 +381,10 @@ def review(build: str, source: Path) -> dict:
                 "receipt_sha256": digest(packet / itemmod.RECEIPT),
                 "lua_sha256": digest(packet / itemmod.LUA),
                 "library_sha256": digest(packet / LIBRARY),
-                "images": _images(spec), "advisories": advisories,
+                "images": _images(spec, data), "advisories": advisories,
                 "content_sha256": contents, "timings": clock.record()}
+            if references:
+                manifest["reference_board"] = references
             (packet / "manifest.json").write_text(
                 json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8",
                 newline="\n")
@@ -418,7 +461,7 @@ def critique_review(build: str, critique_path: Path, packet: Path | None = None,
                     when: str | None = None) -> dict:
     """Bind an independent critique to a prepared item packet, as
     `forge.review_flow.critique_review` does for an entity. The critique is advice."""
-    from .review_critique import _critique_name, _validate_critique, critiques
+    from .review_critique import CRITIQUE_SCHEMA, _critique_name, _validate_critique, critiques
 
     spec = _spec(build)
     raw = json.loads(Path(critique_path).read_text(encoding="utf-8"))
@@ -428,7 +471,7 @@ def critique_review(build: str, critique_path: Path, packet: Path | None = None,
     packet, manifest, prepared, _ = _prepared(build, spec, packet)
     critique = _validate_critique(raw, packet, prepared, manifest)
     when = when or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    record = {"schema": 2, **critique, "build": build, "review_key": manifest["key"],
+    record = {"schema": CRITIQUE_SCHEMA, **critique, "build": build, "review_key": manifest["key"],
               "manifest_sha256": digest(packet / "manifest.json"),
               "source_sha256": manifest["source_sha256"],
               "critique_sha256": digest(Path(critique_path)), "recorded_at": when}

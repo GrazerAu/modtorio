@@ -31,21 +31,45 @@ Use solid masonry forms with mapped brick textures and bump/normal relief.
 Individual bricks are optional when requested or needed for an exposed outline.
 Building size alone does not justify modelling every brick.
 
-**Round or curved plan.** A drum, tower, well or curved wall is one revolved
-solid, dense enough for the relief (about 0.01 between vertices), shaded
-smooth. One coursing pattern, built from position in any node tree, gives
-each point its block: the angle round the axis times the course's block count,
-each course set round by half a block plus a random share, block lengths varied
-by a smooth wave of a whole number of periods so the pattern closes on itself;
-the course from height. It returns a random per block and the distance to the
-nearest joint in tiles. A Geometry Nodes modifier offsets each point along its
-normal by that pattern: the block proud of its joints, eased over the arris,
-its own offset and tilt, the arrises chipped in patches. The material reads the
-same pattern for the tone per block, the joints in shadow, a lit top arris and
-a joint bump over its own. A coping is a revolved ring with rounded arrises
-and its slabs from the same pattern, one course. No shared helper yet: the
-first such build's functions move into a shared module when the owner accepts
-it.
+**Round, curved, or compound plans.** Default to solid masonry with mapped
+brick/stone textures and bump/normal relief; add geometric relief only where
+the silhouette needs it. Defer to a project's own approved brickwork helper
+when one exists (for example, `_shared/brickwork.py`).
+
+- **One course gauge per building.** Pick one `(brick_length, course_height,
+  mortar_width)` gauge and snap adjoining wall heights and arch springlines to
+  exact integer multiples of `course_height`, so bed joints align across drums,
+  tunnels, flues, and chimneys.
+- **Non-circular curves and barrel vaults.** Parameterise by physical arc
+  length in tile units, never by polar angle (which stretches straight runs and
+  compresses corners). On a barrel-vault tunnel, run cross-section UVs
+  continuously from side wall over the vault to avoid a springline seam.
+- **Tapering domes.** Never decrement integer brick counts by 1 every course
+  (`N -> N - 1`) with a rear seam: half a turn opposite the seam, the `0.5`
+  phase drift cancels the running-bond stagger right on the camera-facing front.
+  Group courses into multi-row zones of constant even `N` (keeping a locked 50%
+  bond inside each zone) separated by single half-width header-brick courses to
+  absorb the taper. For fired brick keep an exact 50% running bond; reserve
+  random per-course phase shifts and block-length waves for irregular stone.
+- **Geometric relief options.** When real surface depth is needed on a curve:
+  (a) a smooth revolved/swept solid with Geometry Nodes normal displacement
+  (coarsened to ~`0.03` tile / ~1 shipped px rather than `0.01`, which inflates
+  a 3×3 kiln past 200k triangles), or (b) Blender 5.2 Simple Adaptive
+  Subdivision (`use_adaptive_subdivision=True`, `adaptive_space="OBJECT"`,
+  `levels=0`) with Cycles material displacement (`displacement_method="BOTH"`)
+  gated by a vertex `disp_mask` attribute (`0` on `Z=0` and sharp corner
+  chamfers so corners never pinch). **Warning:** Forge geometry gates
+  (`clearance`, `holdout-ties`, `shadow-reach`, `construction`, `clean-source`)
+  and `scene_audit` read only the undisplaced depsgraph cage, so leave margin
+  for render-time displacement next to moving or held-out parts.
+- **Openings, sills, and coping.** On a wall pier narrower than `2 * brick_length`,
+  use one framing system (one integral arch ring, or one contrasting stone/iron
+  frame)—never stack inner and outer arches or double quoin columns. Build
+  brick coping at full course thickness seated in a recessed dark mortar bed,
+  or use a contrasting dressed stone or metal cap; never place a thin unbroken
+  brick-coloured slab as a threshold sill. No shared curved-wall helper exists
+  yet: the first accepted non-project build's functions move into a shared
+  module when the owner promotes them.
 
 ## Optional geometric-block helpers
 

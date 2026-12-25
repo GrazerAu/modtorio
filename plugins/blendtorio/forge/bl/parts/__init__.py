@@ -26,7 +26,7 @@ not a guess about who will want it. Skipping it shipped four independent rope
 coils, one of them a single smooth loop that reads as a hoop. The measurement is
 in `docs/history/asset-library-parts-masonry.md`.
 
-Catalogue and conventions: `skills/forge/references/model-workflow.md`.
+Catalogue and conventions: `skills/forge-model/SKILL.md`.
 
 **Nothing is imported eagerly here**, and that is deliberate. `masonry`'s
 coursing arithmetic is pure Python so `tests/test_masonry.py` can check it in

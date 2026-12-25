@@ -194,6 +194,17 @@ def source_yaw(view: View) -> float:
     return view.yaw_deg if view.source_yaw_deg is None else view.source_yaw_deg
 
 
+def same_source(views) -> list[tuple[View, ...]]:
+    """`views` grouped where the prepared source scene is one and the same: variant, yaw and plane
+    alignment all equal. Each keeps its own `yaw_deg`, which turns the footprint, not the source."""
+    groups: dict[tuple, list[View]] = {}
+    for view in views:
+        key = (view.source_variant, source_yaw(view), tuple(view.source_plane_scale),
+               tuple(view.source_plane_offset))
+        groups.setdefault(key, []).append(view)
+    return [tuple(group) for group in groups.values()]
+
+
 def source_plane_affine(view: View) -> tuple[tuple[float, float, float], ...]:
     """Homogeneous source-XY affine, before the view's source yaw."""
     sx, sy = view.source_plane_scale
