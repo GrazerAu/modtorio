@@ -30,7 +30,11 @@ reported in the result and never raised.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime
+import errno
+import time
+import uuid
 import hashlib
 import json
 import os
@@ -292,6 +296,11 @@ def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, r
             folder = Path(preview["folder"])
             for name in (INGAME, *preview["files"]):
                 shutil.copyfile(folder / name, temporary / name)
+            copied = json.loads((temporary / INGAME).read_text(encoding="utf8"))
+            if ({**copied, "folder": str(folder)} != preview or
+                    any(digest(temporary / name) != value for name, value in preview["files"].items()) or
+                    digest(temporary / "manifest.json") != preview["manifest_digest"]):
+                raise ValueError("capture changed during acceptance")
         (temporary / record_name).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
@@ -505,6 +514,65 @@ def _spec(build: str):
     return module.ITEM if _item_build(build) else module.SPEC
 
 
+@contextmanager
+def _capture_lock(asset, kind):
+    """One writer per asset and stage. Capture may take payload, never the reverse."""
+    from .session import _lock
+    path = paths.out_dir(asset) / f".{kind}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    notice = 0
+    with path.open("a+b") as fh:
+        while True:
+            try:
+                _lock(fh)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                if time.monotonic() >= notice:
+                    print(f"[forge] waiting for {asset} {kind}", file=sys.stderr, flush=True)
+                    notice = time.monotonic() + 45
+                time.sleep(.25)
+        try:
+            yield
+        finally:
+            _lock(fh, release=True)
+
+
+def _archive(folder):
+    if folder.exists():
+        history = folder.parent.parent / "capture-history"
+        history.mkdir(exist_ok=True)
+        folder.rename(history / f"{folder.name}-{uuid.uuid4().hex[:12]}")
+
+
+def _runtime_inputs(build, mode, recipe):
+    tools = _ingame_tools()
+    project = _registered_project(build)
+    if not tools or (not project and mode == "consumer"):
+        raise ValueError(f"mode {mode} needs the workspace's in-game tools and project")
+    return tools.game.inputs(project, mode, recipe)
+
+
+def _inputs(build, packet, mode, recipe):
+    if _item_build(build):
+        from .item_review import target_identity
+    else:
+        from .review_gate import target_identity
+    if mode == "blender":
+        runtime = [(name, digest(packet / name)) for name in ("board.png", "game.png", "detail.png")
+                   if (packet / name).is_file()]
+    else:
+        runtime = _runtime_inputs(build, mode, recipe)
+    identity = [mode, recipe, runtime, target_identity(build, _spec(build)), digest(packet / "manifest.json")]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def _seal(record):
+    content = {k: v for k, v in record.items() if k != "receipt_sha256"}
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
 def captured(spec_id: str, manifest: dict) -> dict | None:
     """The capture whose `ingame.json` names this packet's review key and candidate digest and
     whose previews still hold the bytes it records, with its `folder`; None when there is none."""
@@ -519,18 +587,32 @@ def captured(spec_id: str, manifest: dict) -> dict | None:
     if not isinstance(record, dict):
         return None
     files = record.get("files")
-    if (record.get("review_key") != key or record.get("candidate_digest") != manifest.get("source_sha256")
+    if (record.get("schema") != 2 or record.get("receipt_sha256") != _seal(record)
+            or record.get("mode") not in CAPTURE_MODES or not record.get("input_sha256")
+            or record.get("review_key") != key or record.get("candidate_digest") != manifest.get("source_sha256")
             or not isinstance(files, dict) or not any(name.startswith("preview-day.") for name in files)
             or any(name not in PREVIEWS or not (folder / name).is_file()
                    or digest(folder / name) != sha for name, sha in files.items())):
         return None
+    if record["mode"] != "blender":
+        proof = record.get("proof")
+        if (not isinstance(proof, dict) or not proof.get("staged_sha256") or not proof.get("frame_digests")
+                or not record.get("sheet_digests") or not isinstance(record.get("night_required"), bool)
+                or (record["night_required"] and not any(n.startswith("preview-night.") for n in files))):
+            return None
     return {**record, "folder": str(folder)}
 
 
 def ensure_preview(build: str, packet: Path, manifest: dict, spec_id: str) -> dict:
     """The packet's capture (`captured`), capturing it first in the mode the build takes
     (`capture_preview`) when there is none."""
-    return captured(spec_id, manifest) or capture_preview(build, packet)
+    with _capture_lock(spec_id, "capture"):
+        found = captured(spec_id, manifest)
+        if found and found["manifest_digest"] == digest(packet / "manifest.json"):
+            if found.get("input_sha256") == _inputs(build, packet, found["mode"], found.get("recipe")):
+                return found
+            raise ValueError("preview inputs changed, capture and review the preview again")
+    return capture_preview(build, packet)
 
 
 def _capture_packet(build: str, spec, packet: Path | None) -> tuple[Path, dict]:
@@ -663,6 +745,8 @@ def _ingame_preview(build: str, spec, packet: Path, target: Path, work: Path, mo
             try:
                 run = tools.loop.run(args)
             except tools.loop.NotCrafter:
+                if recipe:
+                    raise ValueError("a non-crafter cannot verify the requested recipe")
                 daytimes = "0,0.5" if night else "0"
                 argv = [spec.entity_id, "--project", project, "--out", str(work / "batch"),
                         "--payload", str(work / "payload"), "--states", "working",
@@ -677,6 +761,7 @@ def _ingame_preview(build: str, spec, packet: Path, target: Path, work: Path, mo
     except SystemExit as exc:  # the in-game tools stop with SystemExit; a capture is an error
         raise RuntimeError(f"in-game capture ({mode}) failed: {exc}") from exc
     return {"sheets": {row["path"]: row["sha256"] for row in payload["files"]},
+            "capture_proof": setup["capture_proof"], "night": night,
             "runtime_commit": setup.get("revision"), "engine_version": setup.get("engine_version")}
 
 
@@ -690,11 +775,13 @@ def capture_preview(build: str, packet: Path | None = None, *, mode: str | None 
     whole, so a failed capture leaves the last one; its in-game work folder stays beside it for
     diagnosis and is removed after a capture succeeds."""
     spec = _spec(build)
+    with _capture_lock(spec.id, "capture"):
+        return _capture(build, spec, packet, mode, recipe, force)
+
+
+def _capture(build, spec, packet, mode, recipe, force):
     packet, manifest = _capture_packet(build, spec, packet)
     folder = capture_folder(spec.id, manifest["key"])
-    found = None if force else captured(spec.id, manifest)
-    if found is not None and mode in (None, found.get("mode")):
-        return found
     mode = mode or capture_mode(build)
     if mode not in CAPTURE_MODES:
         raise ValueError(f"capture mode must be one of {list(CAPTURE_MODES)}")
@@ -705,9 +792,15 @@ def capture_preview(build: str, packet: Path | None = None, *, mode: str | None 
     previous = folder.with_name(folder.name + ".prev")
     if previous.exists() and not folder.exists():
         previous.rename(folder)  # a swap stopped between its renames: the last capture is back
+    if recipe and mode != "consumer":
+        raise ValueError("only a consumer capture can select a recipe")
+    identity = _inputs(build, packet, mode, recipe)
+    found = None if force else captured(spec.id, manifest)
+    if (found and found["manifest_digest"] == digest(packet / "manifest.json") and found["input_sha256"] == identity
+            and (found["mode"], found.get("recipe")) == (mode, recipe)):
+        return found
     for stale in (staged, work, previous):
-        if stale.exists():
-            shutil.rmtree(stale)
+        _archive(stale)
     staged.mkdir(parents=True)
     try:
         made = (_blender_preview(packet, staged) if mode == "blender"
@@ -715,7 +808,15 @@ def capture_preview(build: str, packet: Path | None = None, *, mode: str | None 
         files = {name: digest(staged / name) for name in PREVIEWS if (staged / name).is_file()}
         if not any(name.startswith("preview-day.") for name in files):
             raise RuntimeError(f"the {mode} capture wrote no preview-day")
-        record = {"schema": 1, "build": build, "review_key": manifest["key"],
+        if made.get("night") and not any(name.startswith("preview-night.") for name in files):
+            raise RuntimeError("missing night preview")
+        proof = made.get("capture_proof") or {}
+        if mode != "blender" and not (proof.get("frame_digests") and proof.get("staged_sha256") and made.get("sheets")):
+            raise RuntimeError("missing verified capture evidence")
+        if _inputs(build, packet, mode, recipe) != identity or sha256(packet / "source.blend") != manifest["source_sha256"]:
+            raise ValueError("capture inputs changed during capture")
+        record = {"schema": 2, "build": build, "review_key": manifest["key"],
+                  "input_sha256": identity, "recipe": recipe, "proof": made.get("capture_proof"),
                   "manifest_digest": digest(packet / "manifest.json"),
                   "candidate_digest": manifest["source_sha256"],
                   "sheet_digests": made.get("sheets", {}), "mode": mode,
@@ -723,6 +824,8 @@ def capture_preview(build: str, packet: Path | None = None, *, mode: str | None 
                   "engine_version": made.get("engine_version"), "files": files,
                   "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                   "notes": made.get("notes", [])}
+        record["night_required"] = bool(made.get("night"))
+        record["receipt_sha256"] = _seal(record)
         (staged / INGAME).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
                                      encoding="utf-8", newline="\n")
         # The last capture moves aside before the new one moves in, and comes back if that fails.
@@ -736,9 +839,11 @@ def capture_preview(build: str, packet: Path | None = None, *, mode: str | None 
                 previous.rename(folder)
             raise
     except BaseException:
-        shutil.rmtree(staged, ignore_errors=True)
+        if staged.exists():
+            # A failed swap may itself be a rename failure. Keep diagnostic work.
+            shutil.rmtree(staged, ignore_errors=True)
         raise
-    shutil.rmtree(previous, ignore_errors=True)
+    _archive(previous)
     shutil.rmtree(work, ignore_errors=True)
     return {**record, "folder": str(folder)}
 
