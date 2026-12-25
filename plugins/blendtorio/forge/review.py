@@ -45,44 +45,70 @@ def _stop(proc):
 
 def _watched(argv, cwd, stall, timeout):
     """Admission happens before the explicit execution deadline starts."""
-    with workers.launch(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        env={**os.environ, "PYTHONUNBUFFERED": "1"}) as proc:
-        return _monitor(proc, stall, timeout)
-
-
-def _monitor(proc, stall, timeout=None):
-    deadline = None if timeout is None else time.monotonic() + timeout
-    watch = watchdog.Watch(proc, stall)
+    # A pipe without a reader can block a renderer. Reserve both readers before
+    # admission, and wake them even when admission or process creation fails.
+    ready = threading.Event()
     printed = ([], [])
+    readers = []
+    proc = watch = None
 
-    def drain(stream, into):
-        while chunk := stream.read1(65536):
-            into.append(chunk)
-            watch.output(chunk)
+    def drain(index):
+        ready.wait()
+        if proc is None:
+            return
+        stream = (proc.stdout, proc.stderr)[index]
+        observer = watch
+        while True:
+            chunk = stream.read1(65536)
+            if chunk:
+                printed[index].append(chunk)
+            if observer is not None:
+                try:
+                    observer.output(chunk, index, eof=not chunk)
+                except Exception as exc:
+                    observer = None
+                    watchdog.emit(f"stream {index} observation unavailable: {exc}")
+            if not chunk:
+                return
 
-    readers = [threading.Thread(target=drain, args=pair, daemon=True)
-               for pair in zip((proc.stdout, proc.stderr), printed)]
     try:
-        for reader in readers:
-            reader.start()
-        while proc.poll() is None:
-            watch.tick()
-            left = 1.0 if deadline is None else deadline - time.monotonic()
-            if left <= 0:
-                break
+        for index in range(2):
             try:
-                proc.wait(min(1.0, left))
-            except subprocess.TimeoutExpired:
-                pass
-        code = proc.poll()
-        if code is None:
-            _stop(proc)
-    except (KeyboardInterrupt, SystemExit):
-        if proc.poll() is None:
-            _stop(proc)
-        raise
-    for reader in readers:
-        reader.join(30)
+                reader = threading.Thread(target=drain, args=(index,), daemon=True)
+                reader.start()
+            except Exception as exc:
+                raise OSError(f"could not start output reader before launch: {exc}") from exc
+            readers.append(reader)
+        with workers.launch(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env={**os.environ, "PYTHONUNBUFFERED": "1"}) as proc:
+            try:
+                deadline = None if timeout is None else time.monotonic() + timeout
+                try:
+                    watch = watchdog.Watch(proc, stall)
+                except Exception as exc:
+                    watchdog.emit(f"observation unavailable: {exc}")
+                ready.set()
+                while proc.poll() is None:
+                    if watch is not None:
+                        watch.tick()
+                    left = 1.0 if deadline is None else deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    try:
+                        proc.wait(min(1.0, left))
+                    except subprocess.TimeoutExpired:
+                        pass
+                code = proc.poll()
+                if code is None:
+                    _stop(proc)
+            except (KeyboardInterrupt, SystemExit):
+                if proc.poll() is None:
+                    _stop(proc)
+                raise
+    finally:
+        ready.set()
+        for reader in readers:
+            reader.join(30)
     text = "".join(b"".join(part).decode(locale.getpreferredencoding(False), "replace") for part in printed)
     return code, text.replace("\r\n", "\n")
 

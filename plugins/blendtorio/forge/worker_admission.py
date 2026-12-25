@@ -222,8 +222,9 @@ def _discard(path):
 
 def _note(text):
     try:
-        print("[forge] workers: " + text, file=sys.stderr, flush=True)
-    except OSError:
+        sys.stderr.write(f"[forge] workers: {text}\n")
+        sys.stderr.flush()
+    except (OSError, ValueError, AttributeError):
         pass
 
 

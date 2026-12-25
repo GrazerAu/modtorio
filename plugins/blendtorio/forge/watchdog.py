@@ -1,4 +1,5 @@
 """Read-only progress observations for one child. Nothing here can stop the child."""
+from collections import deque
 from contextlib import contextmanager
 import ctypes as ct
 import os
@@ -9,6 +10,8 @@ import time
 
 SAMPLE = 30
 WARN = 600
+LINE_LIMIT = 8192
+WAIT_TTL = 95  # Two 45 s refresh intervals plus scheduling slack.
 STATE = "FORGE_WORKER_STATE"
 PREFIX = "[forge] watch:"
 # Progress tokens, never elapsed/remaining times or queue heartbeat counters.
@@ -35,8 +38,9 @@ def counters(proc):
 
 def emit(text):
     try:
-        print(PREFIX, text, file=sys.stderr, flush=True)
-    except (OSError, ValueError):
+        sys.stderr.write(f"{PREFIX} {text}\n")
+        sys.stderr.flush()
+    except (OSError, ValueError, AttributeError):
         pass
 
 
@@ -47,30 +51,61 @@ class Watch:
         self.prev = counters(proc)
         self.busy = self.unknown = float("-inf")
         self.warned = ""
-        self.wait = self.event = self.step = ""
+        self.wait = self.event = ""
+        self.wait_until = 0
+        self.partial = [b"", b""]
+        self.steps = deque(maxlen=32)
         self.nested = 0
         self.lock = threading.Lock()
-        self.output_stamp = None
+        self.output_stamp = self._stamp()
         self.detail = "starting"
 
-    def output(self, block):
-        """Read only the tail of a chunk. Leave the caller's output bytes intact."""
+    def _stamp(self):
+        target = getattr(self.proc, "_forge_output", None)
+        if target:
+            try:
+                return target.stat().st_mtime_ns
+            except FileNotFoundError:
+                return "missing"
+            except OSError:
+                pass
+        return None
+
+    def output(self, block, stream=0, *, eof=False):
+        """Observe whole lines only. A discarded line stays discarded until CR, LF or EOF."""
         with self.lock:
-            for line in block[-8192:].decode("utf-8", "replace").splitlines():
-                if line.startswith(PREFIX) or (line.startswith("[forge] workers:") and "position " in line):
-                    # A nested controller reports its own wait and activity.
-                    self.nested = time.monotonic() + 95
-                    emit(line.removeprefix(PREFIX).strip())
-                    continue
-                if "waiting for pid " in line and "queue" in line:
-                    self.nested = time.monotonic() + 95
-                    continue
-                matches = _STEP.findall(line)
-                if matches:
-                    token = " ".join(matches)
-                    if token != self.step:
-                        self.step = token
-                        self.progress(time.monotonic(), token[:100])
+            parts = block.replace(b"\r", b"\n").split(b"\n")
+            for i, part in enumerate(parts):
+                pending = self.partial[stream]
+                if pending is not None:
+                    pending = pending + part if len(pending) + len(part) <= LINE_LIMIT else None
+                if not eof and i == len(parts) - 1:
+                    self.partial[stream] = pending
+                else:
+                    self.partial[stream] = b""
+                    if pending:
+                        self._line(pending.decode("utf-8", "replace"))
+
+    def _line(self, line):
+        now = time.monotonic()
+        if line.startswith(PREFIX):
+            text = line[len(PREFIX):].strip()
+            if text:
+                self.nested = now + WAIT_TTL
+                emit(text)
+            return
+        if line.startswith("[forge] workers:"):
+            if "position " in line or line.startswith("[forge] workers: WARNING "):
+                self.nested = now + WAIT_TTL
+                emit(line)
+            return
+        if "waiting for pid " in line and "queue" in line:
+            self.nested = now + WAIT_TTL
+            return
+        token = " ".join(_STEP.findall(line))
+        if token and token not in self.steps:
+            self.steps.append(token)
+            self.progress(now, token[:100])
 
     def progress(self, now, detail):
         self.last, self.detail = now, detail
@@ -91,6 +126,7 @@ class Watch:
         phase = message.partition("|")[2]
         if phase.startswith("waiting "):
             self.wait = phase
+            self.wait_until = now + WAIT_TTL
         elif phase:
             self.wait = ""
             self.progress(now, phase)
@@ -108,16 +144,13 @@ class Watch:
         with self.lock:
             self.sample = now
             self.read_event(now)
-            target = getattr(self.proc, "_forge_output", None)
-            if target:
-                try:
-                    stamp = target.stat().st_mtime_ns
-                except OSError:
-                    pass
-                else:
-                    if self.output_stamp is not None and stamp != self.output_stamp:
-                        self.progress(now, "output changed")
-                    self.output_stamp = stamp
+            if self.wait and now >= self.wait_until:
+                self.wait = ""
+            stamp = self._stamp()
+            if stamp is not None:
+                if stamp != "missing" and self.output_stamp is not None and stamp != self.output_stamp:
+                    self.progress(now, "output changed")
+                self.output_stamp = stamp
             current, before = counters(self.proc), self.prev
             self.prev = current
             if self.wait or now < self.nested:
@@ -149,22 +182,24 @@ class Watch:
 @contextmanager
 def background(proc):
     """Observe communicate() without competing for its pipes or changing timeout semantics."""
-    stop = threading.Event()
-
     def observe():
-        watch = Watch(proc)
-        while not stop.wait(SAMPLE) and proc.poll() is None:
-            watch.tick()
+        try:
+            watch = Watch(proc)
+            while not stop.wait(SAMPLE) and proc.poll() is None:
+                watch.tick()
+        except Exception as exc:
+            emit(f"observation unavailable: {exc}")
 
     try:
+        stop = threading.Event()
         thread = threading.Thread(target=observe, daemon=True)
         thread.start()
-    except RuntimeError as exc:
+    except Exception as exc:
         emit(f"observation unavailable: {exc}")
         thread = None
     try:
         yield
     finally:
-        stop.set()
         if thread is not None:
+            stop.set()
             thread.join(1)

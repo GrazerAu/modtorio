@@ -123,7 +123,7 @@ def _print_summary(results: list[gates.Result]) -> None:
     A worker running a profile wants the verdict and where to read the output, not
     the output itself -- which is already on disk at `log_path` and is the part
     that floods a context window. An N/A line carries its reason in place of a log, and a gate
-    stopped for printing nothing says so after its log, since its build was never judged.
+    interrupted before a verdict shows the reason after its log.
     """
     words = (gates.PASS, gates.ACCEPTED_EXPERT, gates.FAIL, "ADVISORY", SUMMARY_SKIPPED,
              gates.INAPPLICABLE)
@@ -132,8 +132,10 @@ def _print_summary(results: list[gates.Result]) -> None:
         verdict = _summary_verdict(res)
         counts[verdict] += 1
         where = res.detail if verdict == gates.INAPPLICABLE else res.log_path or "-"
-        stalled = " (stalled, not judged)" if res.detail == "stalled" else ""
-        print(f"{verdict} {res.gate.key} {where}{stalled}")
+        reason = {"stalled": "stalled", "execution_timeout": "execution deadline",
+                  "admission_timeout": "admission deadline", "admission_impossible": "insufficient capacity"}.get(res.detail)
+        suffix = f" ({reason}, not judged)" if reason else ""
+        print(f"{verdict} {res.gate.key} {where}{suffix}")
     print(f"TOTAL {len(results)} gate(s): {counts[gates.PASS]} pass, "
           f"{counts[gates.ACCEPTED_EXPERT]} accepted-expert, "
           f"{counts[gates.FAIL]} fail, {counts['ADVISORY']} advisory, "
