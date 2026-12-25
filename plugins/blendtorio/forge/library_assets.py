@@ -323,7 +323,7 @@ def _blender_exe() -> str:
     return blender()
 
 
-def run_blender(op: str, job: dict, *, timeout: float = 3600.0) -> dict:
+def run_blender(op: str, job: dict, *, timeout: float | None = None) -> dict:
     """Run `op` (`blender_main`) in a headless factory-startup Blender and return its result.
     Raises `LibraryError` with Blender's output when it fails."""
     with tempfile.TemporaryDirectory(prefix="forge-library-") as scratch:

@@ -13,7 +13,7 @@ import time
 import traceback
 import uuid
 
-from . import paths, worker_admission as workers
+from . import paths, watchdog, worker_admission as workers
 from .hashing import file_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,14 +28,12 @@ class CommandResult:
     def to_dict(self):
         return asdict(self)
 
-STALL_SECONDS = 600
-"""How long a command may print nothing before it is stopped. There is no limit on its whole time:
-the GPU queue prints every minute while it waits, and a render prints every frame. A healthy
-collision sweep has gone five minutes without a line on a busy PC."""
+STALL_SECONDS = watchdog.WARN
+"""Warn after this long without progress. Only explicit cancellation or a deadline stops work."""
+
 
 def _stop(proc):
-    """End `proc`, and on Windows everything it started, so a stalled Blender leaves the GPU queue.
-    One stuck in the graphics driver may outlive this; the caller goes on without it."""
+    """On explicit cancellation or timeout, include the controller's Windows descendants."""
     try:
         if sys.platform == "win32":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
@@ -45,22 +43,22 @@ def _stop(proc):
     except subprocess.TimeoutExpired:
         pass
 
-def _watched(argv, cwd, stall):
-    """Run `argv` until it ends or prints nothing for `stall` seconds: (exit code, or None when it
-    was stopped, and its output, stdout first)."""
+def _watched(argv, cwd, stall, timeout):
+    """Admission happens before the explicit execution deadline starts."""
     with workers.launch(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                         env={**os.environ, "PYTHONUNBUFFERED": "1"}) as proc:
-        return _monitor(proc, stall)
+        return _monitor(proc, stall, timeout)
 
 
-def _monitor(proc, stall):
-    heard = [time.monotonic()]
+def _monitor(proc, stall, timeout=None):
+    deadline = None if timeout is None else time.monotonic() + timeout
+    watch = watchdog.Watch(proc, stall)
     printed = ([], [])
 
     def drain(stream, into):
         while chunk := stream.read1(65536):
             into.append(chunk)
-            heard[0] = time.monotonic()
+            watch.output(chunk)
 
     readers = [threading.Thread(target=drain, args=pair, daemon=True)
                for pair in zip((proc.stdout, proc.stderr), printed)]
@@ -68,37 +66,43 @@ def _monitor(proc, stall):
         for reader in readers:
             reader.start()
         while proc.poll() is None:
-            quiet = time.monotonic() - heard[0]
-            if quiet >= stall:
+            watch.tick()
+            left = 1.0 if deadline is None else deadline - time.monotonic()
+            if left <= 0:
                 break
             try:
-                proc.wait(min(1.0, stall - quiet))
+                proc.wait(min(1.0, left))
             except subprocess.TimeoutExpired:
                 pass
         code = proc.poll()
-    finally:
+        if code is None:
+            _stop(proc)
+    except (KeyboardInterrupt, SystemExit):
         if proc.poll() is None:
             _stop(proc)
+        raise
     for reader in readers:
         reader.join(30)
     text = "".join(b"".join(part).decode(locale.getpreferredencoding(False), "replace") for part in printed)
     return code, text.replace("\r\n", "\n")
 
-def run_command(argv, *, cwd=ROOT, stall=STALL_SECONDS, log_dir=None):
+def run_command(argv, *, cwd=ROOT, stall=STALL_SECONDS, log_dir=None, timeout=None):
     directory = Path(log_dir or paths.logs_dir())
     directory.mkdir(parents=True, exist_ok=True)
     log = directory / (uuid.uuid4().hex + ".log")
     start = time.monotonic()
     rc = None
     try:
-        rc, output = _watched(argv, cwd, stall)
-        status = "stalled" if rc is None else "success" if rc == 0 else "nonzero_exit"
-        if rc == workers.AdmissionTimeout.exit_code and '"outcome": "admission_timeout"' in output:
-            status = "admission_timeout"
+        rc, output = _watched(argv, cwd, stall, timeout)
+        status = "execution_timeout" if rc is None else "success" if rc == 0 else "nonzero_exit"
+        if rc == workers.AdmissionTimeout.exit_code:
+            for outcome in ("admission_timeout", "admission_impossible"):
+                if f'"outcome": "{outcome}"' in output:
+                    status = outcome
         if rc is None:
-            output += f"\n[forge] stopped: it printed nothing for {stall:g} s\n"
+            output += f"\n[forge] stopped at explicit execution deadline ({timeout:g} s)\n"
     except workers.AdmissionTimeout as exc:
-        status = "admission_timeout"
+        status = exc.outcome
         output = str(exc)
     except OSError as exc:
         status = "launch_denied" if isinstance(exc, PermissionError) else "launch_error"

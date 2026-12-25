@@ -35,7 +35,11 @@ DO NOT APPLY
 4. Colour the emission by heat: linear (0.22, 0.006, 0.001) when nearly cold, (0.95, 0.085, 0.006)
    at 0.45, (1.0, 0.235, 0.022) at 0.72 and (1.0, 0.52, 0.115) at 1, with strength from 0 to 2.1.
    Let edges and patches of skin go dark first, and darken the base colour under the glow.
-5. Finish the cooling where the player can see it, so both hot and cold metal show at once.
+5. Set the cooling by what the player sees, not by the wheel. Measure where a housing takes the metal
+   out of view, and let it fall through orange to red by then and go dark only behind the housing. The
+   furnace's bars leave view about 75° past the top and cool from 23° to 125°. Metal that goes dark in
+   the open looks as if it vanished, most of all in a dark iron mould.
+6. Where metal must lie cold in view, make it clearly lighter or brighter than what it lies in.
 
 REUSABLE IMPL
 : none
@@ -57,7 +61,8 @@ EXCEPTIONS
 VERIFY
 : Follow the middle of the glow in the piece's own frame over the whole loop: it moves less than a
   tenth of the piece's length (the furnace's went from 0.35 to 0.08 in its front view). The largest
-  change between two frames, the loop's end included, stays under twice the usual one.
+  change between two frames, the loop's end included, stays under twice the usual one. Once a
+  housing covers a quarter of a piece, it still shows at least half the glow of a fresh one.
 
 PROMOTE
 : To `canonical`, with a material helper, when a second building ships cooling metal.

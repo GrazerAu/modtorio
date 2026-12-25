@@ -202,6 +202,7 @@ entries = [
     "forge/bl/camera_read.py",
     "forge/bl/gpu_queue.py",
     "forge/worker_admission.py",
+    "forge/watchdog.py",
     "blender_scripts/startup/forge_gpu_queue.py",
     "scripts/queue_widget.ps1",
     "scripts/queue_widget/*.cs",

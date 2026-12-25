@@ -105,6 +105,7 @@ import atexit
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
+import itertools
 import os
 from pathlib import Path
 import random
@@ -136,7 +137,7 @@ CPU_SAMPLE_SECONDS = 0.2
 # the device for the life of the process.
 CPU_STEADY_READINGS = 5
 POLL_SECONDS = 0.05
-NOTE_SECONDS = 60.0
+NOTE_SECONDS = 45.0
 TAG = "_forge_gpu_queue"
 HISTORY = "history.jsonl"
 PROGRESS = "progress"
@@ -146,6 +147,35 @@ STALE_PROGRESS_SECONDS = 86400.0
 HISTORY_MAX_BYTES = 1_000_000
 
 _TICKET = re.compile(r"^(\d+)-(\d+)-([0-9a-f]+)\.ticket$")
+
+
+_events = itertools.count()
+_last_sample = None
+
+
+def _stats(*args):
+    """Only explicit sample numbers are milestones, not elapsed time in a stats string."""
+    global _last_sample
+    for text in args:
+        if isinstance(text, str):
+            match = re.search(r"\bSample\s+(\d+)(?:\s*/\s*\d+)?", text, re.I)
+            if match:
+                now = time.monotonic()
+                sample = int(match.group(1))
+                if _last_sample is None or (sample != _last_sample[0] and now - _last_sample[1] >= 5):
+                    _last_sample = (sample, now)
+                    _signal(f"sample {sample}")
+
+
+def _signal(phase):
+    """Only a managed child reports to its own controller. Never change a scene."""
+    target = os.getenv("FORGE_WORKER_STATE")
+    if not target or not os.getenv("FORGE_WORKER_REQUEST"):
+        return
+    try:
+        Path(target).write_text(f"{next(_events)}|{phase}", encoding="utf-8")
+    except OSError:
+        pass  # Diagnostics must never interfere with rendering or ticket release.
 
 
 def _log(message: str) -> None:
@@ -495,11 +525,13 @@ class GpuQueue:
                     self._drop()
                     return now - started
                 if not waiting:
+                    _signal("waiting CPU ticket" if self.root == cpu_dir() else "waiting GPU ticket")
                     self.log(f"waiting for pid {holders} ({len(ahead)} ahead)")
                     waiting = True
                     if before_wait is not None:
                         before_wait()
                 elif now >= note_at:
+                    _signal("waiting CPU ticket" if self.root == cpu_dir() else "waiting GPU ticket")
                     self.log(f"still waiting for pid {holders} after {now - started:.0f} s "
                              f"({len(ahead)} ahead)")
                     note_at += self.note_every
@@ -507,6 +539,9 @@ class GpuQueue:
         except BaseException:
             self.release()
             raise
+        finally:
+            if waiting:
+                _signal("device wait ended")
 
     def _drop(self) -> None:
         ticket, fd = self.ticket, self._fd
@@ -938,6 +973,7 @@ def _count(kind: str) -> None:
 def _render_post(*args):
     _count("frames")
     _frame_done()
+    _signal("frame completed")
     _render_ended()
 
 
@@ -952,9 +988,11 @@ def _render_complete(*args):
 
 def _bake_pre(*args):
     _enter("bake", _scene(args))
+    _signal("bake started")
 
 
 def _bake_complete(*args):
+    _signal("bake completed")
     _leave("bake")
 
 
@@ -999,6 +1037,11 @@ def install(either: bool = False, cpu: bool = False) -> bool:
             continue
         hooks.append(handlers.persistent(fn))
         added = True
+    stats = getattr(handlers, "render_stats", None)
+    if (stats is not None and os.getenv("FORGE_WORKER_STATE")
+            and not any(getattr(f, TAG, None) == "render_stats" for f in stats)):
+        setattr(_stats, TAG, "render_stats")
+        stats.append(handlers.persistent(_stats))
     if not _exit_registered:
         atexit.register(release_all)
         _exit_registered = True
@@ -1042,8 +1085,11 @@ def hold(scene=None):
 
     key = object()
     entered = bool(getattr(bpy.app, "background", False)) and _enter(key, scene)
+    if entered:
+        _signal("device hold started")
     try:
         yield
     finally:
         if entered:
+            _signal("device hold ended")
             _leave(key)

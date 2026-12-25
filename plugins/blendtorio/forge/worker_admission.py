@@ -19,6 +19,8 @@ import threading
 import time
 import uuid
 
+from . import watchdog
+
 from .bl import gpu_queue as queue
 
 MIB = 1 << 20
@@ -30,12 +32,29 @@ _spawn_lock = threading.Lock()
 class AdmissionTimeout(Exception):
     """A memory wait expired before spawn. Never classify as a child I/O error."""
 
+    outcome = "admission_timeout"
     exit_code = 75
 
     def report(self):
-        print(json.dumps({"outcome": "admission_timeout", "reason": str(self)}),
+        print(json.dumps({"outcome": self.outcome, "reason": str(self)}),
               file=sys.stderr, flush=True)
         return self.exit_code
+
+
+class ImpossibleAdmission(AdmissionTimeout):
+    """Even an idle host cannot supply this much physical RAM."""
+
+    outcome = "admission_impossible"
+
+
+def _deadline(policy):
+    # v1 wrote 1800 into every bootstrap file. Preserve non-default operator limits.
+    explicit = os.environ.get("FORGE_ADMISSION_TIMEOUT_S")
+    if explicit is None:
+        return None if policy.deadline_s == 1800 else policy.deadline_s
+    if not explicit.isdecimal():
+        raise ValueError("FORGE_ADMISSION_TIMEOUT_S must be whole seconds (0 disables)")
+    return int(explicit) or None
 
 
 @dataclass(frozen=True)
@@ -136,12 +155,30 @@ class _Performance(ct.Structure):
                 [(k, ct.c_uint32) for k in ("handles", "processes", "threads")])
 
 
-def memory_mib():
-    """System physical and commit headroom, independent of process limits."""
+def _performance():
     p = _Performance()
     if not ct.windll.psapi.GetPerformanceInfo(ct.byref(p), ct.sizeof(p)) or not p.page:
         raise OSError("GetPerformanceInfo unavailable")
+    return p
+
+
+def memory_mib():
+    """System physical and commit headroom, independent of process limits."""
+    p = _performance()
     return (p.available * p.page // MIB, (p.limit - p.commit) * p.page // MIB)
+
+
+def _check_possible(policy):
+    try:
+        p = _performance()
+    except OSError:
+        return  # missing data is handled by the admission loop
+    # A second worker can always wait for the first one to exit. Commit limit
+    # may grow with the pagefile. Only a single-worker physical minimum is final.
+    need = policy.ram_reserve_mib + policy.ram_worker_mib
+    if p.total and need * MIB > p.total * p.page:
+        raise ImpossibleAdmission(f"requires {need} MiB physical RAM, "
+                                  f"machine has only {p.total * p.page // MIB} MiB")
 
 
 def blocked(policy, count, exclusive, free):
@@ -172,6 +209,7 @@ def _active(directory):
             leases.append(path)
         else:
             _discard(path.with_suffix(".json"))
+            _discard(path.with_suffix(".watch"))
     return leases
 
 
@@ -289,12 +327,20 @@ def _fifo(argv, stage):
         _note(f"nonstandard GPU policy at {root.parent}: enabled={queue.enabled()}, slots={queue.slots()}")
     entry = _Waiting(root / "waiting")
     start = time.monotonic()
+    deadline = _deadline(policy)
+    warned_pressure = False
     pressure_since = None
     next_note = 0
     last_reason = ""
     warned_unmanaged = False
     record = dict(request=uuid.uuid4().hex, parent=os.getpid(), parent_start=_stamp(-1),
                   build=_arg(argv, "--build"), stage=stage or "unknown", submitted=time.time())
+    try:
+        _check_possible(policy)
+    except ImpossibleAdmission as exc:
+        _record(root / "history.jsonl",
+                dict(record, outcome=exc.outcome, reason=str(exc), wait_s=0), append=True)
+        raise
     try:
         me = entry._enqueue()
         file = entry.root / Path(me.name).with_suffix(".json")
@@ -330,20 +376,27 @@ def _fifo(argv, stage):
                 # Bound only a continuous memory/telemetry refusal at the head.
                 if ahead or reason in ("worker capacity", "draining previous worker policy"):
                     pressure_since = None
+                    warned_pressure = False
                 elif pressure_since is None:
                     pressure_since = elapsed
-                elif elapsed - pressure_since >= policy.deadline_s:
+                elif deadline and elapsed - pressure_since >= deadline:
                     pressure = elapsed - pressure_since
                     _record(root / "history.jsonl",
                             dict(record, outcome="admission_timeout", reason=reason,
                                  wait_s=elapsed, pressure_s=pressure), append=True)
                     raise AdmissionTimeout(f"Blender admission timeout: {reason}, "
                                            f"blocked {pressure:.1f}s, total wait {elapsed:.1f}s")
+                if pressure_since is not None and elapsed - pressure_since >= 1800 and not warned_pressure:
+                    warned_pressure = True
+                    _note(f"WARNING FIFO head {record['request']} (pid {os.getpid()}) blocked "
+                          f"for 30 minutes: {reason}. Waiting in order. Cancel this request "
+                          "and resubmit later to defer it.")
                 message = f"{reason}, position {len(ahead)+1}, waited {elapsed:.1f}s"
                 last_reason = reason
                 if elapsed >= next_note:
                     _note(message)
-                    _record(file, dict(record, reason=reason, position=len(ahead)+1))
+                    _record(file, dict(record, reason=reason, position=len(ahead)+1,
+                                       pressure_warning=warned_pressure))
                     next_note = elapsed + NOTE_SECONDS
                 time.sleep(min(1.0, 0.1 + elapsed / 30))
         finally:
@@ -406,6 +459,8 @@ def launch(argv, *, stage=None, executable=None, **options):
     with _fifo(args, stage) as (root, lease, record):
         base = options.get("env")
         options["env"] = {**(os.environ if base is None else base), OWNER: record["request"]}
+        state = lease.with_suffix(".watch")
+        options["env"][watchdog.STATE] = str(state)
         fd = queue._open_ticket(lease)
         try:
             try:
@@ -426,10 +481,15 @@ def launch(argv, *, stage=None, executable=None, **options):
                     out.write(f"{record['wait_s']}\n")
             except OSError as exc:
                 _note(str(exc))
+        proc._forge_state = state
+        target = _arg(args, "--out") or _arg(args, "--output")
+        if target and Path(target).is_absolute():
+            proc._forge_output = Path(target)
         yield proc
     finally:
         if proc.poll() is not None:
             _finish(proc, root, lease, record)
+            _discard(state)
 
 
 def run(argv, *, stage=None, executable=None, **options):
@@ -447,7 +507,7 @@ def run(argv, *, stage=None, executable=None, **options):
         if options.get("stdout") is not None or options.get("stderr") is not None:
             raise ValueError("cannot combine capture_output and explicit output streams")
         options.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    with launch(argv, stage=stage, executable=executable, **options) as proc, proc:
+    with launch(argv, stage=stage, executable=executable, **options) as proc, proc, watchdog.background(proc):
         try:
             out, err = proc.communicate(data, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
