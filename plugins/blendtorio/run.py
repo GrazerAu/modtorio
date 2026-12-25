@@ -97,6 +97,9 @@ def _args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--review-sha256", help="expected candidate bytes for review-render only")
     p.add_argument("--review-frames", default="0", help="output frame indices supplied to saved-scene checks")
     p.add_argument("--loop-frames", default="", help="further output frame indices review-render renders, for the packet's loop.gif")
+    p.add_argument("--review-layers-from", help=argparse.SUPPRESS)
+    p.add_argument("--preview-facings", default="")
+    p.add_argument("--preview-passes", default="")
     p.add_argument("--review-render-only", action="store_true",
                    help="review-render: render the frames without the checks and evidence, "
                         "for a review.json review_variants row the main review render checked")
@@ -224,7 +227,7 @@ def _view_spec(spec, view):
 
 def _production_render(bl_render, mod, spec, outdir: str, *, samples: int,
                        allow_directions: bool, authored_views, view_rows,
-                       clean_scene_fn=clean_scene, runtime_setup=None, frames=None):
+                       clean_scene_fn=clean_scene, runtime_setup=None, frames=None, **preview_scope):
     """Render resolved authored views without losing their source selection.
 
     The low-level renderer still consumes the legacy ``directions`` shape for
@@ -243,7 +246,7 @@ def _production_render(bl_render, mod, spec, outdir: str, *, samples: int,
         views=view_rows if authored_views is not None else None,
         clean_scene=clean_scene_fn,
         **({"runtime_setup": runtime_setup} if runtime_setup is not None else {}),
-        **({"frames": frames} if frames is not None else {}),
+        **({"frames": frames} if frames is not None else {}), **preview_scope,
     )
 
 
@@ -495,6 +498,16 @@ def main() -> None:
     if declared_problems:
         raise SystemExit("[forge] spec rejected:\n  " + "\n  ".join(declared_problems))
     review_frames = render_frames = None
+    preview_scope = {}
+    if a.review_layers_from:
+        if a.stage != "review-render" or a.review_render_only or a.review_form:
+            raise SystemExit("layer replay requires a full review")
+        preview_scope["replay"] = a.review_layers_from
+    if a.preview_facings or a.preview_passes:
+        if a.stage != "review-render" or not a.review_render_only or a.review_form:
+            raise SystemExit("partial layers require a preview render")
+        preview_scope = dict(preview_facings=a.preview_facings.split(",") if a.preview_facings else (),
+                             preview_passes=a.preview_passes.split(",") if a.preview_passes else ())
     if a.stage == "review-render":
         if not a.review_source or not a.review_sha256:
             raise SystemExit("[forge] review-render requires source and digest")
@@ -894,17 +907,19 @@ def main() -> None:
                 bl_render, mod, spec, a.out, samples=a.samples,
                 allow_directions=a.directions, authored_views=authored_views,
                 view_rows=view_rows,
-                runtime_setup=runtime_setup["views"], frames=render_frames,
+                runtime_setup=runtime_setup["views"], frames=render_frames, **preview_scope,
             )
         else:
             bl_render.render(
                 spec, a.out, samples=a.samples, allow_directions=a.directions,
-                runtime_setup=runtime_setup["views"], frames=render_frames,
+                runtime_setup=runtime_setup["views"], frames=render_frames, **preview_scope,
             )
         setup_path = Path(a.out) / spec.id / "render-setup.json"
         setup_path.parent.mkdir(parents=True, exist_ok=True)
         setup_path.write_text(json.dumps(runtime_setup, indent=2, sort_keys=True) + "\n",
                               encoding="utf-8", newline="\n")
+        if a.preview_facings or a.preview_passes:
+            return
         lua_path = os.path.join(a.out, spec.id, "wiring.lua")
         text = wiring(spec) + "\n"
         with open(lua_path, "w", encoding="utf-8") as fh:

@@ -945,12 +945,19 @@ def cmd_diag(args: argparse.Namespace) -> int:
 def cmd_review(args: argparse.Namespace) -> int:
     from forge.review_flow import (ReviewFindings, accept_expert, accept_owner, review,
                                    capture_review, critique_review, preview)
+    fresh, reuse = getattr(args, "fresh", False), getattr(args, "reuse_render", None)
+    if (fresh or reuse) and (not args.source or args.preview or args.form or args.packet):
+        raise SystemExit("--fresh and --reuse-render require a full source review")
     if args.preview and (not args.source or args.packet):
         raise SystemExit("forge review: --preview renders a --source candidate and binds no packet")
     if args.form and (not args.source or args.packet or args.preview):
         raise SystemExit("forge review: --form requires --source and prepares a critique packet")
+    scope = {key: getattr(args, "preview_" + key, None)
+             for key in ("facings", "frames", "passes") if getattr(args, "preview_" + key, None)}
+    if scope and not args.preview:
+        raise SystemExit("review selectors require --preview")
     if args.preview:
-        result = preview(args.build, Path(args.source))
+        result = preview(args.build, Path(args.source), **scope)
         _supplied_table(result.get("supplied_geometry"))
         _fill_table(result.get("footprint_fill"))
         _tree_table(result.get("tree_shape"))
@@ -977,7 +984,8 @@ def cmd_review(args: argparse.Namespace) -> int:
             result = capture_review(args.build, Path(args.capture))
         else:
             result = review(args.build, Path(args.source), form=True) if args.form else review(
-                args.build, Path(args.source))
+                args.build, Path(args.source), **({"fresh": True} if fresh else {}),
+                **({"reuse_render": Path(reuse)} if reuse else {}))
     except ReviewFindings as exc:
         _richness_table(exc.packet)
         _fill_table(_fill_record(exc.packet))
@@ -1451,6 +1459,11 @@ def parser() -> argparse.ArgumentParser:
                       help="record an independent critique "
                            "against the latest prepared review packet; advice only")
     review.add_argument("--packet", help="with --accept-owner or --critique: the packet folder")
+    mode = review.add_mutually_exclusive_group()
+    mode.add_argument("--fresh", action="store_true", help="new clean review even when a packet is pending")
+    mode.add_argument("--reuse-render", metavar="ATTEMPT", help="verify prior raw layers after a footprint exception")
+    for key in ("facings", "frames", "passes"):
+        review.add_argument("--preview-" + key, help=f"comma-separated preview {key} (frames start at 0)")
     review.add_argument("--preview", action="store_true",
                         help="entities only, with --source: render output frame 0 of every view and write the "
                              "game-size images and the outline share beside the vanilla peers, "

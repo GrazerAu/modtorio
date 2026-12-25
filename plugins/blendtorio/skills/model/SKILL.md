@@ -119,13 +119,12 @@ for turned solids. Assemblies describe their joints in `joint_reason`.
 
 ### Owner-directed iteration
 
-Change only named features. Show the viewport and what changed. Check motion live at key poses.
-Render only for required proofs, explicit requests or a settled batch needing a game-size
-decision on form, materials, lighting or motion. Save with the whole asset active first.
-For an entity still run `forge review <build> --source <candidate.blend> --preview` once.
-Inspect `game.png`, facing grids, fill, tree shape and straight edges against peers. A stale
-loop alone never triggers full review during editing. Use the matching item or resource proof at
-its checkpoint. Reserve full validation for approval.
+Change only named features. Show the viewport and check key poses live. Save the whole asset
+active before rendering. Render for a request, proof or settled game-size decision. Use
+[scoped previews](../render/SKILL.md#scoped-previews) between edits. A stale loop alone
+never calls for full review. For an entity run `forge review <build> --source <candidate.blend> --preview`
+once at checkpoint. Inspect game.png, grids, fill, tree shape and straight edges against peers.
+Use item or resource proof at its checkpoint. Reserve full validation for approval.
 
 ### 4. Review and hand off
 

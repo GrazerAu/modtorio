@@ -25,6 +25,20 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 ## Procedure
 
+### Scoped previews
+
+For a local edit, use declared facings, zero-based poses and affected passes, for example
+`forge review <build> --source <candidate.blend> --preview --preview-facings north,east --preview-frames 0,6,12 --preview-passes mechanism,glow`.
+Omit a selector for all facings, frame zero or all passes respectively. Check the separate
+sprite-scale images and `preview.json`. Use plain `--preview` to judge the composite and contact.
+Neither preview grants approval.
+
+When only an owner-approved south-gap declaration changed, a full checkpoint may use
+`forge review <build> --source <candidate.blend> --reuse-render <attempt-folder>`
+if the previous finding has `verified-layers.json`. Use a fresh render if verification refuses.
+On the settled entity run `forge review <build> --source <candidate.blend> --fresh` once,
+then follow the normal critique, bound preview and acceptance procedure.
+
 ### 1. Check the source
 
 For modelling feedback follow [live iteration and checkpoints](../model/SKILL.md#owner-directed-iteration).

@@ -196,7 +196,7 @@ def supplied_geometry(base: Path, data: dict) -> dict | None:
     return declared
 
 
-def target_identity(build: str, spec, *, form: bool = False) -> str:
+def target_identity(build: str, spec, *, form: bool = False, render_only=False) -> str:
     """Hash visible build setup and the explicit review target."""
     cfg = config_path(build)
     if not cfg.is_file():
@@ -238,9 +238,14 @@ def target_identity(build: str, spec, *, form: bool = False) -> str:
     capture = ROOT / "scripts/ingame/vanilla_capture.py"
     if capture.is_file():
         files.append(capture)
+    files.append(ROOT / "forge/review_layers.py")
     files.append(ROOT / "skills/forge/references/review-gate.md")
     payload = {paths.display(p): digest(p) for p in files
                if p != adapter_path}
+    if render_only:
+        # The measured south-gap tolerance is applied to pixels in the controller.
+        # Keep every other review input, even those which might also be safe to omit.
+        payload[paths.display(cfg)] = {k: v for k, v in data.items() if k != "footprint_south"}
     adapter = adapter_path.read_text(encoding="utf-8")
     adapter = re.sub(r"(expected_sha256\s*=\s*['\"])[0-9a-fA-F]{64}(['\"])",
                      r"\1<accepted-source>\2", adapter)

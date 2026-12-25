@@ -19,6 +19,7 @@ from . import worker_admission as workers
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from PIL import Image, ImageDraw
@@ -1107,23 +1108,28 @@ def _attempt(base: Path, *, reuse=True) -> Path:
     """Leave every prior attempt where it is. Only a manifest enters cached validation."""
     folder = base
     number = 1
+    latest = None
     while folder.exists():
         if reuse and ((folder / "manifest.json").exists() or
                       (folder / "native-review-request.json").exists()):
-            return folder
+            latest = folder
         number += 1
         folder = base.with_name(f"{base.name}-attempt-{number}")
-    return folder
+    return latest or folder
 
 
-def _verify_layers(spec, raw, frames):
+def _verify_layers(spec, raw, frames, scope=None):
     """Require decodable images for each actual layer, folding static passes as the renderer does."""
     setup = json.loads((raw / "render-setup.json").read_text(encoding="utf-8"))["views"]
     verified = {}
     directions = output_names(spec.views, spec.directions) or (None,)
     for view, direction in zip(resolve(spec.views, spec.directions), directions, strict=True):
         name = view.factorio_key or view.name
+        if scope and name not in scope["facings"]:
+            continue
         for layer in spec.passes:
+            if scope and layer not in scope["passes"]:
+                continue
             folder = raw / (direction or "") / layer
             optional = (layer in view.absent_passes or layer in ("glow", "smoke", "mechanism")
                         or is_tint(layer))
@@ -1162,16 +1168,16 @@ def _render_log(folder, result, source_hash):
     return evidence
 
 
-def _complete(raw, spec, frames, evidence):
+def _complete(raw, spec, frames, evidence, scope=None):
     try:
-        evidence["decoded_layers"] = _verify_layers(spec, raw / spec.id, frames)
+        evidence["decoded_layers"] = _verify_layers(spec, raw / spec.id, frames, scope)
     except (OSError, ValueError, KeyError, SyntaxError, TypeError) as exc:
         raise RuntimeError(f"incomplete review render in {raw}: {exc}") from exc
     (raw.parent / "render-attempt.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
 
 
 def _render(build: str, spec, source: Path, source_hash: str, packet: Path, indices: list[int],
-            loop: list[int] = ()) -> bool:
+            loop: list[int] = (), *, reuse=None) -> bool:
     """Run the review render: the review frames and the `loop` frames `loop.gif` plays. False
     when a measured check failed, so Blender wrote its results and skipped evidence capture
     and rendering."""
@@ -1186,8 +1192,18 @@ def _render(build: str, spec, source: Path, source_hash: str, packet: Path, indi
             "--loop-frames", ",".join(map(str, loop))]
     if output_names(spec.views, spec.directions):
         argv.append("--directions")
+    if reuse:
+        argv.extend(["--review-layers-from", str(reuse)])
     (packet / "render-attempt.json").write_text(
         json.dumps(dict(source_sha256=source_hash, returncode=None)), encoding="utf-8")
+    from . import review_layers
+    key = None
+    if not reuse and os.name == "nt":
+        try:
+            key = review_layers.identity(build, spec, source_hash, sorted(set(indices).union(loop)),
+                                         executable)
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+            print(f"[forge] no reusable layer identity: {exc}")
     result = workers.run(argv, stage="review-render", cwd=ROOT, capture_output=True,
                          text=True, errors="replace", check=False)
     evidence = _render_log(packet, result, source_hash)
@@ -1196,6 +1212,8 @@ def _render(build: str, spec, source: Path, source_hash: str, packet: Path, indi
         if checks.is_file() and json.loads(checks.read_text(encoding="utf-8")).get("render_skipped"):
             return False
         raise RuntimeError("review render failed: " + (result.stderr or result.stdout)[-1200:])
+    if key:
+        evidence["inputs"] = key
     _complete(raw, spec, [*indices, *loop], evidence)
     return True
 
@@ -1211,7 +1229,7 @@ def _render_variant(build: str, spec, source: Path, source_hash: str, packet: Pa
 
 def _render_frames(build: str, spec, source: Path, source_hash: str, raw: Path,
                    indices: list[int], env: dict[str, str] | None = None,
-                   what: str = "review render", *, form: bool = False) -> Path:
+                   what: str = "review render", *, form: bool = False, scope=None) -> Path:
     """Render frames `indices` of every shipping view and direction of `source` into `raw`, with
     no checks, evidence or loop frames (`run.py --review-render-only`), the build loaded under
     `env`, and log Blender's output beside `raw`."""
@@ -1225,6 +1243,9 @@ def _render_frames(build: str, spec, source: Path, source_hash: str, raw: Path,
             "--review-render-only"]
     if output_names(spec.views, spec.directions):
         argv.append("--directions")
+    if scope:
+        argv.extend(["--preview-facings", ",".join(scope["facings"]),
+                     "--preview-passes", ",".join(scope["passes"])])
     if form:
         argv.append("--review-form")
     raw.parent.mkdir(parents=True, exist_ok=True)
@@ -1236,7 +1257,7 @@ def _render_frames(build: str, spec, source: Path, source_hash: str, raw: Path,
     evidence = _render_log(raw.parent, result, source_hash)
     if result.returncode:
         raise RuntimeError(f"{what} failed: " + (result.stderr or result.stdout)[-1200:])
-    _complete(raw, spec, indices, evidence)
+    _complete(raw, spec, indices, evidence, scope)
     return raw
 
 
@@ -2340,7 +2361,47 @@ def _validate_visual_gate(name: str, gate: dict, packet: Path, manifest: dict,
             raise ValueError(f"visual observation for {name} has an invalid pixel region")
 
 
-def review(build: str, source: Path, *, form: bool = False) -> dict:
+# A queue ticket is process-owned. Keep the wait log environment local to one
+# review at a time even when a caller uses several threads in one interpreter.
+_review_thread = threading.RLock()
+
+
+@contextmanager
+def _single_review(folder):
+    ticket = gpu_queue.GpuQueue(folder, poll=0.25, log=lambda message: None)
+    ticket.acquire()
+    try:
+        yield
+    finally:
+        ticket.release()
+
+
+def _request_identity(build, spec, candidate):
+    """Never join an unknown render environment. Retain only its digest in the packet."""
+    from .workflow import render_fingerprint
+    from .review_layers import environment
+    try:
+        binary = _blender()
+        render, problems = render_fingerprint(build, spec, 128)
+        if problems or not binary.is_file() or os.getenv("FORGE_CYCLES_DEVICE") == "EITHER":
+            return None
+        if os.getenv("OCIO"):
+            return None
+        values = [str(candidate.resolve()), render, digest(binary), environment(build)]
+        return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return None
+
+
+def _blocked(packet, findings, advisories, clock, failures, supplied):
+    timings = clock.record()
+    record = dict(findings=findings, advisories=advisories, input_failures=failures,
+                  outputs={}, timings=timings, supplied_geometry=supplied)
+    (packet / "findings.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    raise ReviewFindings(findings, advisories, packet, timings, failures, supplied)
+
+
+def review(build: str, source: Path, *, form: bool = False, fresh=False, reuse_render=None) -> dict:
     """Render and check a saved candidate into a review packet keyed by its bytes and the review
     target. Every Blender run reads a snapshot of the candidate (`_snapshot`), removed when the
     review ends, so the modeller can keep saving the candidate meanwhile; the packet's
@@ -2349,10 +2410,12 @@ def review(build: str, source: Path, *, form: bool = False) -> dict:
     through `forge.item_review`."""
     if _item_build(build):
         from . import item_review
+        if reuse_render or fresh:
+            raise item_review.refuse("entity render options")
         if form:
             raise item_review.refuse("forge review --form")
         return item_review.review(build, source)
-    with _Stages() as clock:
+    with _review_thread, _Stages() as clock:
         module = entities.load(build)
         spec = module.SPEC
         if source_master(spec.source) is None:
@@ -2367,14 +2430,21 @@ def review(build: str, source: Path, *, form: bool = False) -> dict:
         try:
             if form:
                 return _review_form(build, spec, config, candidate, snapshot, source_hash, clock)
-            return _review(build, spec, config, root, candidate, snapshot, source_hash, clock)
+            # Serialize the packet namespace. A waiter re-enters normal pending-packet
+            # validation, never reading a producer's partial files or sharing its errors.
+            target = target_identity(build, spec)
+            lock = paths.out_dir(spec.id) / "review-locks" / f"{source_hash}-{target}"
+            with _single_review(lock):
+                if target_identity(build, spec) != target or _config(build) != config:
+                    raise ValueError("review inputs changed while waiting")
+                return _review(build, spec, config, root, candidate, snapshot, source_hash, clock,
+                               fresh=fresh, reuse_render=reuse_render, target=target)
         finally:
             snapshot.unlink(missing_ok=True)
 
 
 def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapshot: Path,
-            source_hash: str, clock: _Stages) -> dict:
-    target = target_identity(build, spec)
+            source_hash: str, clock: _Stages, *, fresh, reuse_render, target) -> dict:
     family_sources = _family_sources(config)
     state = upgrade_state(read_state(build))
     brief_hash = _brief_identity(config, paths.record_base(build))
@@ -2386,7 +2456,14 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
         raise ValueError("unchanged failed source and brief cannot trigger another review")
     packet = paths.out_dir(spec.id) / "review" / hashlib.sha256(
         f"{source_hash}:{target}".encode()).hexdigest()[:20]
-    packet = _attempt(packet)
+    request = _request_identity(build, spec, candidate)
+    base_packet = packet
+    packet = _attempt(base_packet, reuse=not fresh and request is not None)
+    if (packet / "manifest.json").is_file():
+        previous = json.loads((packet / "manifest.json").read_text(encoding="utf-8"))
+        if (previous.get("request_identity") != request or previous.get("target") != target
+                or previous.get("source_sha256") != source_hash):
+            packet = _attempt(base_packet, reuse=False)
     if packet.exists():
         if (packet / "native-review-request.json").is_file():
             native = json.loads((packet / "native-review-request.json").read_text(encoding="utf-8"))
@@ -2429,10 +2506,15 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
         brief_path, base / OWNER_LOG, _accepted_owner_items(build, brief_path, brief_hash))
     findings += quoted
     advisories += unchecked + _reference_advisories(config)
+    if findings:
+        packet.mkdir(parents=True)
+        _blocked(packet, findings, advisories, clock, [], None)
     with clock.stage("inventory"):
         inventory, supplied = _inventory_diff(build, spec, state, config, snapshot, root,
                                               findings)
     packet.mkdir(parents=True)
+    if findings:
+        _blocked(packet, findings, advisories, clock, [], supplied)
     exemplars = _copy_exemplars(exemplar_rows, packet)
     started_ns = time.time_ns()
     input_failures = []
@@ -2441,9 +2523,24 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
     except (ValueError, OSError) as exc:
         peer_motion = []
         input_failures.append(str(exc))
+    if input_failures:
+        _blocked(packet, findings, advisories, clock, input_failures, supplied)
+    from . import review_layers
+    loop = loop_gif.loop_frames(spec)
+    frames = sorted(set(indices).union(loop))
+    prior = None
+    if reuse_render is not None:
+        from .footprint_fill import declaration
+        exception = declaration(config, "footprint_south")
+        if fresh or not exception or not exception["owner"]:
+            raise ValueError("reuse requires a new south-gap declaration and no --fresh")
+        prior = review_layers.lookup(reuse_render, packet, build, spec, source_hash, frames, target)
     with clock.stage("render"):
-        rendered = _render(build, spec, snapshot, source_hash, packet, indices,
-                           loop=loop_gif.loop_frames(spec))
+        rendered = _render(build, spec, snapshot, source_hash, packet, indices, loop=loop,
+                           **({"reuse": prior["raw"]} if prior else {}))
+    origin = None
+    if prior and rendered:
+        origin = review_layers.confirm(prior, packet, build, spec, source_hash, frames)
     checks = json.loads((packet / "raw" / spec.id / "review-checks.json").read_text(encoding="utf-8"))
     findings += _measured_check_findings(spec, config, checks, source_hash, indices)
     with clock.stage("finish_roles"):
@@ -2455,7 +2552,14 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
         with clock.stage("tone"):
             findings += _tone_findings(build, spec, packet, indices[0])
         with clock.stage("fill"):
-            findings += _fill_findings(build, spec, packet)[0]
+            fill = _fill_findings(build, spec, packet)[0]
+            findings += fill
+        if fill:
+            # Nothing in a variant or runtime board can fix the measured body footprint.
+            if (not prior and findings == fill and not input_failures
+                    and "footprint_south" not in config and target_identity(build, spec) == target):
+                review_layers.publish(packet, build, spec, source_hash, frames, target, fill)
+            _blocked(packet, findings, advisories, clock, input_failures, supplied)
         with clock.stage("tree"):
             findings += _tree_findings(build, spec, packet)[0]
         with clock.stage("variants"):
@@ -2525,7 +2629,10 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
     key = hashlib.sha256(json.dumps({"source": source_hash, "target": target,
                                      "images": contents, "technical": "PASS"},
                                     sort_keys=True).encode()).hexdigest()
+    if request is not None and request != _request_identity(build, spec, candidate):
+        raise ValueError("render environment changed during review")
     manifest = {"schema": 1, "stage": "full", "build": build, "asset_id": spec.id,
+                "request_identity": request,
                 "source_sha256": source_hash,
                 "candidate": paths.record(paths.record_base(build), candidate),
                 "inventory": inventory,
@@ -2544,6 +2651,8 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
                 "advisories": advisories, "richness": measured, "exemplars": exemplars,
                 "parts": parts, "content_sha256": contents, "timings": clock.record(),
                 "peer_motion": peer_motion, "runtime_composites": runtime_composites}
+    if origin:
+        manifest["layer_origin"] = origin
     if references:
         manifest["reference_board"] = references
     if supplied is not None:
@@ -2673,7 +2782,53 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
             "timings": clock.record()}
 
 
-def preview(build: str, source: Path) -> dict:
+def _preview_scope(spec, facings, frames, passes):
+    if facings is frames is passes is None:
+        return None
+
+    def select(value, choices, label):
+        if value is None:
+            return list(choices)
+        values = list(dict.fromkeys(s.strip() for s in value.split(",")))
+        if any(not s or s not in choices for s in values):
+            raise ValueError(f"invalid preview {label}: {value}. Choose from {choices}")
+        return values
+
+    views = [v.factorio_key or v.name for v in resolve(spec.views, spec.directions)]
+    indices = [int(i) for i in select(frames, [str(i) for i in range(spec.max_frames)], "frames")] \
+        if frames is not None else [PREVIEW_INDEX]
+    return dict(facings=select(facings, views, "facings"), frames=indices,
+                passes=select(passes, spec.passes, "passes"))
+
+
+def _preview_layers(spec, folder, scope, source_hash):
+    """Separate game-size layers. Never substitute an incomplete board for a checkpoint."""
+    from .contract import geometry
+    images, absent = {}, []
+    directions = output_names(spec.views, spec.directions) or (None,)
+    for view, direction in zip(resolve(spec.views, spec.directions), directions, strict=True):
+        name = view.factorio_key or view.name
+        if name not in scope["facings"]:
+            continue
+        for layer in scope["passes"]:
+            root = folder / "raw" / spec.id / (direction or "") / layer
+            if (root / ".absent").is_file():
+                absent.append(f"{name}/{layer}")
+                continue
+            scale = geometry(spec, layer, direction).scale
+            for i in sorted({f % spec.frames_for(layer) for f in scope["frames"]}):
+                dest = folder / f"{name}-{layer}-{i:04d}.png"
+                with Image.open(root / f"{i:04d}.png") as image:
+                    size = tuple(max(1, round(d * scale)) for d in image.size)
+                    image.resize(size, Image.Resampling.LANCZOS).save(dest)
+                images[dest.name] = str(dest)
+    record = dict(status="PREVIEW_ONLY", scope=scope, samples=128, source_sha256=source_hash,
+                  folder=str(folder), images=images, absent=absent, composite=False)
+    (folder / "preview.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return record
+
+
+def preview(build: str, source: Path, *, facings=None, frames=None, passes=None) -> dict:
     """A quick look at a saved candidate for a small tweak: one headless render of output frame
     0 of every shipping view and direction, without the review's checks, evidence, loop frames,
     variants, part close-ups, richness scene pass or finish-role, tone and evidence findings.
@@ -2692,11 +2847,12 @@ def preview(build: str, source: Path) -> dict:
     if _item_build(build):
         from . import item_review
         raise item_review.refuse("forge review --preview")
-    with _Stages() as clock:
+    with _review_thread, _Stages() as clock:
         module = entities.load(build)
         spec = module.SPEC
         if source_master(spec.source) is None:
             raise ValueError("preview requires one saved .blend source")
+        scope = _preview_scope(spec, facings, frames, passes)
         declared = supplied_geometry(paths.record_base(build), _preview_config(build))
         candidate, _ = _candidate(source, entities.source_root(module))
         with clock.stage("snapshot"):
@@ -2712,7 +2868,15 @@ def preview(build: str, source: Path) -> dict:
             folder.mkdir(parents=True)
             with clock.stage("render"):
                 _render_frames(build, spec, snapshot, source_hash, folder / "raw",
-                               [PREVIEW_INDEX], what="preview render")
+                               scope["frames"] if scope else [PREVIEW_INDEX], what="preview render",
+                               **({"scope": scope} if scope else {}))
+            if scope:
+                result = _preview_layers(spec, folder, scope, source_hash)
+                result["supplied_geometry"] = supplied
+                result["timings"] = clock.record()
+                if supplied and supplied.get("findings"):
+                    result["findings"] = supplied["findings"]
+                return result
         finally:
             snapshot.unlink(missing_ok=True)
         with clock.stage("images"):

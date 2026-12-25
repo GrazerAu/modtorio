@@ -26,6 +26,7 @@ and the renderer stays ignorant of what is moving.
 from __future__ import annotations
 
 import os
+import shutil
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from math import radians
@@ -1088,10 +1089,41 @@ def _kept_between_frames(scene):
         scene.render.use_persistent_data = keep
 
 
+def _reuse_device(scene):
+    """Conservative eligibility for replay of a saved, self-contained scene."""
+    data = bpy.data
+    trees = [*data.node_groups, *(x.node_tree for group in (data.worlds, data.materials, data.lights)
+                                  for x in group if x.node_tree)]
+    ids = (item for prop in data.bl_rna.properties if prop.type == "COLLECTION"
+           for item in getattr(data, prop.identifier))
+    if (scene.render.engine != "CYCLES" or scene.rigidbody_world or data.libraries
+            or any(getattr(x, "animation_data", None) and x.animation_data.drivers for x in ids)
+            or any(t.animation_data and t.animation_data.drivers for t in trees)
+            or any(font.filepath != "<builtin>" and not font.packed_file for font in data.fonts)
+            or any(img.source in {"MOVIE", "SEQUENCE", "TILED"} for img in data.images)
+            or data.cache_files or data.volumes or data.movieclips or data.particles
+            or any(img.source not in {"GENERATED", "VIEWER"} and not img.packed_file
+                   for img in data.images)
+            or any(m.type in {"NODES", "FLUID", "CLOTH", "SOFT_BODY", "MESH_CACHE",
+                              "MESH_SEQUENCE_CACHE", "DYNAMIC_PAINT", "PARTICLE_SYSTEM"}
+                   for ob in scene.objects for m in ob.modifiers)
+            or any(n.type == "SCRIPT" for t in trees for n in t.nodes)
+            or any(t.use_module for t in data.texts)):
+        return None
+    if scene.cycles.device == "CPU":
+        return ["CPU", os.getenv("PROCESSOR_IDENTIFIER")]
+    prefs = bpy.context.preferences.addons.get("cycles")
+    if not prefs:
+        return None
+    prefs = prefs.preferences
+    devices = sorted(d.id for d in prefs.devices if d.use)
+    return [prefs.compute_device_type, devices] if devices else None
+
+
 def _frames(spec: EntitySpec, dest: str, label: str = "",
             absent_passes: tuple[str, ...] = (),
             runtime_setup: dict | None = None,
-            frames: tuple[int, ...] | None = None) -> dict[str, list[str]]:
+            frames: tuple[int, ...] | None = None, preview_passes=(), replay=None) -> dict[str, list[str]]:
     """Walk every pass over every frame into `dest`. Returns paths per pass.
 
     `frames` limits each pass to the output indices a review reads, folded
@@ -1109,6 +1141,8 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
         require_parts_out_of_body(scene.objects)
         passes += (RECEIVED,)
     for name in passes:
+        if preview_passes and name not in preview_passes:
+            continue
         if not known_pass(name) and name != RECEIVED:
             raise ValueError(f"unknown pass {name!r} in spec {spec.id}")
         if name in absent_passes or not _pass_has_subject(name):
@@ -1148,9 +1182,20 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
                 scene.render.filepath = path
                 if os.getenv("FORGE_WORKER_REQUEST"):
                     print(f"[forge] rendering {label.strip()} {name} {i:04d}", flush=True)
-                bpy.ops.render.render(write_still=True)
+                if replay:
+                    previous = os.path.join(replay, label.strip(), name, f"{i:04d}.png")
+                    shutil.copyfile(previous, path)
+                else:
+                    result = bpy.ops.render.render(write_still=True)
+                    if result != {"FINISHED"}:
+                        raise RuntimeError(f"render did not finish: {path} {result}")
                 if not paths and runtime_setup is not None:
                     setup = rig.runtime_render_setup(spec)
+                    if frames is not None:
+                        try:
+                            setup["reuse_device"] = _reuse_device(scene)
+                        except (AttributeError, TypeError, RuntimeError, ReferenceError):
+                            setup["reuse_device"] = None
                     modern = hasattr(scene, "compositing_node_group")
                     tree = (scene.compositing_node_group if modern else
                             getattr(scene, "node_tree", None))
@@ -1192,7 +1237,8 @@ def _oriented(spec, view):
 def render(spec: EntitySpec, outdir: str, samples: int = 128,
            *, allow_directions: bool = False, prepare_view=None,
            views: tuple[View, ...] | None = None, clean_scene=None,
-           runtime_setup: dict | None = None, frames: tuple[int, ...] | None = None):
+           runtime_setup: dict | None = None, frames: tuple[int, ...] | None = None,
+           preview_facings=(), preview_passes=(), replay=None):
     """Render every pass in the spec across every frame, for every facing.
 
     Returns `{pass: [paths]}` for the ordinary single-view build, and
@@ -1230,12 +1276,14 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
                 absent_passes=view.absent_passes,
                 runtime_setup=(runtime_setup.setdefault(view.factorio_key or view.name, {})
                                if runtime_setup is not None else None),
-                frames=frames,
+                frames=frames, preview_passes=preview_passes, replay=replay,
             )
 
     written: dict[str, dict[str, list[str]]] = {}
     by_name = {view.factorio_key or view.name: view for view in rows}
     for direction in spec.directions:
+        if preview_facings and direction not in preview_facings:
+            continue
         view = by_name.get(direction)
         if view is None:
             raise ValueError(f"no declared view produces output {direction!r}")
@@ -1251,7 +1299,8 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
                     view_spec, os.path.join(outdir, spec.id, direction),
                     label=f"{direction:<6} ", absent_passes=view.absent_passes,
                     runtime_setup=(runtime_setup.setdefault(direction, {})
-                                   if runtime_setup is not None else None), frames=frames)
+                                   if runtime_setup is not None else None), frames=frames,
+                    preview_passes=preview_passes, replay=replay)
         else:
             rig.apply(view_spec, samples=samples)
             with _oriented(spec, view):
@@ -1259,7 +1308,8 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
                     view_spec, os.path.join(outdir, spec.id, direction),
                     label=f"{direction:<6} ",
                     runtime_setup=(runtime_setup.setdefault(direction, {})
-                                   if runtime_setup is not None else None), frames=frames)
+                                   if runtime_setup is not None else None), frames=frames,
+                    preview_passes=preview_passes, replay=replay)
     return written
 
 

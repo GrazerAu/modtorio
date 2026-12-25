@@ -31,13 +31,28 @@ def _module(family: str):
 
 
 def group(family: str, rebuild: bool = False):
-    """The family's shader group, built when missing or when `rebuild` is set."""
+    """The family's shader group, built when missing, stale against its schema, or when `rebuild` is set."""
     import bpy
+
+    from forge import materials as library
 
     module = _module(family)
     existing = bpy.data.node_groups.get(module.GROUP)
     if existing is not None and not rebuild and existing.get("forge_family") == family:
-        return existing
+        from . import family as fam
+
+        schema = library.schema(family)
+        have_in = {s.name for s in existing.interface.items_tree
+                   if s.item_type == "SOCKET" and s.in_out == "INPUT"}
+        have_out = {s.name for s in existing.interface.items_tree
+                    if s.item_type == "SOCKET" and s.in_out == "OUTPUT"}
+        need_in = {row[0] for row in fam.inputs(family)}
+        for _, (_, spec) in library.fields(schema).items():
+            for choice_sockets in spec.get("choices", {}).values():
+                need_in.update(choice_sockets)
+        need_out = {m.title() for m in schema["masks"]}
+        if need_in.issubset(have_in) and need_out.issubset(have_out):
+            return existing
     return module.build()
 
 
