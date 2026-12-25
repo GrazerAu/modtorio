@@ -12,6 +12,7 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 ## Rules
 
+- Run scratch checks with the [background launcher](../render/SKILL.md#background-launcher).
 - The saved `.blend` owns geometry, UVs, modifiers, rigging, animation and material assignments.
   Never reconstruct masters, maintain rebuild scripts or add speculative part generators. Use Blender tools freely
   in a live session. Raw `bmesh` and the Boolean ban are engine rules under `forge/bl/` only.

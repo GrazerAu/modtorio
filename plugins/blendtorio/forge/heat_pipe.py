@@ -21,16 +21,14 @@ from pathlib import Path
 
 import numpy as np
 
-# A tube is 9 px across at 64 px per tile, as vanilla's; each tube's axis stands HALF_GAP from its
-# run's centre line, in world units across the run. Across the screen the pair is 6.96 px apart,
-# a tile over the ground squash deep, and up it 9 px.
-RADIUS = 0.0703125
+from .heat_socket import (BOLTS, BOLT_R, GLAND_DEPTH, GLAND_RISE, GLAND_W, HEATED_TINT, PX,
+                          RADIUS, RING_IN, RING_R, RING_T, TUBE_IN, TUBE_OUT, UP_PX, gland_top)
+
 HALF_GAP = {"horizontal": 0.0769, "vertical": 0.0703125}
 RUNS = ("horizontal", "vertical")
 SPRITES = {"base": "heat-pipe-straight", "heated": "heated-straight"}
 SPRITE_DIR = "base/graphics/entity/heat-pipe"
 VARIANTS = 6
-PX = 64                                   # vanilla's sprite pixels per tile
 CUT = (21, 45)                            # a segment runs from one variant's CUT[1] to the next one's CUT[0]
 FADE = 4                                  # pixels cross-faded at each cut
 STRIP_WIDTH = VARIANTS * (PX - CUT[1] + CUT[0] - FADE)
@@ -41,18 +39,6 @@ RIM_ALPHA = 240                           # a line at least this opaque is tube;
 REGISTER_MARGIN, REGISTER_WINDOW = 0.05, 5
 WEIGHTS = np.array([0.2126, 0.7152, 0.0722])
 GAINS = Path(__file__).with_name("heat_pipe_gains.json")
-
-# A heat socket at a connection (`forge.bl.heat_pipe.socket`, from the contact chamber's pass 15):
-# the tubes reach TUBE_IN into a gland and run TUBE_OUT past the edge before the view cut; two nut
-# rings, RING_R round each tube and RING_T thick, have their outer face RING_IN inside the edge;
-# the gland behind them is GLAND_W across, GLAND_DEPTH deep and GLAND_RISE above the tubes, with
-# BOLTS on its face.
-UP_PX = 0.5                               # K4: a side socket's axis draws 0.5 px above its row's centre
-RING_IN, RING_T, RING_R = 0.012, 0.036, RADIUS + 0.02
-TUBE_IN, TUBE_OUT = 0.03, 0.3
-GLAND_W, GLAND_DEPTH, GLAND_RISE = 0.42, 0.26, 0.09
-BOLTS, BOLT_R = (-0.165, 0.0, 0.165), 0.019
-HEATED_TINT = (0.5, 0.4, 0.3, 0.5)        # vanilla's heated heat pipe tint; a draw_as_light copy beside it
 
 # Appearance against vanilla, at sprite size (`scripts/heat_pipe_match.py`): each tube line's mean
 # against the strip window the tile shows (`window`), across the screen and up it, in levels, and
@@ -67,11 +53,6 @@ HEATED_TINT = (0.5, 0.4, 0.3, 0.5)        # vanilla's heated heat pipe tint; a d
 # kettle's 4.52 up the screen at 128 against the chamber's 4.2).
 LINE_TOLERANCE = {64: {"horizontal": 0.5, "vertical": 1.0}, 128: {"horizontal": 0.3, "vertical": 0.8}}
 MEAN_TOLERANCE = 9.0
-
-
-def gland_top(z: float) -> float:
-    """The gland's top for tubes whose axis stands at height `z`."""
-    return z + RADIUS + GLAND_RISE
 
 
 def match_problems(runs: dict, ppt: int) -> list[str]:

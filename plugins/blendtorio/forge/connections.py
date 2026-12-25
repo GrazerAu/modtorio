@@ -48,7 +48,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import heat_pipe as hp
+from . import heat_socket as hp
 from . import ports
 from .contract import entity_graphics
 from .views import source_yaw

@@ -62,8 +62,11 @@ import re
 from . import worker_admission as workers
 import subprocess
 import tempfile
+from typing import TYPE_CHECKING
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
+
 
 SCHEMA = 1
 NAME = "richness.json"
@@ -136,6 +139,7 @@ def varies(node_types) -> bool:
 
 def _by_size(faces) -> dict[int, tuple[np.ndarray, np.ndarray]]:
     """Faces grouped by corner count: `{k: (face indices, (m, k) vertex indices)}`."""
+    import numpy as np
     groups: dict[int, list[int]] = {}
     for i, face in enumerate(faces):
         groups.setdefault(len(face), []).append(i)
@@ -145,6 +149,7 @@ def _by_size(faces) -> dict[int, tuple[np.ndarray, np.ndarray]]:
 
 def _face_geometry(verts: np.ndarray, faces) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Each face's unit normal (Newell's method), area and centroid."""
+    import numpy as np
     count = len(faces)
     normals, areas, centres = np.zeros((count, 3)), np.zeros(count), np.zeros((count, 3))
     for ids, corners in _by_size(faces).values():
@@ -168,6 +173,7 @@ def edge_sharpness(verts, faces, bevel_weight: dict | None = None,
     `(low, high)` vertex pair to its weight; `rounded_faces` are face indices whose material
     rounds edges in the shader. Edges with other than two faces, and edges shorter than
     `MIN_EDGE_TILES`, are skipped."""
+    import numpy as np
     verts = np.asarray(verts, dtype=float)
     normals, areas, centres = _face_geometry(verts, faces)
     starts, ends, owners = [], [], []
@@ -211,6 +217,7 @@ def edge_sharpness(verts, faces, bevel_weight: dict | None = None,
 
 def _levels(values: np.ndarray, tolerance: float) -> list[np.ndarray]:
     """Indices of `values` grouped into levels no wider than `tolerance`."""
+    import numpy as np
     order = np.argsort(values)
     groups, current = [], [order[0]]
     for previous, index in zip(order, order[1:]):
@@ -223,6 +230,7 @@ def _levels(values: np.ndarray, tolerance: float) -> list[np.ndarray]:
 
 
 def _equidistant(points: np.ndarray, centre: np.ndarray, tolerance: float = 0.01) -> bool:
+    import numpy as np
     radii = np.linalg.norm(points - centre, axis=1)
     mean = float(radii.mean())
     return mean > 0 and float(np.abs(radii - mean).max()) <= tolerance * mean
@@ -231,6 +239,7 @@ def _equidistant(points: np.ndarray, centre: np.ndarray, tolerance: float = 0.01
 def _ring(points: np.ndarray, axis: int, centre: np.ndarray, scale: float):
     """A level's ring: `(radius, count)` of its points around `centre` across `axis`, with at
     most one point on the axis, or None when the points are not one even ring."""
+    import numpy as np
     other = [i for i in range(3) if i != axis]
     radii = np.linalg.norm(points[:, other] - centre[other], axis=1)
     on_axis = radii <= 1e-4 * scale
@@ -254,6 +263,7 @@ def primitive(verts, faces) -> str | None:
     same distance from its centre, after scaling each axis to its extent for an ellipsoid, on a
     sphere that touches its bounds. A loop cut, an extrusion, a bevel or any edit breaks the
     pattern."""
+    import numpy as np
     verts = np.asarray(verts, dtype=float)
     count = len(verts)
     if count < 3 or not faces:
@@ -304,6 +314,7 @@ def _spherical(points: np.ndarray, half: np.ndarray) -> bool:
     Any box's corners, bevelled or turned, and the ends of a capped tube are equidistant from
     the centre too, but they lie well outside the sphere through the bounds' nearest faces; a
     tessellated sphere's vertices reach within 15 percent of its bounds on every axis."""
+    import numpy as np
     radii = np.linalg.norm(points, axis=1)
     return _equidistant(points, np.zeros(3)) and float(radii.mean()) <= 1.25 * float(half.min())
 
@@ -312,6 +323,7 @@ def projected_area(verts, faces, tilt_deg: float) -> float:
     """The area, in square tiles, that a mesh's camera-facing faces cover through the shipping
     camera at `tilt_deg` (`forge.bl.rig.camera`, yaw 0). Faces hidden behind the mesh's own front
     still count, so a folded mesh reads larger than its outline; a closed convex one is exact."""
+    import numpy as np
     verts = np.asarray(verts, dtype=float)
     if not len(faces):
         return 0.0
@@ -327,6 +339,7 @@ def box_like_share(verts, faces) -> float:
     perpendicular axes, within `BOX_TOLERANCE_DEG`. A box, a loop-cut box or a stepped block
     scores 1; a cylinder about a half; a sphere little. The frame is tried from each of the
     largest faces, so a body rotated in edit mode is measured in its own frame."""
+    import numpy as np
     verts = np.asarray(verts, dtype=float)
     if not len(faces):
         return 0.0
@@ -361,6 +374,7 @@ def box_like_share(verts, faces) -> float:
 
 def _runs(mask: np.ndarray) -> np.ndarray:
     """Lengths of the True runs along each row of `mask`."""
+    import numpy as np
     padded = np.pad(mask.astype(np.int8), ((0, 0), (1, 1)))
     step = np.diff(padded, axis=1)
     starts, ends = np.nonzero(step == 1)[1], np.nonzero(step == -1)[1]
@@ -371,6 +385,7 @@ def axis_aligned_share(alpha: np.ndarray, run_px: int = STRAIGHT_RUN_PX) -> floa
     """Of the outline of `alpha` over half, the share in straight runs along x or y longer than
     `run_px`. The outline is the pixel edges between inside and outside, so a diagonal is a
     staircase of short runs. None when nothing is opaque."""
+    import numpy as np
     inside = np.pad(np.asarray(alpha) >= 128, 1)
     if not inside.any():
         return None
@@ -389,6 +404,7 @@ def detail_gradient(rgba: np.ndarray) -> dict | None:
     """The luma gradient inside the alpha outline eroded by `ERODE_PX`, as
     `model-mechanisms.md` measures it: mean levels per pixel and the shares of interior pixels
     over 8 and over 16 levels. None when no interior is left."""
+    import numpy as np
     f = np.asarray(rgba, dtype=np.float32)
     inside = f[..., 3] > 127
     luma = np.where(inside, 0.2126 * f[..., 0] + 0.7152 * f[..., 1] + 0.0722 * f[..., 2], 0)
@@ -408,6 +424,7 @@ def detail_gradient(rgba: np.ndarray) -> dict | None:
 
 def normalised(image, px_per_tile: float):
     """`image` resampled to `PX_PER_TILE`, as an RGBA array."""
+    import numpy as np
     from PIL import Image
     image = image.convert("RGBA")
     factor = PX_PER_TILE / float(px_per_tile)

@@ -23,8 +23,8 @@ import shutil
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
 from PIL import Image
 
 from . import belt as beltmod
@@ -35,6 +35,9 @@ from .contract import SPLIT_SUFFIX, EntitySpec, directional, geometry, sheet_dim
 from .lights import RECEIVED, is_tint
 from .post import post as _post, post_mode
 from .views import output_names, resolve as resolve_views
+
+if TYPE_CHECKING:
+    import numpy as np
 
 PASS_FILENAME = {
     "base": "animation.png",
@@ -77,6 +80,7 @@ def filename_for(spec: EntitySpec, pass_name: str,
 
 
 def _load(path: str) -> np.ndarray:
+    import numpy as np
     return np.array(Image.open(path).convert("RGBA"))
 
 
@@ -91,6 +95,7 @@ ENGINE_SHADOW_STRENGTH = 0.57
 
 def recipe_tinted(arr: np.ndarray, color) -> np.ndarray:
     """A packed tint layer as the engine draws it for a recipe of `color`."""
+    import numpy as np
     out = arr.copy()
     out[:, :, :3] = np.rint(arr[:, :, :3] * np.asarray(color, dtype=np.float32)
                             ).clip(0, 255).astype(arr.dtype)
@@ -318,6 +323,7 @@ def _union_crop(arrays: list[np.ndarray], pad: int = 4) -> tuple[int, int, int, 
     on each axis. The frame is even, so an even box keeps the cropped layer's
     shift a whole number of pixels, as `forge.contract.pixel_axis` keeps the
     frame's."""
+    import numpy as np
     alpha = np.maximum.reduce([arr[:, :, 3] for arr in arrays])
     ys, xs = np.where(alpha > 0)
     h, w = alpha.shape
@@ -405,6 +411,7 @@ def _pack_passes(
     direction: str | None,
     shadow_opacity: float,
 ) -> tuple[dict[str, str], dict[str, dict]]:
+    import numpy as np
     written: dict[str, str] = {}
     metadata: dict[str, dict] = {}
     for name in spec.passes:
@@ -499,6 +506,7 @@ def _pack_passes(
 def _carry_shadow(spec: EntitySpec, src_root: str,
                   mechanism: list[np.ndarray]) -> list[np.ndarray]:
     """The mechanism's frames over the black that shades the held body as they do."""
+    import numpy as np
     from . import carried_shadow as carried
 
     held = _load(os.path.join(src_root, "base", "0000.png"))
@@ -581,6 +589,7 @@ def split_files(metadata: dict) -> list[str]:
 
 def _over(top: np.ndarray, bottom: np.ndarray) -> np.ndarray:
     """Straight-alpha `top` over `bottom`. Both uint8 RGBA, same shape."""
+    import numpy as np
     ta = top[:, :, 3:4].astype(np.float32) / 255.0
     ba = bottom[:, :, 3:4].astype(np.float32) / 255.0
     out_a = ta + ba * (1.0 - ta)
@@ -628,6 +637,7 @@ def _clip_shadow_to_tile(shadow: np.ndarray, bspec) -> np.ndarray:
     height to `ppt * cos(tilt)` instead, as this did before the squaring, eats
     29% of the entity's own shadow along the north-south axis.
     """
+    import numpy as np
     h, w = shadow.shape[:2]
     ppt = bspec.ppt
     half_u = ppt / 2.0
@@ -653,6 +663,7 @@ def _start_band_keep(h: int, w: int, bspec, direction: str,
     width across the flow, which the baked shadow needs and the art does not:
     a wall's ends may stand proud of the bank.
     """
+    import numpy as np
     band = beltmod.start_band(bspec, direction)
     if band is None:
         return None
@@ -710,6 +721,7 @@ def clip_belt_to_band(base: np.ndarray, bspec, direction: str) -> np.ndarray:
     the feeder's tile. A `starting_*` row the build places itself keeps its
     declared band instead (`forge.belt.start_band`).
     """
+    import numpy as np
     band = _start_band_keep(base.shape[0], base.shape[1], bspec, direction)
     if band is not None:
         out = base.copy()
@@ -755,6 +767,7 @@ def run_end_band(straight: np.ndarray, bspec, run: str) -> np.ndarray:
     extension, which is what the last tile drew there before the cut moved.
     Empty for an east or west run, whose seam takes no lift.
     """
+    import numpy as np
     h, w = straight.shape[:2]
     out = np.zeros_like(straight)
     if run not in ("north", "south"):
@@ -797,6 +810,7 @@ def clip_belt_frame(base: np.ndarray, bspec, direction: str,
 
 def _past_edge(arr: np.ndarray, edge: str, ppt: int, threshold: int = 8) -> int:
     """How many pixels of drawn content lie past the tile's `edge`. 0 if none."""
+    import numpy as np
     alpha = arr[:, :, 3] > threshold
     h, w = alpha.shape
     lo, hi = (w - ppt) // 2, (w + ppt) // 2      # the tile band, in pixels
@@ -838,6 +852,7 @@ def _check_seam_overlap(bspec, reach: dict[str, dict[str, int]]) -> list[str]:
 
 def _content_box(arr: np.ndarray, threshold: int = 8) -> tuple[int, int]:
     """Width and height of the drawn content, in pixels. (0, 0) if empty."""
+    import numpy as np
     alpha = arr[:, :, 3]
     cols = np.where(alpha.max(axis=0) > threshold)[0]
     rows = np.where(alpha.max(axis=1) > threshold)[0]
@@ -854,6 +869,7 @@ def _pack_belt_rows(bspec, src_root: str, rows: tuple[str, ...], oversize: list[
     content past the belt budget is appended to `oversize`; a straight's reach
     past each tile edge goes to `reach` when given.
     """
+    import numpy as np
     g = beltmod.geometry(bspec)
     sheet = Image.new("RGBA", (g.sheet_w, len(rows) * g.frame_px), (0, 0, 0, 0))
     for row, direction in enumerate(rows):
@@ -1002,6 +1018,7 @@ def _clip_to_frame(arr: np.ndarray, frame_px: tuple[int, int]) -> np.ndarray:
     is a no-op; it is here so that a cell rendered at any other size cannot
     smuggle content in, and so the rule is written down once.
     """
+    import numpy as np
     h, w = arr.shape[:2]
     fw, fh = frame_px
     if (w, h) == (fw, fh):
@@ -1036,6 +1053,7 @@ def _structure_cell(sspec, src_root: str, cell, frame: int) -> np.ndarray:
     way vanilla draws it into `underground-belt-structure.png`. One shadow frame
     serves every base frame -- what casts it does not move.
     """
+    import numpy as np
     ddir = os.path.join(src_root, cell.variant, cell.direction)
     want = sspec.cell_px(cell)
 
@@ -1299,6 +1317,7 @@ def working_composite(spec: EntitySpec, outdir: str, out_path: str, *,
     the player sees, because the difference between this entity's two states
     genuinely is how fast it goes through these frames and nothing else.
     """
+    import numpy as np
     g = geometry(spec)
 
     def cell(sheet, index):

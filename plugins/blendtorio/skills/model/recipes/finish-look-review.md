@@ -47,7 +47,7 @@ project's tone band.
    and ground the review uses, with a script that adds the geometry, runs the
    [finish/library-material](finish-library-material.md) steps and saves under
    another name:
-   `blender -b <bundle>/<build>.blend --python build.py -- <bundle>/candidate.blend`,
+   `python scripts/background.py -b <bundle>/<build>.blend --python build.py -- <bundle>/candidate.blend`,
    the script ending in `bpy.ops.wm.save_as_mainfile(filepath=...)`. Never save
    over the master. Rerun the script for every iteration.
 3. Before saving, light and grade it with the chamber look:

@@ -12,6 +12,8 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 ## Rules
 
+- For new scratch or authoring controllers use the [background launcher](#background-launcher)
+  at every Blender child launch, including CPU passes and inspection scripts.
 - Render the declared source. Return design or geometry defects to `blendtorio:model`.
   Never save the render scene over a master or hand off candidate output as production art.
 - Keep the declared colour pipeline and rig. Preserve linear coverage and emission passes.
@@ -99,3 +101,29 @@ Read only when the condition matches.
 | Belt row conventions, join tolerances, structure geometry or shadow bounds | [class-belts-structures.md](../forge/references/class-belts-structures.md) |
 | Resource layout, packing, stage metrics or ripple analysis | [class-ore-patches.md](../forge/references/class-ore-patches.md) |
 | The approval preview or a candidate's review | [review-gate.md](../forge/references/review-gate.md) |
+
+## Background launcher
+
+From the engine root run `python "${CLAUDE_PLUGIN_ROOT}/scripts/background.py" -b <copy.blend> -P <script.py> -- <args>`.
+For a new Python controller set `FORGE_ENGINE` to this engine root and use this pattern.
+
+```python
+import os
+import sys
+sys.path.insert(0, os.environ["FORGE_ENGINE"])
+from forge import gates, worker_admission as workers
+
+def shoot(blender_args):
+    return workers.run([gates.blender(), "-b", *blender_args],
+                       capture_output=True, text=True, errors="replace")
+```
+
+Keep the original arguments, environment, error checks and each distinct pass. With a custom
+executable pass `executable=exe` alongside `[exe, "-b", ...]`. For streaming use
+`with workers.launch(command) as child:` and drain the pipes and wait inside the block.
+Only acquire at the Blender spawn. Leave Python packers outside. Never launch another
+Blender from inside Blender or take a device ticket in the controller.
+
+Before running generated controllers use
+`python "${CLAUDE_PLUGIN_ROOT}/scripts/background.py" --check <controller.py> [<driver.py> ...]`.
+Inspect computed commands, shell scripts and indirectly called helpers yourself.

@@ -27,12 +27,15 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import tempfile
+from typing import TYPE_CHECKING
 
-import numpy as np
 from PIL import Image
 
 from . import paths
 from .hashing import file_sha256 as digest
+
+if TYPE_CHECKING:
+    import numpy as np
 
 SCHEMA = 1
 TILE_PX = 32
@@ -289,6 +292,7 @@ def resolve(row: dict, index: dict) -> dict:
 # ------------------------------------------------------------------------------- matting
 
 def _rgb(path) -> np.ndarray:
+    import numpy as np
     with Image.open(path) as image:
         return np.asarray(image.convert("RGB"), dtype=np.float64) / 255.0
 
@@ -299,6 +303,7 @@ def matte(bare_light, bare_dark, on_light, on_dark) -> tuple[np.ndarray, dict]:
     `F` the entity's premultiplied colour, so the two grounds give `1 - a` per pixel by least
     squares over the channels, and `F` from either shot. The stats are the matte's worst
     residual and the ground's least contrast, in 0..255 levels and squared 0..1 RGB."""
+    import numpy as np
     a, b, la, lb = (np.asarray(x, dtype=np.float64) for x in (bare_light, bare_dark, on_light, on_dark))
     ground = a - b
     shot = la - lb
@@ -518,6 +523,7 @@ def peers(rows: list[dict], data: Path, allow_capture: bool = True) -> list[Peer
 
 def body(image: Image.Image) -> Image.Image:
     """The entity without its shadow: pixels under `BODY_ALPHA` cleared, the rest opaque."""
+    import numpy as np
     rgba = np.array(image.convert("RGBA"))
     keep = rgba[..., 3] >= BODY_ALPHA
     rgba[..., 3] = np.where(keep, 255, 0)

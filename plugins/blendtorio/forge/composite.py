@@ -6,13 +6,16 @@ from math import ceil
 from pathlib import Path
 import json
 import os
+from typing import TYPE_CHECKING
 
-import numpy as np
 from PIL import Image, ImageChops, ImageDraw
 
 from .contract import ROBOT_FLIGHT_TILES, EntitySpec, geometry, yaw_for
 from .sheet import ENGINE_SHADOW_STRENGTH, _over, _post, filename_for, post_mode, recipe_tinted
 from .views import CARDINAL, effective_footprint, output_names, resolve
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 GROUND = (86, 92, 74)
@@ -34,6 +37,7 @@ def runtime_tinted(mask: np.ndarray, below: np.ndarray, tint=PLAYER_COLOUR) -> n
     tint.a)`. A player colour's alpha of 0.5 leaves half the ground showing and adds the mask's
     colour, brighter than `_over` of a straight-alpha layer, which would scale the colour by 0.5
     as well. `recipe_tinted` is the colour term's multiply."""
+    import numpy as np
     tint = tuple(tint) + (1.0,) * (4 - len(tint))
     coloured = recipe_tinted(mask, tint[:3])[:, :, :3].astype(np.float32)
     cover = mask[:, :, 3:4].astype(np.float32) / 255.0
@@ -102,6 +106,7 @@ def board(panels, zoom=1, tile=GAME_TILE_PX):
     neighbours placed side by side in the game would be. The footprint is outlined and its
     centre, the entity position, marked. `zoom` upscales the whole board nearest-neighbour, so
     the pixels judged stay the ones the game draws."""
+    import numpy as np
     pad, label_h = 10, 16
     scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     rows = []
@@ -207,6 +212,7 @@ def _layout(spec: EntitySpec, out: Path, name: str,
 
 def _cell(spec: EntitySpec, out: Path, name: str, frame: int,
           direction: str | None, shadow_opacity: float = 1.0) -> Image.Image:
+    import numpy as np
     layout = _layout(spec, out, name, direction)
     count = spec.frames_for(name)
     index = (frame * count // spec.frames if spec.runs_at_loop_time(count) else frame) % count
@@ -250,6 +256,7 @@ def _frame_with_origin(
     shadow_opacity: float = 1.0,
 ) -> tuple[Image.Image, tuple[float, float]]:
     """Return one composite plus its entity origin within the crop."""
+    import numpy as np
     present = [
         name for name in order(spec)
         if name in spec.passes

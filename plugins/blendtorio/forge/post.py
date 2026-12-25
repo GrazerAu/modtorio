@@ -6,9 +6,13 @@ such as the loop seam's Blender script, call it here because Blender bundles no 
 
 from __future__ import annotations
 
-import numpy as np
+from typing import TYPE_CHECKING
+
 
 from .lights import is_tint
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 def post_mode(spec, name: str) -> str:
@@ -21,6 +25,7 @@ def post(name: str, arr: np.ndarray, shadow_opacity: float,
          tint_mode: str = "glow") -> np.ndarray:
     """Pass `name`'s render as its layer ships. Every tint pass packs as `tint` does, in
     `tint_mode`."""
+    import numpy as np
     if is_tint(name):
         name = "tint"
     if name == "base":
