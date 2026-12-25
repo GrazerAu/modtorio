@@ -1494,7 +1494,8 @@ def evidence_still(path: str) -> str:
     saved = scene.render.filepath
     try:
         scene.render.filepath = target
-        bpy.ops.render.render(write_still=True)
+        if bpy.ops.render.render(write_still=True) != {"FINISHED"}:
+            raise RuntimeError(f"evidence render failed: {target}")
     finally:
         scene.render.filepath = saved
     return target
