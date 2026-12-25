@@ -10,7 +10,7 @@ default 0, once through the production base pass (`forge.bl.render._pass`) at 12
 `passes.exr` carries the lit image, the grade's input passes, the `UNGRADED` AOV when the source
 has it, the lit image split by light group (the sun, each fill and the world) and the diffuse and
 glossy colour. The base PNG the same render composites is `base.png`, and `taps.json` records
-the source, frame, occlusion distance and the saved grade's values. `--occlusion` replaces the
+the source, scene, frame, occlusion distance and the saved grade's values. `--occlusion` replaces the
 world's occlusion distance for this render. Nothing is saved to the blend.
 
 The source is the blend Blender opened, so a candidate renders against the build's contract
@@ -75,6 +75,7 @@ def setup(build: str, frame: int, samples: int, variant: str | None = None):
     sc.render.resolution_percentage = 100
     digest = sha256(path).upper()
     identity = {"build": build, "source": str(path), "source_sha256": digest,
+                "scene": sc.name,
                 "pinned": digest == source.expected_sha256.upper(),
                 "frame": frame, "source_frame": spec.source_frame(frame, "base"),
                 "samples": samples, "resolution": [g.res_x, g.res_y]}

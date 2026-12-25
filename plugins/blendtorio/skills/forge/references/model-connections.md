@@ -69,7 +69,8 @@ place's `KEY` and `KIND`, then check it with `render_kit` and `kit_problems`.
 - `render_kit` renders each place through the body's camera and light, every other solid a
   holdout, with its shadow alone in the shadow pass, crops it and writes its shift from the
   target tile. A fully hidden place takes `util.empty_sprite()`. It records `reach`: whether the
-  picture meets the vanilla flange and the longest ground run before the body.
+  picture meets the vanilla flange and the longest ground run before the body. Launch kit renders
+  through `scripts/background.py` using the default GPU device.
 - A building with `graphics_set_flipped` renders a second set from a mirrored scene
   (`render_kit(..., mirrored=(spec_f, records_f, scene))`), written as each box's
   `mirrored_pipe_picture`.

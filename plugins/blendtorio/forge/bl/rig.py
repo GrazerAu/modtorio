@@ -811,8 +811,10 @@ def apply(spec: EntitySpec, samples: int = 128, yaw_deg: float = 0.0,
     if problems:
         raise ValueError("invalid source render settings: " + "; ".join(problems))
     values = {} if defaults is None else {"values": defaults}
+    saved_lights = None
     if spec.source_lighting == "preserve":
         _preserved_lighting(spec)
+        saved_lights = _light_names()
     else:
         world(**values)
     camera(spec, yaw_deg=yaw_deg)
@@ -820,6 +822,12 @@ def apply(spec: EntitySpec, samples: int = 128, yaw_deg: float = 0.0,
         sun(yaw_deg=yaw_deg, light=sunmod.of(spec), **values)
         fill(spec, yaw_deg=yaw_deg, **values)
     ground(spec)
+    if saved_lights is not None and (added := _light_names() - saved_lights):
+        # The camera and ground live in the file's one rig collection (`_collection`), so placing
+        # them in a scene that does not link it brings the lights another scene keeps there.
+        raise ValueError(f"preserved source lighting: {COLLECTION} would add lights "
+                         f"{sorted(added)} to scene {bpy.context.scene.name!r}; link {COLLECTION} "
+                         "in every scene and keep a light of one scene only outside it")
     render_settings(spec, samples=samples)
 
 
@@ -899,6 +907,10 @@ def runtime_render_setup(spec: EntitySpec) -> dict:
         "view_settings": {attr: getattr(scene.view_settings, attr)
                           for attr in ("view_transform", "look", "exposure", "gamma")},
     }
+
+
+def _light_names() -> set[str]:
+    return {ob.name for ob in bpy.context.scene.objects if ob.type == "LIGHT"}
 
 
 def fills() -> list[bpy.types.Object]:

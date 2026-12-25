@@ -52,7 +52,7 @@ fails only contract problems, as the production gate does.
 |---|---|
 | Invariant | `FORGE_Camera` orthographic, horizontal sensor fit, no lens shift, tilted `tilt_deg` about X, `ortho_scale` the frame width in tiles; the contract's resolution; 8-bit RGBA PNG on transparent film; passes `base`, `shadow`, `mechanism`, `glow`, `tint`, `smoke`; no `FORGE_` holdout and no casting holdout; the colour standard below |
 | Default | `FORGE_Sun` strength 8.6, direction and 1-degree disc from `forge/sun.py`; `FORGE_Fill` non-casting AREA, strength 78; a ground-horizon-sky world gradient; `FORGE_Ground` shadow catcher. A project may set `sun_strength`, `fill_strength`, `ambient_strength`, the colours and `grade` (`forge.scene.PROJECT_KEYS`) |
-| Pinned override | a digest-pinned open-scene source's `source_lighting="preserve"` (keeps saved lights and world; still needs `FORGE_Sun` on `forge.sun`'s direction and a non-casting `FORGE_Fill`) or `source_compositor_passes` (saved compositor on the named passes; `("base",)` keeps it off the others) |
+| Pinned override | a digest-pinned open-scene source's (`BlendSource`, or a `VariantSource` of scenes of one `.blend`) `source_lighting="preserve"` (keeps saved lights and world; still needs `FORGE_Sun` on `forge.sun`'s direction and a non-casting `FORGE_Fill`) or `source_compositor_passes` (saved compositor on the named passes; `("base",)` keeps it off the others) |
 
 ### Colour standard
 
@@ -62,8 +62,12 @@ standard. Keep sun, fill and world constant across views.
 
 ## Render controls
 
-- `FORGE_CYCLES_DEVICE`: `CPU` skips GPU detection; `GPU` requires one; `EITHER` may fall back to
-  the CPU for a few stills nothing ships. `FORGE_RENDER_THREADS` sets a fixed thread count.
+- `FORGE_CYCLES_DEVICE`: leave unset for default GPU rendering (including multi-frame connection
+  kits and review composites). `CPU` skips GPU detection (only for tests, CPU-only hosts, or small
+  diagnostics; `run.py` warns on multi-frame stages). `GPU` requires a GPU backend. `EITHER` may
+  fall back to the CPU only for a few throwaway stills (`<= 4` frames when declared via
+  `forge_gpu_queue.job()`, and rejected on multi-frame `run.py` stages). `FORGE_RENDER_THREADS`
+  sets a fixed thread count.
 - Background GPU renders join a per-user queue (`forge/bl/gpu_queue.py`): one job at a time,
   `FORGE_GPU_TURN_SECONDS` (default 600) before yielding to a waiter, `FORGE_GPU_SLOTS` (default
   1), `FORGE_GPU_QUEUE=0` to disable. GUI sessions never queue. Wrap a background bake in

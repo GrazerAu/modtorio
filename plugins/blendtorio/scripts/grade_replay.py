@@ -3,7 +3,7 @@
     blender -b <source.blend> --python-exit-code 1 -P scripts/grade_replay.py -- <passes.exr> <out-dir>
         ["Input Name=value" ...]
 
-Opens the EXR in an empty scene beside the build's declared scene of the source, the build and
+Opens the EXR in an empty scene beside the source scene the passes came from, the build, scene and
 frame size coming from the `taps.json` beside the EXR. Rebuilds the grade group with
 `forge.bl.grade.build_group` from the mask geometry the saved group recorded, at the saved
 group's input values with any overrides, such as `"AO Strength=0.8"`. Writes each stage as a
@@ -56,8 +56,11 @@ def taps_record(exr: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def source_scene(build: str):
-    declared = getattr(entities.load(build).SPEC.source, "scene", None)
+def source_scene(record: dict):
+    """The scene the passes were rendered from. A `taps.json` from before it named one takes the
+    build's declared scene, else the active scene."""
+    declared = (record.get("scene")
+                or getattr(entities.load(record["build"]).SPEC.source, "scene", None))
     return bpy.data.scenes[declared] if declared else bpy.context.scene
 
 
@@ -67,7 +70,7 @@ def main() -> None:
     changed = overrides(argv[2:])
     out.mkdir(parents=True, exist_ok=True)
     record = taps_record(exr)
-    src = source_scene(record["build"])
+    src = source_scene(record)
     node = grade._group_node(src)
     if node is None:
         raise SystemExit(f"scene {src.name!r} has no forge grade to replay")

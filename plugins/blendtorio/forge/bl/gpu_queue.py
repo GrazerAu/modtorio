@@ -136,6 +136,12 @@ CPU_SAMPLE_SECONDS = 0.2
 # A machine with every core busy read free on 1 reading in 12, and one such reading would set
 # the device for the life of the process.
 CPU_STEADY_READINGS = 5
+# Whole-job frame ceiling for EITHER CPU spillover (`forge_gpu_queue.job(total)`). Larger jobs
+# wait for the GPU instead of committing dozens of frames to CPU.
+CPU_EITHER_MAX_FRAMES = 4
+MULTI_FRAME_STAGES = frozenset({
+    "render", "review-render", "belt", "structure", "rotated", "resource", "item",
+})
 POLL_SECONDS = 0.05
 NOTE_SECONDS = 45.0
 TAG = "_forge_gpu_queue"
@@ -825,6 +831,43 @@ def _wants(scene) -> bool:
     return True
 
 
+def check_stage_device(stage: str | None) -> str | None:
+    """Enforce device policy for multi-frame `run.py` stages.
+
+    Refuses `FORGE_CYCLES_DEVICE=EITHER` on shipping and review render stages so multi-frame jobs
+    wait for the GPU instead of spilling to CPU. Logs and returns a warning when
+    `FORGE_CYCLES_DEVICE=CPU` is forced on those stages without breaking tests or CPU-only hosts.
+    """
+    if stage not in MULTI_FRAME_STAGES:
+        return None
+    device = os.environ.get("FORGE_CYCLES_DEVICE")
+    if device == "EITHER":
+        raise ValueError(
+            f"FORGE_CYCLES_DEVICE=EITHER is not allowed for stage {stage!r}: "
+            "wait for the GPU instead of spilling multi-frame renders to CPU"
+        )
+    if device == "CPU":
+        warning = (
+            f"[forge] WARNING: FORGE_CYCLES_DEVICE=CPU on stage {stage!r}; multi-frame renders "
+            "run much slower on CPU and hold the single worker slot. Unset FORGE_CYCLES_DEVICE "
+            "to render on GPU."
+        )
+        print(warning, flush=True)
+        return warning
+    return None
+
+
+def _declared_job_frames() -> int | None:
+    """Whole-job frame count declared via `forge_gpu_queue.job(total)` for this PID, if any."""
+    path = progress_dir() / f"{os.getpid()}.job"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        total = data.get("total")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return total if type(total) is int and total >= 0 else None
+
+
 def _take() -> GpuQueue:
     """Wait for a ticket on the device this process renders on, choosing the device first in a
     process that may use either."""
@@ -842,7 +885,12 @@ def _take() -> GpuQueue:
         note(entry.acquire(before_wait=free))
         return entry
     entry = GpuQueue(queue_dir(), slots())
-    if not _either or _device == "GPU":
+    declared = _declared_job_frames() if (_either and _device is None) else None
+    if not _either or _device == "GPU" or (declared is not None and declared > CPU_EITHER_MAX_FRAMES):
+        if _either and _device is None and declared is not None and declared > CPU_EITHER_MAX_FRAMES:
+            _log(f"job declares {declared} frames (>{CPU_EITHER_MAX_FRAMES}); waiting for the GPU "
+                 "instead of spilling to CPU")
+            _device = "GPU"
         note(entry.acquire(before_wait=free))
         return entry
     cpu = GpuQueue(cpu_dir(), CPU_SLOTS)

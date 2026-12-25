@@ -69,7 +69,8 @@ import re
 from . import sun as sunmod
 from .cameras import Camera
 from .lights import RECEIVED, TINT, TINT_PREFIX, is_tint
-from .sources import BlendSource, ProceduralSource, Source, select as select_source
+from .sources import (BlendSource, ProceduralSource, Source, VariantSource,
+                      master as source_master, select as select_source)
 from .views import (
     ViewSet,
     effective_footprint,
@@ -743,12 +744,20 @@ def source_render_settings_problems(spec: EntitySpec) -> list[str]:
         elif len(set(passes)) != len(passes) or set(passes) - set(spec.passes):
             problems.append("source_compositor_passes names duplicate or undeclared passes")
     if spec.source_lighting == "preserve" or passes is not None:
-        source = spec.source
-        if not isinstance(source, BlendSource) or source.mode != "open-scene":
-            problems.append("saved lighting/compositor settings require one open-scene BlendSource")
-        elif (not isinstance(source.expected_sha256, str) or len(source.expected_sha256) != 64
-                or any(c not in "0123456789abcdefABCDEF" for c in source.expected_sha256)):
-            problems.append("saved lighting/compositor settings require a digest-pinned BlendSource")
+        varied = isinstance(spec.source, VariantSource)
+        sources = [child for _, child in spec.source.variants] if varied else [spec.source]
+        if not sources or any(not isinstance(source, BlendSource) or source.mode != "open-scene"
+                              for source in sources):
+            problems.append("saved lighting/compositor settings require one open-scene BlendSource, "
+                            "or a VariantSource whose every variant is one")
+        elif any(not isinstance(source.expected_sha256, str) or len(source.expected_sha256) != 64
+                 or any(c not in "0123456789abcdefABCDEF" for c in source.expected_sha256)
+                 for source in sources):
+            problems.append("saved lighting/compositor settings require a digest-pinned BlendSource"
+                            + (" for every variant" if varied else ""))
+        elif varied and source_master(spec.source) is None:
+            problems.append("saved lighting/compositor settings require every variant to be a scene "
+                            "of one .blend under one digest")
     return problems
 
 

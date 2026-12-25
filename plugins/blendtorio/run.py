@@ -235,10 +235,16 @@ def _production_render(bl_render, mod, spec, outdir: str, *, samples: int,
     not try to resolve that synthesized, variant-less shape against the
     multi-source authority: every real source is selected by the validated
     authored ``view_rows`` immediately before its facing renders.
+
+    Saved lighting and compositor settings hold only for a pinned saved file, so their
+    stand-in is the variants' one file with no scene named.
     """
     render_spec = spec
     if authored_views is not None and isinstance(spec.source, VariantSource):
-        render_spec = replace(spec, source=ProceduralSource("prepared_view_source"))
+        stand_in = ProceduralSource("prepared_view_source")
+        if spec.source_lighting == "preserve" or spec.source_compositor_passes is not None:
+            stand_in = replace(source_master(spec.source), scene=None)
+        render_spec = replace(spec, source=stand_in)
     return bl_render.render(
         render_spec, outdir, samples=samples,
         allow_directions=allow_directions,
@@ -448,6 +454,12 @@ def _item_only(mod, a: argparse.Namespace) -> None:
 
 def main() -> None:
     a = _args(sys.argv)
+    from forge.bl import gpu_queue
+
+    try:
+        gpu_queue.check_stage_device(a.stage)
+    except ValueError as exc:
+        raise SystemExit(f"[forge] {exc}") from None
     mod = load_build(a.build)
     if a.stage == "item-geometry":
         # Build every pose and check it shows geometry, with no GPU spent (`forge.item`).

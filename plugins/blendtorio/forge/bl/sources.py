@@ -105,6 +105,50 @@ def apply_render_metadata(spec) -> None:
         ob[PASS_MEMBERSHIP] = ",".join(passes)
 
 
+def _foreign_render_layers(tree, scene, seen=None) -> list[str]:
+    """Nodes in `tree`, at any depth, that read the render of a scene other than `scene`: Render
+    Layers, and Cryptomatte set to read a render."""
+    seen = set() if seen is None else seen
+    if tree is None or tree.as_pointer() in seen:
+        return []
+    seen.add(tree.as_pointer())
+    foreign = []
+    for node in tree.nodes:
+        reads = node.type == "R_LAYERS" or (node.type == "CRYPTOMATTE_V2"
+                                            and node.source == "RENDER")
+        if reads and (node.scene is None or node.scene.name != scene.name):
+            foreign.append(f"{tree.name}/{node.name} reads "
+                           f"{node.scene.name if node.scene is not None else None!r}")
+        foreign += _foreign_render_layers(getattr(node, "node_tree", None), scene, seen)
+    return foreign
+
+
+def check_variant_compositor(spec) -> None:
+    """Refuse a variant's loaded scene that would not draw through its own saved compositor.
+
+    Two scenes of one file can disagree here where a one-scene source cannot: a copied scene's
+    compositor still reads the scene it was copied from, so the view would show the other view's
+    machine, and a scene saved without the compositor its build pins would change tone when the
+    building turns."""
+    passes = spec.source_compositor_passes
+    if (not isinstance(spec.source, VariantSource) or passes == ()
+            or (passes is None and spec.source_lighting != "preserve")):
+        return
+    scene = bpy.context.scene
+    tree = (getattr(scene, "compositing_node_group", None) or getattr(scene, "node_tree", None)
+            if scene.render.use_compositing else None)
+    if tree is None:
+        if passes:
+            raise ValueError(f"variant scene {scene.name!r} has no active compositor, but "
+                             f"source_compositor_passes={passes} draws those passes through one")
+        return
+    foreign = _foreign_render_layers(tree, scene)
+    if foreign:
+        raise ValueError(f"variant scene {scene.name!r} would draw another scene: "
+                         f"{'; '.join(foreign)}. Give each variant scene its own compositor whose "
+                         "Render Layers and Cryptomatte nodes read that scene")
+
+
 def clean_scene() -> None:
     """Empty the scene. Headless Blender starts with a cube, light and camera."""
     for ob in list(bpy.data.objects):
@@ -134,6 +178,7 @@ def prepare(module, spec, root: Path, *, variant: str | None = None):
             raise AttributeError("extend source requires extend_source(spec) in the build adapter")
         hook(spec)
     apply_render_metadata(spec)
+    check_variant_compositor(spec)
 
 
 def linked_libraries() -> list:

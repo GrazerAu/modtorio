@@ -108,8 +108,16 @@ fixed views only. A pinned source keeps it to the body with `source_compositor_p
 ## Pinned compositors
 
 `source_compositor_passes` and `source_lighting="preserve"` need a digest-pinned open-scene
-`BlendSource`. Keep any saved compositor off the shadow, glow and glow-tint passes. A pass keeping
-a saved compositor raises when any group node in it has no node tree, which would render black.
+`BlendSource`, or a `VariantSource` whose every variant is one, all scenes of one `.blend` under
+one digest. Each view draws with its own scene's world, compositor and extra lights. With
+`preserve`, every scene must link the same `FORGE_Sun` and `FORGE_Fill` objects, which are found by
+name; only extra lights can differ, and one that a single scene keeps stays out of the shared
+`FORGE_Rig` collection. A variant scene raises when a Render Layers or Cryptomatte node in its
+compositor reads another scene, or when `source_compositor_passes` names passes and the scene has
+no active compositor.
+
+Keep any saved compositor off the shadow, glow and glow-tint passes. A pass keeping a saved
+compositor raises when any group node in it has no node tree, which would render black.
 
 ## Read gates
 
