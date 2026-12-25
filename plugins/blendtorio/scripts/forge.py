@@ -1549,8 +1549,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except workers.AdmissionTimeout as exc:
-        print(f"[forge] {exc}", file=sys.stderr)
-        return 2
+        return exc.report()
 
 
 if __name__ == "__main__":

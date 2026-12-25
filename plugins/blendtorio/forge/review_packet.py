@@ -977,6 +977,8 @@ def _part_closeups(build: str, candidate: Path, packet: Path, groups: dict[str, 
         receipt = richness.render_parts(build, candidate,
                                         {slug: g["objects"] for slug, g in groups.items()},
                                         packet / "parts", focus=focus or None)
+    except workers.AdmissionTimeout:
+        raise
     except Exception as exc:  # every close-up of the pass is then missing: one finding names all
         receipt, failure = {}, f"{type(exc).__name__}: {exc}"
         findings.append("review image not written: "
@@ -1089,6 +1091,8 @@ def _richness(build: str, spec, config: dict, candidate: Path, packet: Path, ind
         blocking, notes = blocking + failed, notes + untagged
         notes += richness.reserved_attribute_notes(record)
         richness.write(record, packet / richness.NAME)
+    except workers.AdmissionTimeout:
+        raise
     except Exception as exc:  # the plain-part check did not run, so it cannot pass
         findings.append(f"richness and plain parts not measured: {type(exc).__name__}: {exc}")
         return None, None
@@ -1170,6 +1174,8 @@ def _render_variants(build: str, spec, config: dict, source: Path, source_hash: 
     for name, env in _review_variants(config).items():
         try:
             _render_variant(build, spec, source, source_hash, packet, indices, name, env)
+        except workers.AdmissionTimeout:
+            raise
         except Exception as exc:  # the other variants and the packet images still go ahead
             findings.append(f"review variant not rendered: {name}: {type(exc).__name__}: {exc}")
             continue

@@ -171,6 +171,8 @@ def run_blender(op: str, job: dict, *, log: Path | None = None,
         try:
             done = workers.run(argv, stage="convert", cwd=ROOT, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=timeout)
+        except workers.AdmissionTimeout:
+            raise
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ConvertError(f"Blender did not run {op}: {exc}") from exc
         if log is not None:

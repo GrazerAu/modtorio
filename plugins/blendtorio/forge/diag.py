@@ -186,6 +186,8 @@ def run(name: str, args: Sequence[str], source: str | None = None, *,
         print(f"forge diag {name}: {exc}")
         return 2
     code = (runner or (lambda a: workers.run(a, cwd=ROOT, check=False).returncode))(command)
+    if code == workers.AdmissionTimeout.exit_code:
+        return code
     if code in tool.findings:
         print(f"[diag] {name} reported a finding (exit {code}); a diagnostic is not a verdict")
         return 0

@@ -182,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
     out = a.out or paths.store() / "work" / "swatches"
     try:
         return run_board(ids, out, a.samples)
+    except workers.AdmissionTimeout as exc:
+        return exc.report()
     except (RuntimeError, ValueError, OSError) as error:
         print(f"[swatches] could not measure: {error}", file=sys.stderr)
         return 2

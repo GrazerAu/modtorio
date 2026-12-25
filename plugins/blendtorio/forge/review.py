@@ -93,6 +93,8 @@ def run_command(argv, *, cwd=ROOT, stall=STALL_SECONDS, log_dir=None):
     try:
         rc, output = _watched(argv, cwd, stall)
         status = "stalled" if rc is None else "success" if rc == 0 else "nonzero_exit"
+        if rc == workers.AdmissionTimeout.exit_code and '"outcome": "admission_timeout"' in output:
+            status = "admission_timeout"
         if rc is None:
             output += f"\n[forge] stopped: it printed nothing for {stall:g} s\n"
     except workers.AdmissionTimeout as exc:

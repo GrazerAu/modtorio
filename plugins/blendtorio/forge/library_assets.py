@@ -336,6 +336,8 @@ def run_blender(op: str, job: dict, *, timeout: float = 3600.0) -> dict:
         try:
             done = workers.run(argv, stage="library", cwd=ROOT, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=timeout)
+        except workers.AdmissionTimeout:
+            raise
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise LibraryError(f"Blender did not run {op}: {exc}") from exc
         if done.returncode != 0 or not result_path.is_file():

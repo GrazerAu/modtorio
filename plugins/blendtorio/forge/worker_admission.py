@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,8 +27,15 @@ NOTE_SECONDS = 45
 _spawn_lock = threading.Lock()
 
 
-class AdmissionTimeout(TimeoutError):
-    """A worker could not start before its admission deadline."""
+class AdmissionTimeout(Exception):
+    """A memory wait expired before spawn. Never classify as a child I/O error."""
+
+    exit_code = 75
+
+    def report(self):
+        print(json.dumps({"outcome": "admission_timeout", "reason": str(self)}),
+              file=sys.stderr, flush=True)
+        return self.exit_code
 
 
 @dataclass(frozen=True)
@@ -78,8 +86,34 @@ def _legacy_roots():
         base = Path(local)
         yield base / "forge" / "gpu-queue"
         packages = base / "Packages"
-        for package in packages.glob("OpenAI.Codex_*"):
-            yield package / "LocalCache" / "Local" / "forge" / "gpu-queue"
+        for package in packages.glob("*"):
+            candidate = package / "LocalCache" / "Local" / "forge" / "gpu-queue"
+            if candidate.is_dir():
+                yield candidate
+
+
+def _older_engines():
+    """Report possible bypasses. A cache entry alone cannot prove a live session."""
+    for host, variable in (("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")):
+        base = Path(os.getenv(variable) or Path.home() / ("." + host)) / "plugins"
+        cache = base / "cache" / "modtorio" / "blendtorio"
+        for folder in sorted(cache.glob("*")):
+            if not (folder / "scripts" / "forge.py").is_file():
+                continue
+            if (folder / "forge" / "worker_admission.py").is_file():
+                continue
+            try:
+                version = json.loads((folder / "engine.json").read_bytes()).get("version")
+            except (OSError, ValueError, AttributeError):
+                version = None
+            yield f"{host} {version or folder.name}"
+
+
+def _warn_versions():
+    versions = list(_older_engines())
+    if versions:
+        _note("older Blendtorio copies found (" + ", ".join(versions)
+              + "). Sessions using them bypass worker admission. Check their version.")
 
 
 def diagnostics():
@@ -90,6 +124,7 @@ def diagnostics():
                 startup=os.environ.get("BLENDER_SYSTEM_SCRIPTS"),
                 active_legacy=[str(p) for p in _legacy_roots() if p != root and
                                any(d.exists() and any(d.glob("*.ticket")) for d in (p, p / "cpu"))],
+                cached_without_admission=list(_older_engines()),
                 worker_policy=str(root / "workers" / "policy.json"),
                 coverage="Forge launches and live device tickets. Other Blender processes use headroom only.")
 
@@ -172,6 +207,22 @@ def _arg(argv, flag):
     return argv[argv.index(flag) + 1] if flag in argv[:-1] else None
 
 
+def _configured(program, executable):
+    if executable is None:
+        from .gates import blender
+        executable = blender()
+    def resolve(value):
+        path = Path(value)
+        if path.parent == Path("."):
+            path = Path(shutil.which(str(value)) or value)
+        return path.resolve(strict=False)
+    try:
+        actual, expected = resolve(program), resolve(executable)
+        return actual == expected or actual.samefile(expected)
+    except (OSError, ValueError):
+        return Path(program) == Path(executable)
+
+
 def background(argv, executable=None):
     """A Python controller may carry Blender arguments after its own name."""
     if not argv or isinstance(argv, (str, bytes)):
@@ -179,10 +230,9 @@ def background(argv, executable=None):
     args = list(map(str, argv))
     if not {"-b", "--background"}.intersection(args[1:args.index("--") if "--" in args else None]):
         return False
-    if executable is None:
-        from .gates import blender
-        executable = blender()
-    return Path(args[0]) == Path(executable)
+    # A second installation or a PATH spelling must not bypass the gate.
+    name = Path(args[0]).name.lower()
+    return name in {"blender", "blender.exe"} or _configured(args[0], executable)
 
 
 def _stamp(handle):
@@ -229,6 +279,7 @@ def _fifo(argv, stage):
     token = _policy_id(policy)
     legacy = []
     if not os.getenv(queue.ENV_DIR):
+        _warn_versions()
         for old in _legacy_roots():
             if old != root.parent and old.exists():
                 legacy.extend((old, old / "cpu"))
@@ -238,8 +289,10 @@ def _fifo(argv, stage):
         _note(f"nonstandard GPU policy at {root.parent}: enabled={queue.enabled()}, slots={queue.slots()}")
     entry = _Waiting(root / "waiting")
     start = time.monotonic()
+    pressure_since = None
     next_note = 0
     last_reason = ""
+    warned_unmanaged = False
     record = dict(request=uuid.uuid4().hex, parent=os.getpid(), parent_start=_stamp(-1),
                   build=_arg(argv, "--build"), stage=stage or "unknown", submitted=time.time())
     try:
@@ -252,15 +305,14 @@ def _fifo(argv, stage):
                 if ahead is None:
                     raise OSError("worker ticket disappeared")
                 reason = "FIFO"
-                if elapsed >= policy.deadline_s:
-                    reason = last_reason if next_note else reason
-                    _record(root / "history.jsonl", dict(record, outcome="timeout", reason=reason,
-                                                         wait_s=elapsed), append=True)
-                    raise AdmissionTimeout(f"Blender admission timeout: {reason}, waited {elapsed:.1f}s")
                 if not ahead:
                     leases = _active(active)
                     single = not stage or any(p.name.startswith("solo-") for p in leases)
                     count = _process_count(leases, legacy)
+                    if count > len(leases) and not warned_unmanaged:
+                        _note("unmanaged device job detected. Older Forge sessions including "
+                              "0.5.2 may share this device queue without worker admission.")
+                        warned_unmanaged = True
                     try:
                         free = memory_mib()
                     except OSError:
@@ -274,6 +326,19 @@ def _fifo(argv, stage):
                                       wait_reason=last_reason, worker_limit=policy.limit)
                         yield root, active / name, record
                         return
+                # No deadline runs behind another request or a busy worker.
+                # Bound only a continuous memory/telemetry refusal at the head.
+                if ahead or reason in ("worker capacity", "draining previous worker policy"):
+                    pressure_since = None
+                elif pressure_since is None:
+                    pressure_since = elapsed
+                elif elapsed - pressure_since >= policy.deadline_s:
+                    pressure = elapsed - pressure_since
+                    _record(root / "history.jsonl",
+                            dict(record, outcome="admission_timeout", reason=reason,
+                                 wait_s=elapsed, pressure_s=pressure), append=True)
+                    raise AdmissionTimeout(f"Blender admission timeout: {reason}, "
+                                           f"blocked {pressure:.1f}s, total wait {elapsed:.1f}s")
                 message = f"{reason}, position {len(ahead)+1}, waited {elapsed:.1f}s"
                 last_reason = reason
                 if elapsed >= next_note:
@@ -335,7 +400,8 @@ def launch(argv, *, stage=None, executable=None, **options):
     args = list(map(str, argv))
     flags = args[1:args.index("--") if "--" in args else None]
     script = _arg(flags, "-P") or _arg(flags, "--python")
-    if not stage and script and Path(script) == Path(__file__).resolve().parents[1] / "run.py":
+    if (not stage and script and Path(script) == Path(__file__).resolve().parents[1] / "run.py"
+            and _configured(args[0], executable)):
         stage = _arg(args, "--stage")
     with _fifo(args, stage) as (root, lease, record):
         base = options.get("env")
@@ -397,4 +463,5 @@ def run(argv, *, stage=None, executable=None, **options):
 
 
 if __name__ == "__main__":
+    _warn_versions()
     print(json.dumps(diagnostics(), indent=2))

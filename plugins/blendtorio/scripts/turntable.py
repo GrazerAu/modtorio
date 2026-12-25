@@ -156,7 +156,10 @@ def render_views(build: str, spec, out: Path, samples: int) -> float:
     ]
     print(f"[turntable] rendering 4 views at {samples} samples")
     t0 = time.perf_counter()
-    proc = workers.run(cmd, stage="turntable", cwd=str(ROOT))
+    try:
+        proc = workers.run(cmd, stage="turntable", cwd=str(ROOT))
+    except workers.AdmissionTimeout as exc:
+        raise SystemExit(exc.report()) from None
     dt = time.perf_counter() - t0
     if proc.returncode != 0:
         raise SystemExit(f"[turntable] render failed with exit code {proc.returncode}")
