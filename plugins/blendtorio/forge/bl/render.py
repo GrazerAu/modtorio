@@ -1146,6 +1146,8 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
                 rig.validate_preserved_sun(spec, name)
                 path = os.path.join(pdir, f"{i:04d}.png")
                 scene.render.filepath = path
+                if os.getenv("FORGE_WORKER_REQUEST"):
+                    print(f"[forge] rendering {label.strip()} {name} {i:04d}", flush=True)
                 bpy.ops.render.render(write_still=True)
                 if not paths and runtime_setup is not None:
                     setup = rig.runtime_render_setup(spec)

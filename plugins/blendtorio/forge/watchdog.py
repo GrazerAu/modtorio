@@ -102,6 +102,9 @@ class Watch:
         if "waiting for pid " in line and "queue" in line:
             self.nested = now + WAIT_TTL
             return
+        recorder = getattr(self.proc, "_forge_recorder", None)
+        if recorder:
+            recorder.observe(line)
         token = " ".join(_STEP.findall(line))
         if token and token not in self.steps:
             self.steps.append(token)
@@ -143,6 +146,9 @@ class Watch:
             return
         with self.lock:
             self.sample = now
+            recorder = getattr(self.proc, "_forge_recorder", None)
+            if recorder:
+                recorder.tick()
             self.read_event(now)
             if self.wait and now >= self.wait_until:
                 self.wait = ""
@@ -181,25 +187,137 @@ class Watch:
 
 @contextmanager
 def background(proc):
-    """Observe communicate() without competing for its pipes or changing timeout semantics."""
+    """Observe an admitted process without competing with output readers."""
     def observe():
         try:
-            watch = Watch(proc)
+            recorder = getattr(proc, "_forge_recorder", None)
+            if recorder and recorder.record.get("stage") in ("review-render", "review-frames", "render"):
+                recorder.tick()
             while not stop.wait(SAMPLE) and proc.poll() is None:
                 watch.tick()
         except Exception as exc:
             emit(f"observation unavailable: {exc}")
 
     try:
+        watch = Watch(proc)
         stop = threading.Event()
         thread = threading.Thread(target=observe, daemon=True)
         thread.start()
     except Exception as exc:
         emit(f"observation unavailable: {exc}")
-        thread = None
+        watch = thread = None
     try:
-        yield
+        yield watch
     finally:
         if thread is not None:
             stop.set()
             thread.join(1)
+
+
+@contextmanager
+def streams(options):
+    """Prepare both readers before spawn. Pass bytes through or retain them as requested."""
+    import io
+    import locale
+    import subprocess
+
+    capture = options.get("stdout") == options.get("stderr") == subprocess.PIPE
+    inherited = options.get("stdout") is None and options.get("stderr") is None
+    targets = [getattr(stream, "buffer", None) for stream in (sys.stdout, sys.stderr)]
+    if ((not capture and not (inherited and all(targets))) or
+            options.get("stdin") == subprocess.PIPE or options.get("bufsize") == 0):
+        yield None
+        return
+
+    text = any(options.get(k) for k in ("text", "encoding", "errors", "universal_newlines"))
+    encoding = options.get("encoding") or ("utf8" if sys.flags.utf8_mode else locale.getpreferredencoding(False))
+    errors = options.get("errors") or "strict"
+    original = options.copy()
+    ready = threading.Event()
+    threads = []
+    child = observer = None
+    data = [bytearray(), bytearray()]
+    failures = []
+
+    def read(index):
+        ready.wait()
+        if child is None:
+            return
+        stream = (child.stdout, child.stderr)[index]
+        target = targets[index]
+        watch = observer
+        try:
+            while True:
+                chunk = stream.read1(65536)
+                if chunk and capture:
+                    data[index].extend(chunk)
+                elif chunk and target:
+                    try:
+                        target.write(chunk)
+                        target.flush()
+                    except (ValueError, OSError) as exc:
+                        target = None
+                        failures.append(exc)
+                if watch:
+                    try:
+                        watch.output(chunk, index, eof=not chunk)
+                    except Exception as exc:
+                        emit(f"stream observation unavailable: {exc}")
+                        watch = None
+                if not chunk:
+                    return
+        except OSError as exc:
+            failures.append(exc)
+
+    def collect(proc, watch, timeout):
+        nonlocal child, observer
+        child, observer = proc, watch
+        ready.set()
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired as exc:
+            proc.kill()
+            proc.wait()
+            for reader in threads:
+                reader.join()
+            if capture:
+                exc.stdout, exc.stderr = map(bytes, data)
+            raise
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        finally:
+            for reader in threads:
+                reader.join()
+        if failures:
+            raise failures[0]
+        if not capture:
+            return None, None
+        proc._forge_bytes = tuple(map(bytes, data))
+        if text:
+            return tuple(io.TextIOWrapper(io.BytesIO(b), encoding, errors).read()
+                         for b in proc._forge_bytes)
+        return proc._forge_bytes
+
+    try:
+        for index in range(2):
+            reader = threading.Thread(target=read, args=(index,), daemon=True)
+            reader.start()
+            threads.append(reader)
+        for key in ("text", "encoding", "errors", "universal_newlines"):
+            options.pop(key, None)
+        options.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except Exception as exc:
+        ready.set()
+        options.clear()
+        options.update(original)
+        emit(f"stream observation unavailable before launch: {exc}")
+        yield None
+        return
+    try:
+        yield collect
+    finally:
+        ready.set()
+        for reader in threads:
+            reader.join()

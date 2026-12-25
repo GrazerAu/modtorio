@@ -19,7 +19,7 @@ import threading
 import time
 import uuid
 
-from . import watchdog
+from . import __version__, render_diagnostics as diagnostics_gpu, watchdog
 
 from .bl import gpu_queue as queue
 
@@ -336,6 +336,23 @@ def _fifo(argv, stage):
     warned_unmanaged = False
     record = dict(request=uuid.uuid4().hex, parent=os.getpid(), parent_start=_stamp(-1),
                   build=_arg(argv, "--build"), stage=stage or "unknown", submitted=time.time())
+    record.update(engine=__version__, estimate_mib=[policy.ram_worker_mib, policy.commit_worker_mib])
+    source = _arg(argv, "--review-sha256")
+    key = None
+    if stage == "review-render" and record["build"] and source and len(source) == 64:
+        try:
+            binary = Path(argv[0]).stat().st_mtime_ns
+        except OSError:
+            binary = None
+        record["source_sha256"] = source
+        if binary:
+            frames = [_arg(argv, "--review-frames"), _arg(argv, "--loop-frames")]
+            key = [__version__, binary, record["build"], stage, source,
+                   _arg(argv, "--samples"), hashlib.sha256(json.dumps(frames).encode()).hexdigest(),
+                   "--directions" in argv, _arg(argv, "--cycles-device")]
+            record["workload"] = key
+    history_checked = False
+    extra_until = 0
     try:
         _check_possible(policy)
     except ImpossibleAdmission as exc:
@@ -367,6 +384,27 @@ def _fifo(argv, stage):
                     reason = blocked(policy, count, single, free)
                     if any(token not in p.name for p in leases):
                         reason = "draining previous worker policy"
+                    if not reason and key:
+                        if not history_checked:
+                            history_checked = True
+                            profiles = []
+                            peaks = diagnostics_gpu.envelope(root, key, profiles)
+                            if profiles:
+                                record["prior_device_samples"] = profiles
+                            if peaks:
+                                record["estimate_mib"] = list(map(max, peaks, record["estimate_mib"]))
+                                extra_until = elapsed + NOTE_SECONDS
+                        # A measured high-water mark is a hint, never an impossible request.
+                        for resource, available, reserve, peak in zip(
+                                ("RAM", "commit"), free or (),
+                                (policy.ram_reserve_mib, policy.commit_reserve_mib), record["estimate_mib"]):
+                            if not reason and available < reserve + peak:
+                                warning = f"{resource} below matched review peak plus reserve ({reserve+peak} MiB)"
+                                if elapsed < extra_until:
+                                    reason = "observed peak: " + warning
+                                else:
+                                    _note("WARNING " + warning + ". Proceeding under shared policy.")
+                                break
                     if not reason:
                         name = ("" if stage else "solo-") + token + "-" + record["request"] + ".lease"
                         record.update(wait_s=round(elapsed, 3), free_mib=free, admitted=time.time(),
@@ -375,7 +413,7 @@ def _fifo(argv, stage):
                         return
                 # No deadline runs behind another request or a busy worker.
                 # Bound only a continuous memory/telemetry refusal at the head.
-                if ahead or reason in ("worker capacity", "draining previous worker policy"):
+                if ahead or reason.startswith("observed peak:") or reason in ("worker capacity", "draining previous worker policy"):
                     pressure_since = None
                     warned_pressure = False
                 elif pressure_since is None:
@@ -430,6 +468,15 @@ class _Counters(ct.Structure):
         (k, ct.c_size_t) for k in "peak_ws ws pp p pnp np private peak_private".split()]
 
 
+def _sample(proc):
+    info = _Counters()
+    peaks = None
+    if ct.windll.psapi.GetProcessMemoryInfo(ct.c_void_p(int(proc._handle)), ct.byref(info),
+                                            ct.sizeof(info)):
+        peaks = [info.peak_ws // MIB, info.peak_private // MIB]
+    return dict(available_mib=memory_mib(), peaks_mib=peaks)
+
+
 def _finish(proc, root, lease, record):
     info = _Counters()
     if ct.windll.psapi.GetProcessMemoryInfo(ct.c_void_p(int(proc._handle)), ct.byref(info),
@@ -438,6 +485,19 @@ def _finish(proc, root, lease, record):
     record.update(exit=time.time(), runtime_s=round(time.time() - record["spawn"], 3),
                   returncode=proc.returncode,
                   outcome="success" if proc.returncode == 0 else "child failed")
+    recorder = getattr(proc, "_forge_recorder", None)
+    if recorder:
+        try:
+            if "peak_private_mib" in record:
+                actual = [record["peak_ws_mib"], record["peak_private_mib"]]
+                if any(a > e for a, e in zip(actual, record["estimate_mib"])):
+                    record["underestimated"] = True
+                    if record["stage"] == "review-render":
+                        _note(f"WARNING {record['request']} working set/private peaks {actual} MiB "
+                              f"vs estimate {record['estimate_mib']} MiB")
+            recorder.finish()
+        except Exception as exc:
+            watchdog.emit(f"diagnostics unavailable: {exc}")
     _record(root / "history.jsonl", record, append=True)
     if queue._reclaim(lease) is not False:
         _discard(lease.with_suffix(".json"))
@@ -483,6 +543,7 @@ def launch(argv, *, stage=None, executable=None, **options):
             except OSError as exc:
                 _note(str(exc))
         proc._forge_state = state
+        proc._forge_recorder = diagnostics_gpu.Recorder(root, record, lambda: _sample(proc), _record)
         target = _arg(args, "--out") or _arg(args, "--output")
         if target and Path(target).is_absolute():
             proc._forge_output = Path(target)
@@ -508,19 +569,33 @@ def run(argv, *, stage=None, executable=None, **options):
         if options.get("stdout") is not None or options.get("stderr") is not None:
             raise ValueError("cannot combine capture_output and explicit output streams")
         options.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    with launch(argv, stage=stage, executable=executable, **options) as proc, proc, watchdog.background(proc):
-        try:
-            out, err = proc.communicate(data, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            proc.kill()  # Preserve the caller's explicit subprocess.run timeout.
-            exc.stdout, exc.stderr = proc.communicate()
-            raise
-        except BaseException:
-            proc.kill()
-            raise
+    with (watchdog.streams(options) as collect,
+          launch(argv, stage=stage, executable=executable, **options) as proc,
+          proc, watchdog.background(proc) as watch):
+        if collect:
+            out, err = collect(proc, watch, timeout)
+        else:
+            out, err = _communicate(proc, data, timeout)
         if check and proc.returncode:
             raise subprocess.CalledProcessError(proc.returncode, argv, output=out, stderr=err)
-        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+        result = subprocess.CompletedProcess(argv, proc.returncode, out, err)
+        result.raw_streams = getattr(proc, "_forge_bytes", None)
+        recorder = getattr(proc, "_forge_recorder", None)
+        result.device_findings = recorder.findings if recorder else []
+        result.worker = recorder.record if recorder else {}
+        return result
+
+
+def _communicate(proc, data, timeout):
+    try:
+        return proc.communicate(data, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()  # Preserve the caller's explicit subprocess.run timeout.
+        exc.stdout, exc.stderr = proc.communicate()
+        raise
+    except BaseException:
+        proc.kill()
+        raise
 
 
 if __name__ == "__main__":

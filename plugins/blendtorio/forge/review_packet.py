@@ -26,6 +26,7 @@ from PIL import Image, ImageDraw
 from .bl import gpu_queue
 from .composite import frame
 from .contract import DIRECTION_YAW
+from .lights import is_tint
 from . import entities, loop_gif, paths, richness, style
 from .gates import blender
 from .review_gate import (ROOT, compositor_inputs, compositor_script, config_path, digest,
@@ -1102,6 +1103,73 @@ def _richness(build: str, spec, config: dict, candidate: Path, packet: Path, ind
              "rows": richness.manifest_entry(record)}, record)
 
 
+def _attempt(base: Path, *, reuse=True) -> Path:
+    """Leave every prior attempt where it is. Only a manifest enters cached validation."""
+    folder = base
+    number = 1
+    while folder.exists():
+        if reuse and ((folder / "manifest.json").exists() or
+                      (folder / "native-review-request.json").exists()):
+            return folder
+        number += 1
+        folder = base.with_name(f"{base.name}-attempt-{number}")
+    return folder
+
+
+def _verify_layers(spec, raw, frames):
+    """Require decodable images for each actual layer, folding static passes as the renderer does."""
+    setup = json.loads((raw / "render-setup.json").read_text(encoding="utf-8"))["views"]
+    verified = {}
+    directions = output_names(spec.views, spec.directions) or (None,)
+    for view, direction in zip(resolve(spec.views, spec.directions), directions, strict=True):
+        name = view.factorio_key or view.name
+        for layer in spec.passes:
+            folder = raw / (direction or "") / layer
+            optional = (layer in view.absent_passes or layer in ("glow", "smoke", "mechanism")
+                        or is_tint(layer))
+            if (folder / ".absent").exists():
+                if optional and layer not in setup[name] and not any(folder.glob("*.png")):
+                    continue
+                raise ValueError(f"unexpected absent layer {folder}")
+            size = tuple(setup[name][layer]["resolution"])
+            indices = sorted({i % spec.frames_for(layer) for i in frames})
+            for i in indices:
+                path = folder / f"{i:04d}.png"
+                with Image.open(path) as image:
+                    if image.format != "PNG" or image.size != size:
+                        raise ValueError(f"wrong render format or dimensions: {path}")
+                    image.verify()
+                with Image.open(path) as image:
+                    image.load()
+            verified[f"{name}/{layer}"] = len(indices)
+    if not verified:
+        raise ValueError("no rendered layers")
+    return verified
+
+
+def _render_log(folder, result, source_hash):
+    streams = getattr(result, "raw_streams", None)
+    payload = b"".join(streams) if streams else (result.stdout + result.stderr).encode("utf-8")
+    (folder / "blender.log").write_bytes(payload)
+    evidence = dict(source_sha256=source_hash, returncode=result.returncode,
+                    worker=getattr(result, "worker", {}), findings=getattr(result, "device_findings", []),
+                    stdout_bytes=len(streams[0]) if streams else None)
+    log = folder / "render-attempt.json"
+    log.write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+    if evidence["findings"]:
+        state = "failed" if result.returncode else "unconfirmed device fault despite exit 0"
+        raise RuntimeError(f"review render {state}: {evidence['findings'][0]['message']} (see {log})")
+    return evidence
+
+
+def _complete(raw, spec, frames, evidence):
+    try:
+        evidence["decoded_layers"] = _verify_layers(spec, raw / spec.id, frames)
+    except (OSError, ValueError, KeyError, SyntaxError, TypeError) as exc:
+        raise RuntimeError(f"incomplete review render in {raw}: {exc}") from exc
+    (raw.parent / "render-attempt.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+
+
 def _render(build: str, spec, source: Path, source_hash: str, packet: Path, indices: list[int],
             loop: list[int] = ()) -> bool:
     """Run the review render: the review frames and the `loop` frames `loop.gif` plays. False
@@ -1118,14 +1186,17 @@ def _render(build: str, spec, source: Path, source_hash: str, packet: Path, indi
             "--loop-frames", ",".join(map(str, loop))]
     if output_names(spec.views, spec.directions):
         argv.append("--directions")
-    result = workers.run(argv, stage="review-render", cwd=ROOT, capture_output=True, text=True, check=False)
-    (packet / "blender.log").write_text(result.stdout + result.stderr,
-                                         encoding="utf-8", newline="\n")
+    (packet / "render-attempt.json").write_text(
+        json.dumps(dict(source_sha256=source_hash, returncode=None)), encoding="utf-8")
+    result = workers.run(argv, stage="review-render", cwd=ROOT, capture_output=True,
+                         text=True, errors="replace", check=False)
+    evidence = _render_log(packet, result, source_hash)
     if result.returncode:
         checks = raw / spec.id / "review-checks.json"
         if checks.is_file() and json.loads(checks.read_text(encoding="utf-8")).get("render_skipped"):
             return False
         raise RuntimeError("review render failed: " + (result.stderr or result.stdout)[-1200:])
+    _complete(raw, spec, [*indices, *loop], evidence)
     return True
 
 
@@ -1156,13 +1227,16 @@ def _render_frames(build: str, spec, source: Path, source_hash: str, raw: Path,
         argv.append("--directions")
     if form:
         argv.append("--review-form")
-    result = workers.run(argv, stage="review-frames", cwd=ROOT, capture_output=True, text=True, check=False,
-                            env={**os.environ, **(env or {})})
     raw.parent.mkdir(parents=True, exist_ok=True)
-    (raw.parent / "blender.log").write_text(result.stdout + result.stderr,
-                                            encoding="utf-8", newline="\n")
+    (raw.parent / "render-attempt.json").write_text(
+        json.dumps(dict(source_sha256=source_hash, returncode=None)), encoding="utf-8")
+    result = workers.run(argv, stage="review-frames", cwd=ROOT, capture_output=True,
+                            text=True, errors="replace", check=False,
+                            env={**os.environ, **(env or {})})
+    evidence = _render_log(raw.parent, result, source_hash)
     if result.returncode:
         raise RuntimeError(f"{what} failed: " + (result.stderr or result.stdout)[-1200:])
+    _complete(raw, spec, indices, evidence)
     return raw
 
 
@@ -2312,6 +2386,7 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
         raise ValueError("unchanged failed source and brief cannot trigger another review")
     packet = paths.out_dir(spec.id) / "review" / hashlib.sha256(
         f"{source_hash}:{target}".encode()).hexdigest()[:20]
+    packet = _attempt(packet)
     if packet.exists():
         if (packet / "native-review-request.json").is_file():
             native = json.loads((packet / "native-review-request.json").read_text(encoding="utf-8"))
@@ -2329,8 +2404,7 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
                     "critiques": _critiques(packet)}
         if (packet / "manifest.json").is_file():
             raise ValueError("review packet already exists for unchanged source and target")
-        # A packet without a manifest stopped at a finding or an error; build it again.
-        shutil.rmtree(packet)
+        raise ValueError("review folder claimed by another attempt")
     count = max(spec.frames_for(name) for name in spec.passes)
     indices = sorted({0, count // 4, count // 2, 3 * count // 4, count - 1,
                       *config.get("review_frames", [])})
@@ -2496,7 +2570,7 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
     target = target_identity(build, spec, form=True)
     family_sources = _family_sources(config)
     key = hashlib.sha256(f"{source_hash}:{target}".encode()).hexdigest()
-    packet = paths.out_dir(spec.id) / "review" / key[:20]
+    packet = _attempt(paths.out_dir(spec.id) / "review" / key[:20])
     manifest_path = packet / "manifest.json"
     if manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -2507,8 +2581,6 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
         if target_identity(build, spec, form=True) != target:
             raise ValueError("form review inputs changed while the cached packet was loading")
     else:
-        if packet.exists():
-            shutil.rmtree(packet)
         packet.mkdir(parents=True)
         base = paths.record_base(build)
         started_ns = time.time_ns()
@@ -2636,8 +2708,7 @@ def preview(build: str, source: Path) -> dict:
                 with clock.stage("inventory"):
                     supplied = _supplied_check(declared, *_object_inventory(
                         [], (declared["file"], snapshot))["objects"])
-            if folder.exists():
-                shutil.rmtree(folder)
+            folder = _attempt(folder, reuse=False)
             folder.mkdir(parents=True)
             with clock.stage("render"):
                 _render_frames(build, spec, snapshot, source_hash, folder / "raw",

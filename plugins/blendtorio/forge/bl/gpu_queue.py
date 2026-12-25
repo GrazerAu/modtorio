@@ -588,6 +588,7 @@ def _ended(reason: str, held: float) -> None:
     """Record that this process's ticket closed. A `turn` keeps the job's figures for its next
     turn; an `idle` or `exit` ends the job."""
     record({"end": round(time.time(), 1), "pid": os.getpid(), "device": _device or "GPU",
+            "request": os.getenv("FORGE_WORKER_REQUEST"), "frame_kind": "callback",
             "reason": reason, "held_s": round(held, 1), "job_s": round(_job["held"] + held, 1),
             "waited_s": round(_job["waited"], 1), "frames": _job["frames"],
             "cancelled": _job["cancelled"], **job_args()})

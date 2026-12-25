@@ -101,6 +101,10 @@ def _watched(argv, cwd, stall, timeout):
                 code = proc.poll()
                 if code is None:
                     _stop(proc)
+                # Observe buffered final errors before launch() records the worker outcome.
+                if proc.poll() is not None and getattr(proc, "_forge_recorder", None):
+                    for reader in readers:
+                        reader.join(5)
             except (KeyboardInterrupt, SystemExit):
                 if proc.poll() is None:
                     _stop(proc)
