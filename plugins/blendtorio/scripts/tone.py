@@ -482,7 +482,9 @@ def footprint_placement(path: Path) -> dict | None:
 
     The header names the spec's footprint, turned for a direction's frame
     (`<direction>/base/0000.png`, or `<direction>/resting/0000.png`); the body layer drawn from
-    a frame of this size gives the scale and shift. The footprint's centre sits `shift` from the
+    a frame of this size gives the scale and shift. A direction's layers are those in its own
+    `<direction> = { ... }` table, whose files another direction can own (`view_pictures`); wiring
+    with no such table is matched on file name. The footprint's centre sits `shift` from the
     frame's centre and its north edge half the footprint's depth above that, on the game's square
     tile grid. None when no wiring places this frame.
     """
@@ -506,14 +508,16 @@ def footprint_placement(path: Path) -> dict | None:
         return None
     spec_tiles = (int(header.group(1)), int(header.group(2)))
     tiles = effective_footprint(spec_tiles, yaw_for(direction)) if direction else spec_tiles
-    for block in re.findall(r"\{\s*filename\s*=.*?\n\s*\},", text, re.S):
+    own = "".join(m.group(2) for m in re.finditer(
+        rf"^([ \t]*){direction}\s*=\s*\{{[ \t]*\n(.*?)^\1\}}", text, re.M | re.S)) if direction else ""
+    for block in re.findall(r"\{\s*filename\s*=.*?\n\s*\},", own or text, re.S):
         name = re.search(r'filename\s*=\s*"[^"]*/([^/"]+)"', block).group(1)
         size = re.search(r"width\s*=\s*(\d+),\s*height\s*=\s*(\d+)", block)
         scale = re.search(r"scale\s*=\s*([0-9.]+)", block)
         shift = re.search(r"by_pixel\(\s*([-0-9.]+),\s*([-0-9.]+)\)", block)
         if ("draw_as_shadow" in block or not name.startswith("animation")
                 # a split pass draws its full frame as `<stem>-static.png` (forge.sheet)
-                or (direction and not re.search(rf"-{direction}(?:-static)?\.png$", name))
+                or (direction and not own and not re.search(rf"-{direction}(?:-static)?\.png$", name))
                 or not (size and scale and shift)
                 or (int(size.group(1)), int(size.group(2))) != (width, height)):
             continue

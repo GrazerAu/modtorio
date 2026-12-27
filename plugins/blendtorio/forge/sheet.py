@@ -252,6 +252,10 @@ def pack(
             managed.update(f for f in os.listdir(dest_root)
                            if any(f.startswith(stem + "-") and SPLIT_SUFFIX.fullmatch(f[len(stem) + 1:])
                                   for stem in stems))
+        # What moving groups held still, for the reader. It is never shipped.
+        managed.update(f"{os.path.splitext(filename_for(spec, name, direction))[0]}-held.png"
+                       for direction in (directions or (None,)) for name in ("base", "mechanism")
+                       if name in spec.passes)
         if directions:
             # A build that changes from the legacy single-view contract to a
             # directional one must retire the old unsuffixed sheets in the
@@ -498,7 +502,8 @@ def _pack_passes(
         if name in spec.split_passes:
             metadata[name]["split"] = _split_pass(
                 spec, name, [arr[y0:y1, x0:x1] for arr in arrays], out_path,
-                metadata[name]["shift_tiles"], written)
+                metadata[name]["shift_tiles"], written,
+                spec.moving_groups if name in ("base", "mechanism") else None, direction)
 
     return written, metadata
 
@@ -526,13 +531,27 @@ def _carry_shadow(spec: EntitySpec, src_root: str,
 
 
 def _split_pass(spec: EntitySpec, name: str, arrays: list[np.ndarray],
-                sheet_path: str, shift: list[float], written: dict) -> dict:
-    """Write the static frame and the tiles beside the full sheet."""
+                sheet_path: str, shift: list[float], written: dict,
+                moving=None, direction: str | None = None) -> dict:
+    """Write the static frame and the tiles beside the full sheet, one tile per group of
+    `moving` (`contract.MovingGroups`) when it is given."""
+    import numpy as np
     from .split import split
 
-    result = split(arrays, additive=spec.additive(name))
     cell_h, cell_w = arrays[0].shape[:2]
     ppt = spec.projection.ppt
+
+    def pixels(box):
+        """A box in tiles from the entity centre as this sheet's frame pixels."""
+        return tuple(round((value - shift[i % 2]) * ppt + (cell_w, cell_h)[i % 2] / 2)
+                     for i, value in enumerate(box))
+
+    rows = [(g.name, pixels(g.box), g.cycle) for g in moving.boxes(direction)] if moving else []
+    try:
+        result = split(arrays, additive=spec.additive(name), groups=rows,
+                       rest=moving.rest if rows else "cut")
+    except ValueError as exc:
+        raise SystemExit(f"[sheet] {spec.id} {direction or ''} {name}: {exc}") from exc
     stem = os.path.splitext(sheet_path)[0]
 
     def place(x0, y0, x1, y1):
@@ -564,7 +583,23 @@ def _split_pass(spec: EntitySpec, name: str, arrays: list[np.ndarray],
             "width": w, "height": h, "frame_count": n, "line_length": spec.line_length,
             "frame_sequence": None if sequence == list(range(1, len(sequence) + 1)) else sequence,
             "shift_tiles": place(x0, y0, x1, y1)})
+        if "name" in tile:
+            out["tiles"][-1]["group"] = tile["name"]
+            fits = ", ".join(f"{cycle}: {e['pixels']} px up to {e['peak']}"
+                             for cycle, e in tile["errors"].items())
+            print(f"[sheet]   {tile['name']}: {w}x{h}, {n} picture(s), cycle {tile['cycle']}; "
+                  f"wrong at a shorter cycle: {fits or 'none divides the loop'}")
+    for group in result["empty"]:
+        print(f"[sheet]   WARNING {direction or ''} {name}: nothing moves in group {group!r}'s box")
     stats = result["stats"]
+    if rows and stats["held_moving"]["pixels"]:
+        held_path = f"{stem}-held.png"
+        view = np.dstack([arrays[0][..., :3] // 2, np.full((cell_h, cell_w), 255, np.uint8)])
+        view[result["held"][:cell_h, :cell_w]] = (255, 60, 60, 255)
+        Image.fromarray(view, "RGBA").save(held_path, optimize=True)
+        print(f"[sheet]   held at frame 0: {stats['held_moving']['pixels']} moving pixel(s) no box "
+              f"touches, changing by up to {stats['held_moving']['peak']} levels, red in "
+              f"{os.path.basename(held_path)}")
     print(f"[sheet] {name:6s} split: {len(out['tiles'])} tile(s), "
           f"{stats['pixel_frames'] / stats['unsplit_pixel_frames']:.1%} of the full sheet's "
           f"pixel-frames, held error <= {stats['held_max']}")

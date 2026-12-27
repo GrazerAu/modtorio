@@ -319,7 +319,7 @@ def _review_measurements(mod, spec, frames, config, direction, construction_resu
     """Every required check's result for one view, and each failure among them. Split callbacks
     measure even after a scene check fails, so one review reports every failure. A legacy
     callback also captures images, so it is skipped after a scene failure. `connections_result`,
-    the body check at the declared fluid places, is a scene check of the view it was measured in."""
+    the body and cover checks at the declared fluid places, is a scene check of the view it was measured in."""
     scene = {'construction_topology': construction_result, 'grime': grime_result}
     if connections_result is not None:
         scene['connections'] = connections_result
@@ -341,13 +341,19 @@ def _review_measurements(mod, spec, frames, config, direction, construction_resu
     return results, _review_failures(results, required, direction)
 
 
-def _connections_result(spec, records):
-    """The body check (`forge.connections.body_check`) at every declared fluid place, as a
-    review check result."""
-    from forge import connections
+def _connections_result(spec, records, declared, root):
+    """The body check (`forge.connections.body_check`) and the pipe cover check (`forge.covers.check`)
+    at every declared fluid place, as a review check result. `spec` is the build's own, since a
+    project's cover script needs whole-tile sizes, and only the unturned view is measured. The cover
+    problems come first: a report cuts a long list short."""
+    from forge import connections, covers
     measured = connections.body_check(spec, records)
-    return {'status': 'FAIL' if measured['problems'] else 'PASS',
-            'measurements': {'places': measured['places'], 'failures': measured['problems']}}
+    found = covers.check(spec, records, declared.get('covers'), root, declared.get('cover_exceptions'))
+    failures = [*(f'pipe cover: {problem}' for problem in found['problems']), *measured['problems']]
+    return {'status': 'FAIL' if failures else 'PASS',
+            'measurements': {'places': measured['places'], 'covers': found['places'],
+                             'covers_accepted': found['accepted'], 'covers_by_eye': found['by_eye'],
+                             'failures': failures}}
 
 
 def _item_spec(mod, a: argparse.Namespace):
@@ -576,7 +582,8 @@ def main() -> None:
                 results, failed = _review_measurements(
                     mod, _view_spec(spec, view), review_frames, construction_config, direction,
                     construction_result, grime_check(),
-                    _connections_result(spec, fluid) if view == body_view else None)
+                    _connections_result(spec, fluid, construction_config['connections'],
+                                        entities.source_root(mod)) if view == body_view else None)
                 failures += failed
                 results.update(extra)
                 checks["views"][view.factorio_key or view.name] = {
@@ -610,6 +617,7 @@ def main() -> None:
     elif a.review_source or a.review_sha256 or a.loop_frames or a.review_render_only or a.review_form:
         raise SystemExit("[forge] candidate source flags are review-render only")
     authored_views = spec.views
+    authored = {"views": spec.views, "directions": spec.directions}
     view_rows = resolve_views(authored_views, spec.directions)
     if authored_views is not None:
         # Existing packers and emitters consume the stable output names. The
@@ -657,7 +665,7 @@ def main() -> None:
         print(describe(spec))
         return
     if a.stage == "lua":
-        print(wiring(spec))
+        print(wiring(replace(spec, **authored)))
         return
     if a.stage == "clearance":
         # No rig, no render: the gate only needs the evaluated meshes. It runs
@@ -933,7 +941,7 @@ def main() -> None:
         if a.preview_facings or a.preview_passes:
             return
         lua_path = os.path.join(a.out, spec.id, "wiring.lua")
-        text = wiring(spec) + "\n"
+        text = wiring(replace(spec, **authored)) + "\n"
         with open(lua_path, "w", encoding="utf-8") as fh:
             fh.write(text)
         print(f"[forge] wiring -> {lua_path}")

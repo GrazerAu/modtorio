@@ -27,10 +27,11 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
 
 ### Scoped previews
 
-For a local edit, use declared facings, zero-based poses and affected passes, for example
+During iteration, render only the changed facings, zero-based poses and passes. Batch related edits
+before each preview and reuse the result until the relevant inputs change. For example, run
 `forge review <build> --source <candidate.blend> --preview --preview-facings north,east --preview-frames 0,6,12 --preview-passes mechanism,glow`.
 Omit a selector for all facings, frame zero or all passes respectively. Check the separate
-sprite-scale images and `preview.json`. Use plain `--preview` to judge the composite and contact.
+sprite-scale images and `preview.json`. Use plain `--preview` once at a checkpoint to judge the composite and contact.
 Neither preview grants approval.
 
 When only an owner-approved south-gap declaration changed, a full checkpoint may use
@@ -56,7 +57,9 @@ Stop on failed proofs and resolve findings before committing to a full render.
 - **Building**. Run `forge validate <build>`. Use `--stage preview` for the pinned first view
   or `forge review <build> --source <candidate.blend> --preview` for a candidate still.
   Reuse current evidence for the same inputs. Skip a separate still when the form or final
-  review already covers the question. After promotion run `forge run <build>` for rendering,
+  review already covers the question. Settle the loop, `split_passes` and `moving_groups` first
+  ([motion check](../forge/references/moving-groups.md)), since a later edit renders again.
+  After promotion run `forge run <build>` for rendering,
   packing, Lua, budget, receipt and production checks.
   If a model gate stops the run, render and pack directly for owner review only. List each
   failure and its cause. A diagnostic turntable cannot establish shipping coverage.
@@ -97,10 +100,15 @@ and findings in `resource-receipt.json`. Skip entity packet, status and promotio
    resource receipt. Hand off only the pinned output listed for that class.
 3. Have the consumer owner install receipt-listed files under the mod's own rules and check
    the packed output in game at game zoom by day and night.
-4. After a building install run `forge status <build> --consumer <deployed-sheet-folder>`.
+4. When Forge prints the memory checklist (a build past 16 MiB), answer each question that applies
+   with a number or a side-by-side clip, in your report to the owner and in the model's `log.md`.
+   Reconsider the levers in [sprite memory](../forge/references/render-output.md#sprite-memory)
+   before you ship it as it is. The build still ships.
+5. After a building install run `forge status <build> --consumer <deployed-sheet-folder>`.
    Verify `handoff.current`, check acceptance against the consumer policy and resolve
-   `handoff.consumer.stale_sheets`. Report construction, export, functional tests and visual
-   acceptance separately. Name the source, inspected images and remaining defects.
+   `handoff.consumer.stale_sheets`. Record detailed pass/hash notes in the model's `log.md`;
+   in chat show before/after images, a short summary of what changed, and only failures,
+   remaining defects, or unverified checks.
 
 ## References
 
@@ -112,6 +120,7 @@ Read only when the condition matches.
 | Framing, footprint occupancy, seeing inside, the sun, calibration | [render-projection.md](../forge/references/render-projection.md) |
 | A pass's lights, the colour standard's compositor, combining layers, a tonal miss | [render-compositing.md](../forge/references/render-compositing.md) |
 | Lua, sheet layout, memory, receipt fields, in-game tools or selecting checks | [render-output.md](../forge/references/render-output.md) |
+| Several mechanisms, parts on different cycles or a loop to shorten | [moving-groups.md](../forge/references/moving-groups.md) |
 | Belt row conventions, join tolerances, structure geometry or shadow bounds | [class-belts-structures.md](../forge/references/class-belts-structures.md) |
 | Resource layout, packing, stage metrics or ripple analysis | [class-ore-patches.md](../forge/references/class-ore-patches.md) |
 | The approval preview or a candidate's review | [review-gate.md](../forge/references/review-gate.md) |
@@ -119,6 +128,13 @@ Read only when the condition matches.
 ## Background launcher
 
 From the engine root run `python "${CLAUDE_PLUGIN_ROOT}/scripts/background.py" -b <copy.blend> -P <script.py> -- <args>`.
+For a render put `--frames <count>` before `-b`: every frame the job renders, over all passes, views
+and builds, or 0 for a job that only bakes. The launcher refuses a render without it, unless the script calls
+`forge_gpu_queue.job(<count>)` itself.
+One render runs at a time, beside up to ten builds and checks while memory lasts. Submit builds and
+checks as one job and renders as another, so a build never holds the render place. Forge reads the
+script to tell which it is. If the script renders through another file, you must set
+`FORGE_WORKER_LANE=gpu` on the command, or it can run beside another render.
 For a new Python controller set `FORGE_ENGINE` to this engine root and use this pattern.
 
 ```python

@@ -216,6 +216,8 @@ entries = [
     "scripts/scene_check.py",
 ]
 resources = [
+    "scripts/queue_widget/Drops.wav",
+    "scripts/queue_widget/Latch.wav",
     "skills/forge/references/render-compositing.md",
     "skills/forge/references/render-projection.md",
 ]
@@ -233,6 +235,7 @@ consumers = "24 bundles import forge.bl.mat; content kiln builds read library/ma
 alternatives = "BRIEF C3: one preset schema for every substance (rejected), separate shader families sharing a wear-layer contract (recommended), keep the legacy functions documented (rejected)."
 derived = ["removal", "consumers"]
 entries = [
+    "forge/bl/core_materials.py",
     "forge/bl/mat.py",
     "forge/bl/materials/__init__.py",
     "forge/bl/materials/swatch.py",
@@ -245,6 +248,8 @@ entries = [
 resources = [
     "forge/materials/*.toml",
     "forge/materials/schema/",
+    "library/core/",
+    "skills/forge/references/model-library.md",
     "library/materials/",
     "skills/forge/references/model-materials.md",
     "skills/forge/references/model-procedural.md",
@@ -270,6 +275,7 @@ entries = [
     "forge/construction.py",
     "forge/geom.py",
     "forge/recipes.py",
+    "forge/bl/kit.py",
     "forge/bl/construction.py",
     "forge/bl/parts/*.py",
     "forge/mounting.py",
@@ -348,6 +354,7 @@ entries = [
     "scripts/audit_build.py",
     "scripts/belt_joins.py",
     "scripts/classify.py",
+    "scripts/cover_check.py",
     "scripts/finish_check.py",
     "scripts/footprint_fill.py",
     "scripts/holdout_ties.py",

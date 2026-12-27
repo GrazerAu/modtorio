@@ -9,7 +9,7 @@ scale or shift to drift.
 from __future__ import annotations
 
 from . import rotated as rotmod
-from .contract import TILE_PX, EntitySpec, directional, entity_graphics, geometry
+from .contract import TILE_PX, EntitySpec, directional, entity_graphics, geometry, view_pictures
 from .lights import is_tint
 from .views import output_names
 
@@ -25,7 +25,7 @@ def _speed(spec: EntitySpec, frames: int) -> str:
     (`EntitySpec.runs_at_loop_time`)."""
     if not spec.runs_at_loop_time(frames):
         return str(spec.animation_speed)
-    return f"{spec.animation_speed * frames / spec.frames:.6g}"
+    return f"{spec.speed_for(frames):.6g}"
 
 
 def _layer(
@@ -290,6 +290,9 @@ def animation_block(spec: EntitySpec, var: str | None = None,
     keys, which would claim art that was never rendered. The difference between
     the two is only the filename: one declared facing still renders and packs
     as `animation-north.png`, so the Lua names that file.
+
+    A facing that repeats another's picture (`view_pictures`) names that facing's files. All
+    four keys stay, because an undefined direction falls back to north.
     """
     name = var or spec.id.replace("-", "_") + "_animation"
     directions = output_names(spec.views, spec.directions)
@@ -301,10 +304,11 @@ def animation_block(spec: EntitySpec, var: str | None = None,
                          + ["}"])
 
     out = [f"local {name} = {{"]
+    pictures = view_pictures(spec)
     for direction in directions:
         out.append(f"  {direction} = {{")
-        direction_packed = (packed or {}).get(direction, packed)
-        out += _layers(spec, direction, "    ", direction_packed)
+        picture = pictures[direction]
+        out += _layers(spec, picture, "    ", (packed or {}).get(picture, packed))
         out.append("  },")
     out.append("}")
     return "\n".join(out)
@@ -341,7 +345,7 @@ def working_visualisations_block(spec: EntitySpec, var: str | None = None,
     # One declared facing is still ONE animation -- Animation4Way reuses it --
     # so only a build with real per-facing art emits `<direction>_animation`.
     if len(directions) > 1:
-        keyed = [(f"{d}_animation", d) for d in directions]
+        keyed = [(f"{d}_animation", picture) for d, picture in view_pictures(spec).items()]
     else:
         keyed = [("animation", directions[0] if directions else None)]
 

@@ -1,4 +1,4 @@
-"""A moving part's finish: bake it to the part's UVs at rest, and check that it holds on the part.
+"""A moving part's finish: check that it holds on the part, or bake it to the part's UVs at rest.
 
 A worn finish reads the scene as rendered: occlusion, the lip ray cast up from each face, the
 height and facing of each point. On a part that moves those answers change with its pose and its
@@ -11,24 +11,22 @@ occlusion and ray casts into an atlas on UVs of its own, and positions, facings 
 coordinates through a frame stored on each face. A Bevel normal or local occlusion, which samples
 the part's own geometry differently at each pose, bakes into the atlas too. The rest of the finish
 stays live.
-`texture_swim` and `wear_hold` measure the slide (`forge.finish` holds the limits);
-`certify` proves, without baking, that a saved rest bake holds by construction (BRIEF C6), and
-certifies with no bake a part whose reads hold still on it (`ff.frame_kind`, `attached_objects`),
-as a group built in local coordinates (`forge.bl.materials.wear.local_coordinates`) reads;
-`scripts/finish_check.py` runs them on a build's saved source.
+`certify` proves, without baking, that each moving part's finish holds by construction (BRIEF C6):
+every read holds still on the part (`ff.frame_kind`, `attached_objects`) and, where the part bends,
+on its surface (`ff.bend_reads`), as a group built in local coordinates
+(`forge.bl.materials.wear.local_coordinates`) reads, or a saved rest bake replaces it.
+`scripts/finish_check.py` runs it on a build's saved source.
 
 A finish group is a shader node group whose one Principled BSDF feeds its `Shader` output and
 whose materials send that output straight to the surface: `FORGE_WornMetal`, `FORGE_WornTimber`
 and their copies. A part is a mesh with a material whose surface that output reaches, or with a
 material that reads the world directly, outside those finish-group branches, into its surface
-BSDF's colour, roughness or metal (`_reads`, `direct_reads`, `forge.finish.WORLD_READS`); the
-checks bake the BSDF's inputs on a copy of that material. A finish group that does not reach its
+BSDF's colour, roughness or metal (`_reads`, `direct_reads`, `forge.finish.WORLD_READS`). A finish group that does not reach its
 material's surface makes no part and hides no read. A part moves when a corner of its bounds
 travels over 0.1 mm from rest.
 
 Keys may hide a part for part of the loop, as the pyrolytic retort's coal drains. A part counts
-at the frames it shows at (`shows`), whatever frame the checks start from, and is neither measured
-nor baked where it is hidden.
+at the frames it shows at (`shows`), whatever frame the check starts from.
 """
 
 from __future__ import annotations
@@ -48,12 +46,7 @@ from .. import finish as ff
 from . import gpu_queue
 
 RENDERED = ("MESH", "CURVE", "CURVES", "SURFACE", "META", "FONT", "POINTCLOUD", "VOLUME")
-# Only geometry this close reaches a finish group: the widest occlusion (0.5 m) all round, and
-# above it the lip ray cast straight up (1.9 m, `mat.grime_runs`) with its short return. A direct
-# reader reaches as far as its own reads (`ff.neighbour_reach`). The checks hide everything
-# further while a neighbourhood of parts bakes (`ff.kept_box`), on a grid of CELL metres.
-REACH, RISE, CELL = 0.5, 1.95, 1.5
-CHECK_RES, CHECK_SAMPLES, CHECK_UV = 96, 16, "forge_finish_check"
+CHECK_UV = "forge_finish_check"
 
 
 # --- Finish groups, parts and their motion -------------------------------------------------------
@@ -202,350 +195,6 @@ def _source(sock, made):
 
 
 # --- The checks ----------------------------------------------------------------------------------
-
-def _wear_emit(g, pb, made):
-    """Colour value, roughness and metal, for the wear hold."""
-    pack, bw = g.nodes.new("ShaderNodeCombineXYZ"), g.nodes.new("ShaderNodeRGBToBW")
-    g.links.new(_source(pb.inputs["Base Color"], made), bw.inputs[0])
-    g.links.new(bw.outputs[0], pack.inputs[0])
-    g.links.new(_source(pb.inputs["Roughness"], made), pack.inputs[1])
-    g.links.new(_source(pb.inputs["Metallic"], made), pack.inputs[2])
-    return pack.outputs[0], [pack, bw]
-
-
-def _albedo_emit(g, pb, made):
-    """The shaded albedo, for texture swim."""
-    return _source(pb.inputs["Base Color"], made), []
-
-
-def unmeasured(parts, groups, direct: bool) -> list[str]:
-    """With `direct`, the parts holding a direct reader no check can bake: its surface is not one
-    Principled BSDF (`direct_reads`)."""
-    if not direct:
-        return []
-    reads = direct_reads(groups)
-    return sorted(o.name for o in parts if any(
-        s.material in reads and not reads[s.material][1] for s in o.material_slots))
-
-
-def _bake_frame(group, images, uv, blank) -> tuple[dict, list, list]:
-    """Bake the parts of `group` that render at the current frame, each into its image from
-    transparent, and return their texels by name, the parts the bake cannot take and the parts
-    keyed out of the render here.
-
-    A part keyed out of the render is skipped, since no frame shows its finish. A part that
-    renders while disabled or hidden in the view layer is returned as one the bake cannot take,
-    since a bake fails its poll on an active object disabled in viewports."""
-    off = [o.name for o in group if o.hide_render]
-    on = [o for o in group if not o.hide_render]
-    live = [o for o in on if o.visible_get()]
-    blocked = [o.name for o in on if not o.visible_get()]
-    if not live:
-        return {}, blocked, off
-    for o in bpy.context.scene.objects:
-        o.select_set(o in live)
-    bpy.context.view_layer.objects.active = live[0]
-    # The bake's own clear leaves a lone part's unbaked texels opaque, which would count as
-    # unchanged; texels start transparent and only those the part covers are kept.
-    for o in live:
-        images[o.name].pixels.foreach_set(blank)
-    with gpu_queue.hold():
-        bpy.ops.object.bake(type="EMIT", margin=0, use_clear=False, uv_layer=uv)
-    px, out = np.empty_like(blank), {}
-    for o in live:
-        images[o.name].pixels.foreach_get(px)
-        out[o.name] = px.reshape(-1, 4).copy()
-    return out, blocked, off
-
-
-def _check_samples(o, samples: int) -> int:
-    """The bake samples the hold checks give part `o`: `samples`, raised to
-    `ff.FINE_CHECK_SAMPLES` when its finish reads an attached Bevel (`ff.attached_sampler`), whose
-    hold the bake noise at fewer would hide. Only a local-coordinates group's Bevel takes the
-    samples that make it attached (`mat.wear.local_coordinates`), so other parts keep `samples`."""
-    fine = any(n.type == "BEVEL" and not getattr(n, "mute", False) and ff.attached_sampler(n)
-               for t in _node_trees(o) for n in t.nodes)
-    return max(samples, ff.FINE_CHECK_SAMPLES) if fine else samples
-
-
-def _bake_rows(groups, parts, frames, emit, *, base, res, samples, uv, reach, rise, cell,
-               direct=False):
-    """Bake each part's emission to its own UVs at `base` and each of `frames`, a neighbourhood at
-    a time with everything out of reach hidden, and compare each frame with `base`.
-
-    `emit` replaces each finish group's shader and, with `direct`, each part's copy of a measurable
-    direct reader's surface (`direct_reads`). A neighbourhood keeps shown what its finish groups
-    and direct readers reach (`ff.kept_box`).
-
-    Parts gather in neighbourhoods on a grid of `cell` metres, or one part each when `cell` is
-    None. Blender bakes each selected object in a session of its own, which compiles every shader
-    the visible scene uses, so a smaller neighbourhood bakes faster and a larger one shares nothing.
-    Parts baked at more samples than `samples` (`_check_samples`) gather apart from the rest, so
-    the rest bake as they would alone. World and emitter sampling are off while it bakes.
-
-    A part bakes at the frames it renders at (`_bake_frame`), and a part keyed out of the render
-    at `base` compares with the first of `frames` it shows at. A part no baked frame shows, or one
-    that renders where the view layer hides it, did not bake.
-
-    Returns the rows (part, frame, mean, p99) in bake order, the parts that did not bake, each
-    neighbourhood's (parts, objects shown) and the (part, frame) pairs keyed out of the render,
-    which `forge.finish.keyed_samples` reads back. The scene, its materials and meshes are
-    restored."""
-    sc = bpy.context.scene
-    keep_frame = sc.frame_current
-    every = [o for o in sc.objects if o.type in RENDERED]
-    entry = {o.name: o.hide_render for o in every}
-    # Each object's reach over the baked frames it renders at, the first of them each part shows
-    # at, and the parts gathered on a grid.
-    spans, first_shown = {}, {}
-    for f in (base, *frames):
-        for name, (lo, hi, _) in boxes(every, f, lambda o: not o.hide_render).items():
-            a, b = spans.get(name, (lo, hi))
-            spans[name] = (np.minimum(a, lo), np.maximum(b, hi))
-        for o in parts:
-            if o.name not in first_shown and shows(o):
-                first_shown[o.name] = f
-    shown = [o for o in every if o.name in spans]
-    rows, counts, keyed_out = [], [], []
-    unbaked = {o.name for o in parts if o.name not in first_shown}
-    parts = [o for o in parts if o.name in first_shown]
-    cells = {}
-    for o in parts:
-        lo, hi = spans[o.name]
-        key = o.name if cell is None else tuple(np.floor((lo + hi) / 2 / cell).astype(int))
-        cells.setdefault((key, _check_samples(o, samples)), []).append(o)
-    keep = (sc.render.engine, sc.cycles.samples, sc.render.bake.margin)
-    world = sc.world
-    sampling = (world and world.cycles.sampling_method,
-                [(m, m.cycles.emission_sampling) for m in bpy.data.materials])
-    hidden = {o.name: entry[o.name] for o in shown}
-    wired, slots, images, uvs, temp, made, added = [], [], {}, [], [], [], []
-    try:
-        # An emission bake reads each surface's own emission and samples no light, yet each part's
-        # session built the world's importance map and a light tree over every emitting surface,
-        # about a third of its time. The copies made below inherit this.
-        if world:
-            world.cycles.sampling_method = "NONE"
-        for m, _ in sampling[1]:
-            m.cycles.emission_sampling = "NONE"
-        for g in groups:
-            pb = next(n for n in g.nodes if n.type == "BSDF_PRINCIPLED")
-            out = next(n for n in g.nodes if n.type == "GROUP_OUTPUT")
-            shader = out.inputs["Shader"].links[0].from_socket
-            em = g.nodes.new("ShaderNodeEmission")
-            sock, extra = emit(g, pb, made)
-            g.links.new(sock, em.inputs["Color"])
-            g.links.new(em.outputs["Emission"], out.inputs["Shader"])
-            wired.append((g, out, shader))
-            added += [(g, n) for n in (em, *extra)]
-        sites = {m: far for m, (_, measurable, far) in direct_reads(groups).items()
-                 if measurable} if direct else {}
-        far_of = {o.name: max([sites[s.material] for s in o.material_slots if s.material in sites],
-                              default=0.0) for o in parts}
-        for o in parts:
-            img = images[o.name] = bpy.data.images.new(f"finish-{o.name}", res, res, alpha=True, float_buffer=True)
-            for i, slot in enumerate(o.material_slots):
-                if slot.material is None:
-                    continue
-                reader = slot.material in sites
-                slots.append((o, i, slot.link, slot.material))
-                m = slot.material.copy()
-                temp.append(m)
-                slot.link = "OBJECT"
-                slot.material = m
-                if reader:
-                    # The copy goes with its nodes, so nothing here is listed for removal.
-                    pb, surface = _surface_bsdf(m.node_tree)
-                    em = m.node_tree.nodes.new("ShaderNodeEmission")
-                    sock, _ = emit(m.node_tree, pb, [])
-                    m.node_tree.links.new(sock, em.inputs["Color"])
-                    m.node_tree.links.new(em.outputs["Emission"], surface.inputs["Surface"])
-                tn = m.node_tree.nodes.new("ShaderNodeTexImage")
-                tn.image = img
-                for n in m.node_tree.nodes:
-                    n.select = False
-                tn.select = True
-                m.node_tree.nodes.active = tn
-            # Each part is unwrapped on its own, so it fills its own image.
-            me = o.data
-            if any(me is u[0] for u in uvs):
-                continue
-            uvs.append((me, me.uv_layers.active.name if me.uv_layers.active else None,
-                        next((u.name for u in me.uv_layers if u.active_render), None)))
-            me.uv_layers.active = me.uv_layers.new(name=uv)
-            # Edit mode needs the part enabled in viewports, so a part keyed out here unwraps at
-            # the first baked frame it shows at.
-            if not shows(o):
-                sc.frame_set(first_shown[o.name])
-            for x in sc.objects:
-                x.select_set(x is o)
-            bpy.context.view_layer.objects.active = o
-            bpy.ops.object.mode_set(mode="EDIT")
-            bpy.ops.mesh.select_all(action="SELECT")
-            bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.003)
-            bpy.ops.object.mode_set(mode="OBJECT")
-        sc.render.engine, sc.cycles.samples, sc.render.bake.margin = "CYCLES", samples, 0
-        blank = np.zeros(res * res * 4, np.float32)
-        # Each part compares with the first frame it shows at, which is `base` unless keys hide it
-        # there; once that frame passes, a failed bake leaves the part without a reference.
-        first, opened = {}, set()
-        for (_, cell_samples), group in cells.items():
-            sc.cycles.samples = cell_samples
-            lo, hi = ff.kept_box(np.min([spans[o.name][0] for o in group], 0),
-                                 np.max([spans[o.name][1] for o in group], 0),
-                                 reach, rise, max(far_of[o.name] for o in group))
-            near = 0
-            for o in shown:
-                a, b = spans[o.name]
-                o.hide_render = hidden[o.name] or bool((a > hi).any() or (b < lo).any())
-                near += not o.hide_render
-            counts.append((len(group), near))
-            for f in (base, *frames):
-                sc.frame_set(f)
-                texels, blocked, off = _bake_frame(group, images, uv, blank)
-                unbaked.update(blocked)
-                keyed_out += [(name, f) for name in off]
-                for name, a in texels.items():
-                    if not ff.baked(a, res):
-                        unbaked.add(name)
-                    elif name not in opened:
-                        first[name] = a
-                    elif name in first:
-                        d = ff.change(a, first[name])
-                        if d is None:
-                            unbaked.add(name)
-                        else:
-                            rows.append((name, f, *d))
-                opened.update(texels, blocked)
-    finally:
-        for name, state in hidden.items():
-            bpy.data.objects[name].hide_render = state
-        for g, out, shader in wired:
-            g.links.new(shader, out.inputs["Shader"])
-        for tree, n in added:
-            tree.nodes.remove(n)
-        for v in made:
-            v.id_data.nodes.remove(v)
-        for o, i, link, mat in reversed(slots):
-            o.material_slots[i].material = mat if link == "OBJECT" else None
-            o.material_slots[i].link = link
-        for m in temp:
-            bpy.data.materials.remove(m)
-        for img in images.values():
-            bpy.data.images.remove(img)
-        for me, active, render in uvs:
-            if uv in me.uv_layers:
-                me.uv_layers.remove(me.uv_layers[uv])
-            if active:
-                me.uv_layers.active = me.uv_layers[active]
-            if render:
-                me.uv_layers[render].active_render = True
-        for o in sc.objects:
-            o.select_set(False)
-        sc.render.engine, sc.cycles.samples, sc.render.bake.margin = keep
-        if world:
-            world.cycles.sampling_method = sampling[0]
-        for m, state in sampling[1]:
-            m.cycles.emission_sampling = state
-        sc.frame_set(keep_frame)
-    return rows, unbaked, counts, keyed_out
-
-
-def wear_hold(groups=None, scan=range(4, 64, 4), *, rest: int = 0, pick: int = 2,
-              mean: float = ff.WEAR_MEAN, p99: float = ff.WEAR_P99, res: int = CHECK_RES,
-              samples: int = CHECK_SAMPLES, uv: str = CHECK_UV, reach: float = REACH,
-              rise: float = RISE, cell: float = CELL, direct: bool | None = None,
-              every: bool = False, deforming: bool = False, parts=None,
-              rows_out: list | None = None) -> dict:
-    """Every moving part's colour value, roughness and metal hold still on it through the loop.
-
-    `groups` names the finish groups (default `finish_groups()`); `scan` is the frames the motion
-    is read at, of which the `pick` that carry it furthest are baked against `rest`. `direct`, by
-    default on when `groups` is None, adds the parts whose materials read the world outside the
-    groups (`direct_reads`). A part fails when, at either frame, its mean change passes `mean` or
-    its 99th percentile passes `p99`, in 0-255 levels, or when no check can bake it
-    (`unmeasured`); each part reports its frame nearest failing. With `every` it bakes every one
-    of `scan` in place of the picked frames; `deforming` passes to `moving_parts`. Named `parts`
-    keep only those of the moving parts, and the frames are picked over their motion, or over all
-    the moving parts' when none of them travels. A part that reads an attached Bevel bakes at
-    more than `samples` (`_check_samples`). `rows_out`, when given, receives every (part,
-    frame, mean, p99) row."""
-    t0 = time.time()
-    direct = groups is None if direct is None else direct
-    groups = finish_groups(groups)
-    named = parts
-    parts, frames = moving_parts(groups, tuple(scan), pick=pick, rest=rest, direct=direct,
-                                 deforming=deforming)
-    if named is not None:
-        parts = [o for o in parts if o.name in set(named)]
-        frames = motion(parts, tuple(scan), pick=pick, rest=rest)[1] or frames
-    if every:
-        frames = tuple(scan)
-    rows, unbaked, counts, keyed_out = _bake_rows(
-        groups, parts, frames, _wear_emit, base=rest, res=res, samples=samples, uv=uv, reach=reach,
-        rise=rise, cell=cell, direct=direct)
-    blind = unmeasured(parts, groups, direct)
-    if rows_out is not None:
-        rows_out.extend(rows)
-    worst = ff.worst_by_limit(rows, mean, p99)
-    bad = ff.failures(worst, mean, p99)
-    return {"status": "PASS" if worst and not bad and not unbaked and not blind else "FAIL",
-            "measurements": {"moving_parts": len(parts), "frames": [rest, *frames],
-                             "measured_parts": sorted({row[0] for row in rows}),
-                             "sample_count": len(rows),
-                             "limits": {"mean": mean, "p99": p99},
-                             "failures": bad, "unbaked": sorted(unbaked), "unmeasured": blind,
-                             "keyed_out": sorted([name, f] for name, f in keyed_out),
-                             "largest (mean, p99, frame)": ff.largest(worst),
-                             "neighbourhoods (parts, objects shown)": counts,
-                             "seconds": round(time.time() - t0, 1)}}
-
-
-def texture_swim(groups=None, frames=range(1, 64), *, scan=None, rest: int = 0,
-                 mean: float = ff.SWIM_MEAN, p99: float = ff.SWIM_P99, res: int = CHECK_RES,
-                 samples: int = CHECK_SAMPLES, uv: str = CHECK_UV, reach: float = REACH,
-                 rise: float = RISE, cell: float | None = None, parts=None,
-                 rows_out: list | None = None, direct: bool | None = None,
-                 deforming: bool = False) -> dict:
-    """Every moving part's shaded albedo holds still on it at each of `frames` against `rest`, or
-    against the first of them it shows at when keys hide it at `rest` (`_bake_rows`).
-
-    A part fails when, at any frame, its mean change passes `mean` or its 99th percentile passes
-    `p99`, in 0-255 levels, or when no check can bake it (`unmeasured`); each part reports its
-    frame nearest failing. The parts are those of `groups` that move at any of `scan` (default
-    `frames`), with the direct readers as `wear_hold` takes them, or the named `parts`; with
-    `deforming`, also the parts `moving_parts` adds for it. Each bakes alone with its reach shown,
-    at more than `samples` when it reads an attached Bevel (`_check_samples`). `rows_out`, when
-    given, receives every (part, frame, mean, p99) row."""
-    t0 = time.time()
-    frames = tuple(frames)
-    direct = groups is None if direct is None else direct
-    groups = finish_groups(groups)
-    found, _ = moving_parts(groups, tuple(scan) if scan is not None else frames, rest=rest,
-                            direct=direct, deforming=deforming)
-    if parts is not None:
-        found = [o for o in found if o.name in set(parts)]
-    rows, unbaked, counts, keyed_out = _bake_rows(
-        groups, found, frames, _albedo_emit, base=rest, res=res, samples=samples, uv=uv, reach=reach,
-        rise=rise, cell=cell, direct=direct)
-    blind = unmeasured(found, groups, direct)
-    if rows_out is not None:
-        rows_out.extend(rows)
-    worst = ff.worst_by_limit(rows, mean, p99)
-    bad = ff.failures(worst, mean, p99)
-    shown = sorted(n for _, n in counts)
-    return {"status": "PASS" if worst and not bad and not unbaked and not blind else "FAIL",
-            "measurements": {"moving_parts": len(found), "base": rest, "frames": list(frames),
-                             "measured_parts": sorted({row[0] for row in rows}),
-                             "sample_count": len(rows),
-                             "limits": {"mean": mean, "p99": p99},
-                             "failures": bad, "unbaked": sorted(unbaked), "unmeasured": blind,
-                             "keyed_out": sorted([name, f] for name, f in keyed_out),
-                             "largest (mean, p99, frame)": ff.largest(worst),
-                             "objects shown per bake (least, median, most)":
-                                 [shown[0], shown[len(shown) // 2], shown[-1]] if shown else [],
-                             "seconds": round(time.time() - t0, 1)}}
-
 
 # --- The baked finish ----------------------------------------------------------------------------
 
@@ -2246,6 +1895,19 @@ def attached_objects(o, frames, tol: float = 1e-5) -> frozenset:
                                  if all(np.abs(m - ms[0]).max() <= tol for m in ms[1:])})
 
 
+def _bend_reads(o, mats) -> list[str]:
+    """The reads of part `o`'s materials `mats` that slide over it as it bends (`ff.bend_reads`),
+    given whether its evaluated mesh carries rest positions."""
+    me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    held = o.add_rest_position_attribute and ff.REST_POSITION in me.attributes
+    found = set()
+    for m in mats:
+        out = m.node_tree.get_output_node("CYCLES") if m.node_tree else None
+        if out is not None:
+            found |= ff.bend_reads([out.inputs["Surface"], out.inputs["Displacement"]], held)
+    return sorted(found)
+
+
 def _has_frame(o, frame: str) -> bool:
     """Whether `o`'s mesh carries the rest frame `bake_world_reads` writes."""
     at = o.data.attributes
@@ -2264,7 +1926,8 @@ def certify(groups=None, *, rest: int = 0, loop: int) -> dict:
     with Object coordinates from its `attached_objects`), which needs no bake; a part that needs
     the bake is in the bake's
     provenance, carries its rest frame and nothing the bake read has changed (`fingerprints`);
-    its motion is rigid; its evaluated mesh, UVs, selector and read attributes hold still; no
+    its motion is rigid; its evaluated mesh, UVs, selector and read attributes hold still, save
+    that a part that needs no bake may bend where no read slides over it (`ff.bend_reads`); no
     material, tree or image it reads is animated; every face of a baked material reads the
     atlas; every filter footprint reads finished texels only; no texel centre deeper than
     `ff.DEEP` inside a reading face was left unbaked or is shared with another island whose point
@@ -2272,7 +1935,7 @@ def certify(groups=None, *, rest: int = 0, loop: int) -> dict:
     shader path the bake does not replace reads the world.
 
     Returns the status (PASS, FAIL or NO_MOVING_FINISH), each refused part's reasons and details,
-    the certified parts and every part's `fingerprints`, which an expert decision binds to. The
+    the certified parts and every part's `fingerprints`. The
     scene is left at `rest`."""
     t0 = time.time()
     sc = bpy.context.scene
@@ -2310,8 +1973,6 @@ def certify(groups=None, *, rest: int = 0, loop: int) -> dict:
     needs = {o.name: set() for o in subjects}
     for o in subjects:
         why = reasons[o.name]
-        if not _rigid(worlds[o.name]):
-            why.add(ff.DEFORMS)
         if _material_animated(o):
             why.add(ff.ANIMATED_MATERIAL)
         att = attached[o.name]
@@ -2336,6 +1997,15 @@ def certify(groups=None, *, rest: int = 0, loop: int) -> dict:
         if needs[o.name] and (prov is None or o.name not in prov.get("parts", {})
                               or not _has_frame(o, frame)):
             why.add(ff.NOT_BAKED)
+        if not needs[o.name] and ff.DEFORMS in why:
+            slides = _bend_reads(o, mats[o.name])
+            if slides:
+                details[o.name][ff.DEFORMS] = slides
+            else:
+                why.discard(ff.DEFORMS)
+        if not _rigid(worlds[o.name]):
+            why.add(ff.DEFORMS)
+            details[o.name].setdefault(ff.DEFORMS, []).append("its scale or shear is animated")
     for o in subjects:
         for k in (ff.DIRECT_READ, ff.NOT_BAKED):
             if k in details[o.name]:

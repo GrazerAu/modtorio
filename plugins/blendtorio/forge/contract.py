@@ -76,6 +76,7 @@ from .views import (
     effective_footprint,
     output_names,
     resolve as resolve_views,
+    same_source,
     validate as validate_views,
 )
 
@@ -295,6 +296,37 @@ class CarriedShadow:
 
 
 @dataclass(frozen=True)
+class MovingGroup:
+    """One mechanism, or several that work together, shipped as one animation layer.
+
+    `box` is `(left, top, right, bottom)` in tiles from the entity centre, y down the screen, as
+    `forge diag motion` prints it. The first group whose box touches a moving pixel's 8 px cell
+    takes it, so list the group in front first. `cycle` stores that many pictures and replays them
+    over the loop; packing prints how far each cycle's pictures differ. `view` limits the box to
+    one drawn view; empty means every view.
+    """
+
+    name: str
+    box: tuple[float, float, float, float]
+    cycle: int | None = None
+    view: str = ""
+
+
+@dataclass(frozen=True)
+class MovingGroups:
+    """How the split of a build's body or mechanism follows its machinery. `rest` says what
+    movement outside every box does: `hold` keeps it at frame 0, and packing writes a picture of
+    what it held; `cut` tiles it as an ungrouped pass is."""
+
+    groups: tuple[MovingGroup, ...]
+    rest: str
+
+    def boxes(self, view: str | None) -> tuple[MovingGroup, ...]:
+        """The groups that apply to one drawn view."""
+        return tuple(g for g in self.groups if not g.view or g.view == view)
+
+
+@dataclass(frozen=True)
 class EntitySpec:
     """Everything the pipeline needs to turn a build into shippable sprites."""
 
@@ -479,6 +511,11 @@ class EntitySpec:
     # sheet is still written for review; wiring.lua names only the split files.
     split_passes: tuple[str, ...] = ()
 
+    # Opt-in: the split of `base` or `mechanism` ships one layer per named group in place of the
+    # cutter's own tiles. Overlays keep the cutter. It changes packing alone, but editing the
+    # build file to declare it still makes Forge render the build again.
+    moving_groups: MovingGroups | None = field(default=None, kw_only=True)
+
     # What the tint pass's members are:
     #   "glow" -- a sight glass showing whatever fluid the running recipe
     #             carries: the members' emission, added over the body as the
@@ -552,6 +589,23 @@ class EntitySpec:
             return start
         return start + (output_index * (end - start + 1)) // count
 
+    def source_time(self, output_index: int, pass_name: str) -> dict:
+        """`source_frame` as `scene.frame_set` keywords, with the `subframe` it drops where there
+        is one. An output count that does not divide the source range, such as 96 over 144, then
+        still steps evenly."""
+        time = {"frame": self.source_frame(output_index, pass_name)}
+        count = self.frames_for(pass_name)
+        if self.source_frame_range is not None and count > 1:
+            start, end = self.source_frame_range
+            if part := output_index * (end - start + 1) % count:
+                time["subframe"] = part / count
+        return time
+
+    def source_position(self, output_index: int, pass_name: str) -> float:
+        """`source_time` as one number, a whole one where the frame has no subframe."""
+        time = self.source_time(output_index, pass_name)
+        return time["frame"] + time.get("subframe", 0)
+
     def runs_at_loop_time(self, count: int) -> bool:
         """Whether a pass of `count` frames, sampled across the source loop by `source_frame`,
         steps more source frames per frame than the build's `frames` do. Such a pass plays at the
@@ -559,6 +613,12 @@ class EntitySpec:
         review composite draws its frame `i * count // frames` at build frame i."""
         return (self.source_frame_range is not None and self.frames > 1
                 and count > 1 and count != self.frames)
+
+    def speed_for(self, count: int) -> float:
+        """The `animation_speed` a pass of `count` frames is wired at (`runs_at_loop_time`)."""
+        if not self.runs_at_loop_time(count):
+            return self.animation_speed
+        return self.animation_speed * count / self.frames
 
     def at_tilt(self, tilt_deg: float) -> "EntitySpec":
         """A copy at a different tilt, for the M0 contact sheet and `run.py --tilt`/`--sweep`:
@@ -718,6 +778,54 @@ def geometry(spec: EntitySpec, pass_name: str = "base",
     )
 
 
+def view_pictures(spec: EntitySpec, views=None) -> dict[str, str]:
+    """Each output view's name against the first view that draws the same picture: one prepared
+    source scene (`same_source`), one absent-pass list and one frame geometry for every pass.
+
+    A view that maps to another is a repeat. Forge renders it once and ships it once.
+    `views` defaults to the spec's own."""
+    rows = views or resolve_views(spec.views, spec.directions)
+    result = {view.factorio_key or view.name: "" for view in rows}
+    for group in same_source(rows):
+        first: dict[tuple, str] = {}
+        for view in group:
+            name = view.factorio_key or view.name
+            key: tuple = ()
+            if len(group) > 1:
+                turned = replace(spec, tiles=effective_footprint(spec.tiles, view.yaw_deg))
+                frames = [geometry(turned, one) for one in spec.passes or ("base",)]
+                # Rounded, because a half turn leaves 1e-16 on the footprint.
+                key = (frozenset(view.absent_passes),
+                       *((g.res_x, g.res_y, *(round(v, 6) for v in g.shift_tiles),
+                          round(g.v_centre, 6)) for g in frames))
+            result[name] = first.setdefault(key, name)
+    return result
+
+
+def drawn_views(spec: EntitySpec) -> tuple[str | None, ...]:
+    """The output views that ship files of their own, repeats left out; `(None,)` for a
+    build without named views."""
+    if not output_names(spec.views, spec.directions):
+        return (None,)
+    return tuple(dict.fromkeys(view_pictures(spec).values()))
+
+
+def rendered_passes(spec: EntitySpec, views=None) -> list[tuple]:
+    """Every (view, pass) Forge renders, in render order: no repeated view, no absent pass, and
+    the received shadow wherever a carried shadow has its mechanism."""
+    rows = views or resolve_views(spec.views, spec.directions)
+    pictures = view_pictures(spec, rows)
+    found = []
+    for view in rows:
+        name = view.factorio_key or view.name
+        if pictures[name] != name:
+            continue
+        found += [(view, one) for one in spec.passes or ("base",) if one not in view.absent_passes]
+        if spec.carried_shadow is not None and "mechanism" not in view.absent_passes:
+            found.append((view, RECEIVED))
+    return found
+
+
 def _grid(frames: int, line_length: int, res_x: int, res_y: int):
     rows = max(1, -(-frames // line_length))          # ceil
     cols = min(frames, line_length)
@@ -864,6 +972,38 @@ def _unit_rgb(value) -> bool:
                     for v in value))
 
 
+def _moving_group_problems(spec: EntitySpec, view_names) -> list[str]:
+    declared = spec.moving_groups
+    if declared is None:
+        return []
+    problems = []
+    moving = [p for p in ("base", "mechanism") if p in spec.split_passes]
+    if not moving:
+        problems.append("moving_groups needs base or mechanism in split_passes")
+    if declared.rest not in ("hold", "cut"):
+        problems.append(f"moving_groups.rest is 'hold' or 'cut', not {declared.rest!r}")
+    names = [(g.name, g.view) for g in declared.groups]
+    if not names or len(set(names)) != len(names) or not all(g.name for g in declared.groups):
+        problems.append("moving_groups needs at least one group, each with its own name")
+    for group in declared.groups:
+        left, top, right, bottom = group.box
+        if not (left < right and top < bottom):
+            problems.append(f"moving group {group.name!r}: box is (left, top, right, bottom) in "
+                            f"tiles, y down, not {group.box}")
+        if group.view and group.view not in view_names:
+            problems.append(f"moving group {group.name!r} names view {group.view!r}, not one of "
+                            f"{sorted(view_names)}")
+        elif group.view and (drawn := view_pictures(spec)[group.view]) != group.view:
+            problems.append(f"moving group {group.name!r}: view {group.view!r} ships {drawn!r}'s "
+                            f"picture; name {drawn!r}")
+        for name in moving:
+            count = spec.frames_for(name)
+            if group.cycle is not None and (group.cycle < 2 or count % group.cycle):
+                problems.append(f"moving group {group.name!r}: a cycle of {group.cycle} does not "
+                                f"divide the {count} frames of {name}")
+    return problems
+
+
 def check_sheet(spec: EntitySpec) -> list[str]:
     """Return a list of problems with the spec. Empty means good to render.
 
@@ -906,6 +1046,7 @@ def check_sheet(spec: EntitySpec) -> list[str]:
     still = [p for p in spec.split_passes if p in spec.passes and spec.frames_for(p) < 2]
     if still:
         problems.append(f"split_passes needs animated passes: {still}")
+    problems += _moving_group_problems(spec, view_names)
     if spec.carried_shadow is not None and not (
             {"base", "mechanism"} <= set(spec.passes) and spec.frames_for("base") == 1
             and spec.frames_for("mechanism") > 1):

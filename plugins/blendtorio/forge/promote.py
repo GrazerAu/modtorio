@@ -4,7 +4,7 @@
 
 The preview (forge-v3 SPEC 6.1, `D6: A`) is bound to one review packet. `capture_preview` writes
 `out/<id>/ingame/<review key[:20]>/` outside the packet, so its manifest stays hash-stable:
-`preview-day.gif`, `preview-night.gif` when the build has a glow pass or its prototype draws light
+`preview-day.webp`, `preview-night.webp` when the build has a glow pass or its prototype draws light
 (`preview-day.png` and `preview-night.png` for a still), and `ingame.json`, which records the
 review key, the manifest and candidate digests, each sheet's digest, the capture mode, the
 runtime commit and the engine version, and each preview's digest. Its modes:
@@ -22,8 +22,7 @@ runtime commit and the engine version, and each preview's digest. Its modes:
 a capture matching the packet and capture one when there is none (`ensure_preview`).
 `_install_acceptance` copies only `ACCEPTED_FILES`, the acceptance record and the capture into
 `review/accepted/`, and `_promote_pin` moves the previews beside the master, removes the accepted
-`source.blend`, the orphaned `.review-*.blend` snapshots and, in a bundle that holds one build, the
-candidates older than the promoted one, and records again what the master reads
+`source.blend`, the orphaned `.review-*.blend` snapshots and records again what the master reads
 (`<stem>.deps.json`). Those steps run after the promotion is committed, so one that fails is
 reported in the result and never raised.
 """
@@ -101,7 +100,25 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
     accepted_dir = paths.accepted_dir(build)
     if digest(accepted_dir / "manifest.json") != accepted["manifest_sha256"]:
         raise ValueError("accepted packet changed")
+    from . import rollback
+    if old != accepted["source_sha256"]:
+        # A first promotion may have a master without an earlier acceptance record.
+        images = [(master.parent / name, digest(master.parent / name))
+                  for name in PREVIEWS if (master.parent / name).is_file()]
+        rollback.save(build, master, old, images, bound=False)
     preview_note = _accepted_preview(build, accepted_dir, accepted)
+    # Shared masters can overwrite a sibling's preview name. Save the bound pair first.
+    bundle = paths.bundle_dir(build)
+    if bundle:
+        siblings = [item for item in entities.index().values() if item.bundle == bundle]
+        if len(siblings) > 1:
+            for sibling in siblings:
+                prior = read_state(sibling.id)
+                if prior.get("accepted"):
+                    name = prior["accepted"]["build"]
+                    if paths.accepted_dir(name) != paths.accepted_dir(sibling.id):
+                        raise ValueError("shared bundle review belongs to another build")
+                    rollback.previous(name, prior, paths.accepted_dir(name))
     match = matches[0]
     new_text = text[:match.start(2)] + accepted["source_sha256"] + text[match.end(2):]
     temporary = master.with_suffix(".blend.review-tmp")
@@ -155,8 +172,6 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
         result["deps_stale"] = stale
     removed = step("remove orphan snapshots",
                    lambda: _orphan_snapshots(entities.source_root(build), errors), [])
-    removed += step("remove older candidates",
-                    lambda: _older_candidates(build, accepted_dir, master.parent, errors), [])
     result["removed"] = [paths.display(p) for p in removed]
     if errors:
         result["cleanup_errors"] = errors
@@ -287,6 +302,8 @@ def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, r
     missing = [name for name in REQUIRED_ACCEPTED if not (packet / name).is_file()]
     if missing:
         raise ValueError(f"the accepted packet has no {', '.join(missing)}")
+    from . import rollback
+    rollback.previous(build, state, destination)
     temporary.mkdir(parents=True)
     try:
         for name in ACCEPTED_FILES:
@@ -441,60 +458,11 @@ def status(build: str, consumer: Path | None = None) -> dict:
             "handoff": handoff(build, spec, paths.out_dir(), accepted_source, consumer)}
 
 
-EXPERT_EVIDENCE = ("finish-swim.json", "finish-wear.json", "finish-both.json")
-
-
-def accept_expert(build: str, when: str | None = None) -> dict:
-    """Record the owner's acceptance of the parts the last `finish-certified` run refused, where
-    the expert evidence in the build's output folder clears every reason (BRIEF C6).
-
-    The evidence each decision rests on is copied into the bundle's `finish-evidence/` by its
-    sha256, and the decisions merge into the bundle's `finish-acceptance.json`
-    (`forge.finish.decide`). A part the evidence does not clear in full is reported with the
-    reasons left and not recorded."""
-    from . import finish as ff
-    if _item_build(build):
-        from . import item_review
-        raise item_review.refuse("forge review --accept-expert")
-    spec = entities.load(build).SPEC
-    out, bundle = paths.out_dir(spec.id), paths.bundle_dir(build)
-    if bundle is None:
-        raise ValueError(f"{build} has no bundle to record a decision in")
-    certified_path = out / "finish-certified.json"
-    if not certified_path.is_file():
-        raise FileNotFoundError(f"run the finish-certified gate first: no {certified_path}")
-    certified = json.loads(certified_path.read_text(encoding="utf-8"))
-    evidence, shas, raw = {}, {}, {}
-    for name in EXPERT_EVIDENCE:
-        path = out / name
-        if path.is_file():
-            data = path.read_bytes()
-            sha = hashlib.sha256(data).hexdigest()
-            key = f"{sha[:16]}-{name}"
-            evidence[key], shas[key], raw[key] = json.loads(data), sha, data
-    if not evidence:
-        raise FileNotFoundError(f"run forge verify {build} --profile expert first: no "
-                                f"{' or '.join(EXPERT_EVIDENCE)} in {out}")
-    when = when or datetime.date.today().isoformat()
-    decisions, left = ff.decide(certified, evidence, shas, when)
-    record_path = bundle / ff.ACCEPTANCE
-    record = (json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file()
-              else {"decisions": {}})
-    record["decisions"].update(decisions)
-    store = bundle / ff.EVIDENCE_DIR
-    for key in {f for d in decisions.values() for f in d["evidence"]}:
-        store.mkdir(parents=True, exist_ok=True)
-        (store / key).write_bytes(raw[key])
-    if decisions:
-        record_path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n",
-                               encoding="utf-8")
-    return {"accepted": sorted(decisions), "not_cleared": left, "record": str(record_path)}
-
-
 # ------------------------------------------------------------------- approval preview
 
 INGAME = "ingame.json"
-PREVIEWS = ("preview-day.gif", "preview-night.gif", "preview-day.png", "preview-night.png")
+PREVIEWS = ("preview-day.webp", "preview-night.webp",
+            "preview-day.gif", "preview-night.gif", "preview-day.png", "preview-night.png")
 CAPTURE_MODES = ("consumer", "preview-mod", "blender")
 PREVIEW_SIDE = 384
 """The longest side of a preview in pixels, as `loop_shot.PREVIEW_SIDE`."""
@@ -939,40 +907,6 @@ def _orphan_snapshots(root: Path, errors: list[str] | None = None) -> list[Path]
         if not found or int(found["pid"]) == os.getpid() or _alive(int(found["pid"])):
             continue
         _remove(path, removed, errors)
-    return removed
-
-
-def _older_candidates(build: str, accepted_dir: Path, beside: Path,
-                      errors: list[str] | None = None) -> list[Path]:
-    """Remove the `.blend` and `.blend1` files directly in the bundle's `candidate/` folder that
-    were last saved before the promoted candidate, which the master now holds, with each one's
-    `<stem>.deps.json`; return them. The promoted candidate itself and any newer one, such as a
-    parallel revision, stay, and so does every hidden file: a review's snapshot is
-    `_orphan_snapshots`'s to remove once its process has ended. Nothing goes when the promoted
-    candidate is not there to compare with, or when the bundle holds another build: its builds
-    share the folder, and neither a file's name nor its date tells whose candidate it is."""
-    from .inputs import deps_path
-    try:
-        manifest = json.loads((accepted_dir / "manifest.json").read_text(encoding="utf-8"))
-        bundle = paths.bundle_dir(build) or beside
-        promoted = paths.resolve(paths.record_base(build), manifest["candidate"]).resolve()
-    except (OSError, ValueError, KeyError, TypeError, paths.NoBundle):
-        return []
-    folder = bundle / "candidate"
-    if not promoted.is_file() or not folder.is_dir():
-        return []
-    if sum(found.bundle == bundle for found in entities.index().values()) > 1:
-        return []
-    cutoff = promoted.stat().st_mtime_ns
-    removed: list[Path] = []
-    for path in sorted([*folder.glob("*.blend"), *folder.glob("*.blend1")]):
-        if (path.name.startswith(".") or path.resolve() == promoted or not path.is_file()
-                or path.stat().st_mtime_ns >= cutoff):
-            continue
-        _remove(path, removed, errors)
-        record = deps_path(path)
-        if path.suffix == ".blend" and record.is_file() and not path.exists():
-            _remove(record, removed, errors)
     return removed
 
 

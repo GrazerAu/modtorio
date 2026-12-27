@@ -181,7 +181,7 @@ def _clay_frames(spec, out: Path, indices: list[int]) -> None:
             for ob in casters:
                 ob.visible_camera = False
             for index in indices:
-                scene.frame_set(spec.source_frame(index, longest))
+                scene.frame_set(**spec.source_time(index, longest))
                 evidence_still(out / CLAY_FRAMES / f"{index:04d}.png")
     finally:
         scene.cycles.samples = keep

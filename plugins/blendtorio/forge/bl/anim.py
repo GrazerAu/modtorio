@@ -40,14 +40,14 @@ def fcurves(action):
                 yield from getattr(bag, "fcurves", [])
 
 
-def shipped_frames(spec, name: str) -> list[int]:
-    """Scene frames of output frames 0 to `count` of pass `name`: every frame the sheet ships and
+def shipped_frames(spec, name: str) -> list[float]:
+    """Scene times of output frames 0 to `count` of pass `name`: every frame the sheet ships and
     the one the game draws after the last. `forge.loop_seam.pass_frames` compares the two ends.
 
     A step check reads motion at these frames, not at every scene frame, because a folded source
     range ships every second scene frame and the player sees the step between shipped frames."""
     count = spec.frames_for(name)
-    return [spec.source_frame(i, name) for i in range(count + 1)]
+    return [spec.source_position(i, name) for i in range(count + 1)]
 
 
 def overshoot(values, target: float, *, fraction: float = OVERSHOOT_FRACTION) -> dict:

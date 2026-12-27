@@ -210,8 +210,13 @@ def target_identity(build: str, spec, *, form: bool = False, render_only=False) 
     files = [cfg, adapter_path]
     names = [data["brief"], *data.get("design_references", ())]
     runtime_inputs = {}
+    declared = data.get("connections")
+    fluid = not form and isinstance(declared, dict) and any(
+        row.get("kind") == "fluid" for row in declared.get("connections", ()) if isinstance(row, dict))
     if not form:
         names += data.get("review_helpers", ())
+        if fluid and str(declared.get("covers", "")).endswith(".py"):
+            names.append(declared["covers"])
         files += [vanilla_animation_input(base, image) for row in data["vanilla_peers"]
                   for image in row.get("animation", {}).get("images", ())]
         if isinstance(composite := data.get("runtime_composite"), dict):
@@ -233,6 +238,8 @@ def target_identity(build: str, spec, *, form: bool = False, render_only=False) 
                  "scripts/footprint_fill.py", "forge/tree_shape.py", "scripts/tree_shape.py",
                  "forge/owner_tag.py"):
         files.append(ROOT / name)
+    if fluid:
+        files += [ROOT / "forge" / name for name in ("connections.py", "covers.py", "ports.py")]
     # Capturing new peers needs the workspace tools. The standalone plugin supports cached
     # captures and labelled partial sprites.
     capture = ROOT / "scripts/ingame/vanilla_capture.py"
@@ -240,7 +247,8 @@ def target_identity(build: str, spec, *, form: bool = False, render_only=False) 
         files.append(capture)
     files.append(ROOT / "forge/review_layers.py")
     files.append(ROOT / "skills/forge/references/review-gate.md")
-    payload = {paths.display(p): digest(p) for p in files
+    from .review_inputs import shared_input
+    payload = {paths.display(p): digest(p) if fluid else shared_input(p, digest(p)) for p in files
                if p != adapter_path}
     if render_only:
         # The measured south-gap tolerance is applied to pixels in the controller.

@@ -157,9 +157,9 @@ def _tied(a: _Shape, b: _Shape, radius: float, gaps: list | None) -> np.ndarray:
     return counts
 
 
-def holdout_frames(spec, name: str) -> list[int]:
+def holdout_frames(spec, name: str) -> list[float]:
     count = max(spec.frames_for(name), 1)
-    return sorted({spec.source_frame(i, name) for i in range(count)})
+    return sorted({spec.source_position(i, name) for i in range(count)})
 
 
 def check_pass(spec, name: str, *, survey: float = 0.0) -> dict:
@@ -177,7 +177,7 @@ def check_pass(spec, name: str, *, survey: float = 0.0) -> dict:
     with render._pass(name, spec):
         collections = _render_collections()
         for frame in frames:
-            scene.frame_set(frame)
+            scene.frame_set(int(frame), subframe=frame % 1)
             dg = bpy.context.evaluated_depsgraph_get()
             live = [ob for ob in scene.objects
                     if ob.type in GEOMETRY and not ob.name.startswith(rig.PREFIX)

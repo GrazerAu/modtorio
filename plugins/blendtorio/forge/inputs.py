@@ -240,6 +240,37 @@ def material_inputs(modules: list[Path]) -> list[Path]:
                                         *(MATERIALS / "schema").glob("*.toml")))
 
 
+def core_material_inputs(modules: list[Path], root: Path) -> list[Path]:
+    """Track data read by the Core resolver, including overrides in this build's project."""
+    import tomllib
+
+    if ROOT / "forge" / "core_library.py" not in modules:
+        return []
+    core = ROOT / "library" / "core"
+    files = [core / "materials-spec.json", core / "extra-materials.json"]
+    content = paths.content_root()
+    if content is None:
+        return files
+    project = root.resolve().parent
+    sets = {"core-timber-sawn"}
+    settings = project / "materials.toml"
+    if project.parent == content.resolve() and settings.is_file():
+        files.append(settings)
+        config = tomllib.loads(settings.read_text(encoding="utf-8-sig"))
+        for section in ("override", "add"):
+            for row in config.get(section, {}).values():
+                photo = row.get("args", {}).get("photo")
+                if isinstance(photo, str) and re.fullmatch(r"[A-Za-z0-9_-]+", photo):
+                    sets.add(photo)
+    for name in sorted(sets):
+        folder = content / "textures" / name
+        for suffix in ("diff", "rough", "disp"):
+            image = folder / f"{name.replace('-', '_')}_{suffix}_1k.png"
+            if image.is_file():
+                files.append(image)
+    return files
+
+
 def project_material_inputs(modules: list[Path]) -> list[Path]:
     """`materials-spec.json` of each project whose material loader,
     `<content>/<project>/_shared/materials.py`, is an imported module. The loader takes its
@@ -395,6 +426,7 @@ def render_inputs(build: str, spec: EntitySpec) -> tuple[list[Path], list[str]]:
         problems += missing
     files = list(dict.fromkeys(p.resolve() for p in sources + core + modules
                                + library_inputs(modules, root) + material_inputs(modules)
+                               + core_material_inputs(modules, root)
                                + project_material_inputs(modules) + textures + externals + recorded))
     return files, problems
 

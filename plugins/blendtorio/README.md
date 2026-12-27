@@ -143,7 +143,7 @@ A content root is a folder holding `forge-content.toml`, which states the engine
 supports:
 
 ```toml
-engine = ">=0.3.0, <0.4.0"
+engine = ">=0.5.12, <0.6.0"
 ```
 
 Setup reports two kinds of readiness:
@@ -167,6 +167,74 @@ a Blender you start yourself then needs the same port in the extension's prefere
 commands ask for `FORGE_MCP_PORT`, which the session's `session_port` tool reports, when they
 cannot tell which session's Blender is theirs. That happens when one Codex process, which runs
 every thread, runs several servers, or when Forge cannot find a command's session process.
+
+## Check output size before retiring old renders
+
+Run `forge storage` for totals or `forge storage --csv` for individual rows. Both are read-only.
+Sizes count logical bytes under the configured output directory. Work, live scenes and workspace
+scratch are separate. A partial scan reports skipped paths and exits with status 1.
+
+Each review or preview row covers one folder and all its numbered attempts. Keep them together.
+The report flags possible references in output metadata and separates older rows after 30 days.
+Age alone cannot prove a folder is unused. Before retiring a group, check active sessions, handoffs,
+accepted evidence and any explicit packet or render reuse paths outside the output folder.
+Preserve anything uncertain and rerun the inventory after changes.
+
+For a retirement dry run, use `forge storage --retirement-plan <handoff-folder> --csv`.
+Repeat `--retirement-plan` for additional handoff folders and `--records <folder>` for
+other documents. Handoffs protect named assets and builds. Both kinds of folders and the
+configured content root protect explicit identifiers in text records.
+
+A `check` row is a candidate for inspection. For a review, Forge checks the accepted manifest
+against review state, verifies the saved master and compares the packet's last change with
+the accepted manifest's modification time. File times can change on checkout. Confirm the
+order and check any active work outside the scanned folders. Keep failed reviews and partial
+runs separate. A partial scan puts every candidate on hold until the missing paths can be checked.
+No storage command deletes files.
+
+### Keep a version you can restore
+
+When a new acceptance replaces an old one, Forge keeps the old `source.blend` and
+matching WebP, GIF or PNG under `<store>/rollback/<build>/<source digest>/`. It checks the
+recorded hashes before replacing the old acceptance. A first promotion also saves a
+previous master without an acceptance under a digest ending in `-legacy`. Any picture
+beside that master is unverified. Promotion keeps older candidate saves and backups.
+
+If an older build has already lost its preview or master to a sibling, try restoring
+the exact pair from its review packet first. If that is impossible, run
+`forge storage --archive-unbound <build>` for the affected build. This explicitly allows
+replacement after copying the surviving acceptance and current files to an
+`unbound-*` folder. Check `unbound.json` for the mismatch and absent files. Retry while
+the files are unchanged. This exception cannot qualify a packet for retirement.
+
+For a trusted review packet you want to retire, run
+`forge storage --save-rollback <attempt-folder>`. This writes a compact copy if needed
+and reopens it in headless Blender. The command leaves the packet untouched. A successful
+check writes `reopen.json`. External paths, missing dependencies and broken pairs keep a
+review out of the retirement list. Run the retirement dry run again after verification.
+Keep the original assets and packet whenever Blender needs external files.
+
+To recover a version, find its preview, check `rollback.json` and copy the saved source
+to a fresh candidate. For a version with external dependencies preserve the original
+relative layout and recover the dependencies first. Open it in Blender, check the model
+against the archived visual and use the normal review and promotion process. Do not
+overwrite the master directly. Reopening a scene does not guarantee an identical render
+with another engine or changed scripts.
+
+### Review animations
+
+Blender review loops and clay previews use lossless animated WebP. The original RGB
+frames go directly to the encoder. Older GIFs stay readable. Use
+`FACTORIO_CAPTURE_FORMAT=gif` for a GIF-only viewer or to retry an encoding error.
+Pillow without WebP support uses GIF automatically. Keep the original file beside its
+source when restoring history. Converting a GIF cannot recover the original colours.
+
+### Checking a build in Factorio
+
+The plugin uses `forge capture <build> --mode blender` to save a labelled preview from the
+review packet as `preview-day.png`. For animations, inspect the packet's loop as well.
+The automated game capture tools need the Factorio workspace. To check the installed art,
+load the mod in Factorio and inspect each facing at game zoom by day and by night.
 
 ## The first build
 
@@ -243,7 +311,7 @@ replaced table for the handoff. The
 packet lands in `<output>/clay-kiln/review/<key>/` and review stops at `NEEDS_NATIVE_REVIEW`.
 
 After the independent critique, the AI runs `forge capture clay-kiln`. You review the board,
-the captured preview, `game.png`, `context.png` and, for an animated build, `loop.gif` in
+the captured preview, `game.png`, `context.png` and, for an animated build, `loop.webp` (GIF fallback) in
 the packet. When you accept the finished candidate, the AI records your acceptance.
 
 ```powershell
@@ -412,6 +480,13 @@ It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json
 export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
+
+0.5.13 adds shared materials and construction parts, checks for pipe covers and moving
+finishes, and lossless WebP review loops. Use `forge diag motion <build>` before rendering
+an animated machine. The packer can share identical views and keep each moving mechanism
+on its own layer. To optimise an existing animation sheet, run `forge diag split-sheet`
+with its frame dimensions and timing. Compare the reported memory use and check the loop
+in game before replacing the original.
 
 0.5.2 grades items and building `base` passes through one standard, Khronos PBR Neutral with
 linear AO and sharpen ([render-compositing.md](skills/forge/references/render-compositing.md)),

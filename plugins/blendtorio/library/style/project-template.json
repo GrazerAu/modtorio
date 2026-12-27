@@ -1,7 +1,30 @@
 {
-  "$comment": "The profile `forge new` writes to <content>/<project>/style.json when a project has none (forge.style.scaffold_profile). Its building and item bands are the rounded envelopes of these vanilla rows (forge.style.envelope), so a new project starts at vanilla's tone; the project then owns and tunes its copy.",
-  "method": "Frame 0 of each machine's main body sprite, measured with tone.measure: opaque pixels (alpha over 8), Rec.709 luma 0-255, saturation as the mean over pixels with luma over 12, and hot_saturated as the share of those same pixels with HSV value over 0.75 and HSV saturation over 0.6. `python scripts/vanilla_band.py` reproduces the rows. Machines whose body is split over several layers, such as the centrifuge, are left out.",
+  "$comment": "The profile forge new writes to a new project's style.json. Forge rounds each class's sampled tones outward with forge.style.envelope. The project owns its copy.",
+  "method": "Frame 0 of each vanilla 2.0.77 machine's main body, measured with tone.measure. Pixels with alpha above 8 contribute Rec.709 luma. Pixels above 12 luma count towards mean saturation and the share with HSV value over 0.75 and saturation over 0.6. Use python scripts/vanilla_band.py --class building with the original 2.0 sheets. Later game versions split several bodies into layers. Overhang measures opaque area above the north edge divided by footprint width, in tile rows.",
   "item_method": "The 64 px mip of each base 2.1.25 item icon in scripts/vanilla_band.py ITEMS, measured with tone.measure as the building rows are: the mip an item strip carries at x 0 (forge.item). `python scripts/vanilla_band.py --class item` reproduces the rows. Icons of thin frames and of lamps are left out.",
+  "height_over_footprint": [
+    1.14,
+    1.18
+  ],
+  "height_over_footprint_note": "The v1 measurement: stone-furnace 1.14, assembling-machine-1 1.18.",
+  "wall_method": "Frame 0 of the single, vertical and horizontal stone wall base sheets in vanilla 2.1.28 at 64 px per tile. Run python scripts/vanilla_band.py --class wall.",
+  "flora_method": "Variation a of each standing tree type in vanilla 2.1.28. Composite frame 0 of the leaves over the trunk at the prototype shifts without tint or shadow. Run python scripts/vanilla_band.py --class flora.",
+  "materials": {
+    "version": 1,
+    "library_required": false
+  },
+  "building_grade": {
+    "preset": "khronos_ao",
+    "distance": 0.35,
+    "parameters": {
+      "ao_strength": 0.25,
+      "sharpen": 0.65
+    }
+  },
+  "overhang_tile_rows": [
+    null,
+    0.5
+  ],
   "vanilla_reference": {
     "building": [
       {
@@ -10,7 +33,8 @@
         "p5": 2.1,
         "p95": 172.9,
         "saturation": 0.582,
-        "hot_saturated": 0.0329
+        "hot_saturated": 0.0329,
+        "overhang_tile_rows": 0.0
       },
       {
         "entity": "steel-furnace",
@@ -18,7 +42,8 @@
         "p5": 5.1,
         "p95": 163.8,
         "saturation": 0.393,
-        "hot_saturated": 0.0002
+        "hot_saturated": 0.0002,
+        "overhang_tile_rows": 0.078
       },
       {
         "entity": "electric-furnace",
@@ -26,7 +51,8 @@
         "p5": 9.6,
         "p95": 175.5,
         "saturation": 0.236,
-        "hot_saturated": 0.0004
+        "hot_saturated": 0.0004,
+        "overhang_tile_rows": 0.0
       },
       {
         "entity": "assembling-machine-1",
@@ -34,7 +60,8 @@
         "p5": 8.2,
         "p95": 176.4,
         "saturation": 0.405,
-        "hot_saturated": 0.0001
+        "hot_saturated": 0.0001,
+        "overhang_tile_rows": 0.02
       },
       {
         "entity": "assembling-machine-2",
@@ -42,7 +69,8 @@
         "p5": 8.7,
         "p95": 161.9,
         "saturation": 0.408,
-        "hot_saturated": 0.0019
+        "hot_saturated": 0.0019,
+        "overhang_tile_rows": 0.009
       },
       {
         "entity": "assembling-machine-3",
@@ -50,7 +78,8 @@
         "p5": 10.6,
         "p95": 166.1,
         "saturation": 0.527,
-        "hot_saturated": 0.0
+        "hot_saturated": 0.0,
+        "overhang_tile_rows": 0.026
       },
       {
         "entity": "oil-refinery",
@@ -58,7 +87,8 @@
         "p5": 6.1,
         "p95": 131.9,
         "saturation": 0.465,
-        "hot_saturated": 0.009
+        "hot_saturated": 0.009,
+        "overhang_tile_rows": 0.252
       },
       {
         "entity": "chemical-plant",
@@ -66,7 +96,8 @@
         "p5": 10.3,
         "p95": 171.7,
         "saturation": 0.457,
-        "hot_saturated": 0.0233
+        "hot_saturated": 0.0233,
+        "overhang_tile_rows": 0.372
       },
       {
         "entity": "foundry",
@@ -74,7 +105,8 @@
         "p5": 3.8,
         "p95": 139.1,
         "saturation": 0.494,
-        "hot_saturated": 0.0038
+        "hot_saturated": 0.0038,
+        "overhang_tile_rows": 0.255
       }
     ],
     "item": [
@@ -158,11 +190,106 @@
         "saturation": 0.279,
         "hot_saturated": 0.0531
       }
+    ],
+    "wall": [
+      {
+        "entity": "wall-single",
+        "median": 48.8,
+        "p5": 13.8,
+        "p95": 157.1,
+        "saturation": 0.259,
+        "hot_saturated": 0.0
+      },
+      {
+        "entity": "wall-vertical",
+        "median": 68.7,
+        "p5": 13.6,
+        "p95": 189.6,
+        "saturation": 0.231,
+        "hot_saturated": 0.0
+      },
+      {
+        "entity": "wall-horizontal",
+        "median": 49.9,
+        "p5": 13.9,
+        "p95": 176.1,
+        "saturation": 0.263,
+        "hot_saturated": 0.0
+      }
+    ],
+    "flora": [
+      {
+        "entity": "tree-01-a",
+        "median": 74.1,
+        "p5": 15.0,
+        "p95": 173.3,
+        "saturation": 0.304,
+        "hot_saturated": 0.0
+      },
+      {
+        "entity": "tree-02-a",
+        "median": 57.5,
+        "p5": 12.1,
+        "p95": 164.1,
+        "saturation": 0.439,
+        "hot_saturated": 0.0
+      },
+      {
+        "entity": "tree-03-a",
+        "median": 87.2,
+        "p5": 16.9,
+        "p95": 161.5,
+        "saturation": 0.27,
+        "hot_saturated": 0.0012
+      },
+      {
+        "entity": "tree-04-a",
+        "median": 49.9,
+        "p5": 13.8,
+        "p95": 147.6,
+        "saturation": 0.275,
+        "hot_saturated": 0.0001
+      },
+      {
+        "entity": "tree-05-a",
+        "median": 64.1,
+        "p5": 13.3,
+        "p95": 172.5,
+        "saturation": 0.294,
+        "hot_saturated": 0.0002
+      },
+      {
+        "entity": "tree-06-a",
+        "median": 57.5,
+        "p5": 15.6,
+        "p95": 153.0,
+        "saturation": 0.501,
+        "hot_saturated": 0.0027
+      },
+      {
+        "entity": "tree-07-a",
+        "median": 73.7,
+        "p5": 20.3,
+        "p95": 180.5,
+        "saturation": 0.284,
+        "hot_saturated": 0.0
+      },
+      {
+        "entity": "tree-08-a",
+        "median": 62.4,
+        "p5": 20.2,
+        "p95": 142.2,
+        "saturation": 0.218,
+        "hot_saturated": 0.0002
+      },
+      {
+        "entity": "tree-09-a",
+        "median": 65.1,
+        "p5": 16.8,
+        "p95": 171.3,
+        "saturation": 0.273,
+        "hot_saturated": 0.0
+      }
     ]
-  },
-  "height_over_footprint": [
-    1.14,
-    1.18
-  ],
-  "height_over_footprint_note": "The v1 measurement: stone-furnace 1.14, assembling-machine-1 1.18."
+  }
 }

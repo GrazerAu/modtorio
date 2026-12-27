@@ -2,29 +2,20 @@
 
 A procedural finish that reads the scene as rendered, through occlusion, a ray cast up to the lip
 above, or each point's height and facing, changes on a part as the part or a neighbour moves, so
-its grime slides over the metal while every geometric and loop check passes. The checks bake each
-moving part's finish to UVs of its own at the rest frame and at later frames, and measure the
-change of each texel both bakes cover as its largest channel difference in 0 to 255 levels:
+its grime slides over the metal while every geometric and loop check passes.
 
-- texture swim: the shaded albedo, red, green and blue, at every sixteenth of the loop
-  (`scan_step`) or at every frame;
-- wear hold: colour value, roughness and metal at every scan frame, or at the two frames that
-  carry the loop's motion furthest (`pick_frames`) for a quicker look that supports no
-  acceptance.
-
-A part fails when the mean of that change passes the check's mean limit or its 99th percentile
-passes the p99 limit.
-
-A part is checked when it moves and the surface of one of its materials takes a finish group's
-shader or reads the world directly, outside a finish group, into the inputs the checks bake
-(`world_reads`, `WORLD_READS`). A read built from the world that still holds still on the part,
-such as a ray cast at the part alone along its own axis, is no world read (`frame_kind`).
+A part is checked when it moves or bends and the surface of one of its materials takes a finish
+group's shader or reads the world directly, outside a finish group (`world_reads`,
+`WORLD_READS`). A read built from the world that still holds still on the part, such as a ray cast
+at the part alone along its own axis, is no world read (`frame_kind`). A read that holds still on a
+rigid part but slides over one that bends is a `bend_reads`.
 
 Standard library and numpy only, so tests import it as Blender does.
 """
 
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 import functools
 import math
 
@@ -45,104 +36,12 @@ def check_identity(root, source) -> dict:
             'checker_sha256': {name: sha(Path(root) / name) for name in CHECKER_FILES}}
 
 
-def keyed_samples(parts, rest, compared, keyed_out) -> dict | None:
-    """Each part's frames of `compared` that hold a sample, given the (part, frame) pairs a check
-    recorded as keyed out of the render, or None when a pair is not one of the check's own.
-
-    A part holds no sample where keys hide it. A part keyed out at `rest` compares with the first
-    frame it shows at, so that frame holds no sample either. A part no frame samples is left
-    out."""
-    frames, pairs = (rest, *compared), set()
-    for pair in keyed_out:
-        if (not isinstance(pair, (list, tuple)) or len(pair) != 2 or pair[0] not in parts
-                or type(pair[1]) is not int or pair[1] not in frames or tuple(pair) in pairs):
-            return None
-        pairs.add(tuple(pair))
-    out = {}
-    for p in parts:
-        shown = [f for f in compared if (p, f) not in pairs]
-        if (p, rest) in pairs:
-            shown = shown[1:]
-        if shown:
-            out[p] = shown
-    return out
-
-
-def report_errors(report, root, source, parts, rest, loop, stride, *, require_source_path=False):
-    """Reject stale, incomplete or differently scoped native finish evidence.
-
-    A part keyed out of the render at a frame holds no sample there (`keyed_samples`). The pairs
-    each check records must name its own parts and frames, both checks must agree on the frames
-    they share, and the swim rows, when the report keeps them, must be exactly the samples left."""
-    errors = []
-    current = check_identity(root, source)
-    before, after = report.get('identity', {}), report.get('identity_after', {})
-    if before != after:
-        errors.append('Source or checker changed during the native check.')
-    if (before.get('source_sha256') != current['source_sha256']
-            or before.get('checker_sha256') != current['checker_sha256']):
-        errors.append('Native source/checker identities do not match current inputs.')
-    survey = report.get('survey', {})
-    if require_source_path and (before.get('source') != current['source']
-            or str(Path(survey.get('source', '')).resolve()) != current['source']):
-        errors.append('Native report was run on a different source path.')
-    names = sorted(parts)
-    wear_frames = survey.get('wear_frames', [])
-    if (survey.get('rest') != rest or survey.get('loop') != loop
-            or survey.get('stride') != stride or survey.get('part_names') != names
-            or survey.get('moving_parts') != len(names)
-            or len(wear_frames) < 2 or wear_frames[0] != rest
-            or not set(wear_frames[1:]).issubset(scan_frames(rest, loop))):
-        errors.append('Native survey does not cover the required loop and moving parts.')
-    keyed = {}
-    for name, limits, frames in (
-            ('texture_swim', (SWIM_MEAN, SWIM_P99), list(swim_frames(rest, loop, stride))),
-            ('wear_hold', (WEAR_MEAN, WEAR_P99), wear_frames)):
-        result = report.get('results', {}).get(name, {})
-        measured = result.get('measurements', {})
-        compared_frames = frames[1:] if name == 'wear_hold' else frames
-        samples = keyed_samples(names, rest, compared_frames, measured.get('keyed_out', []))
-        if samples is None:
-            errors.append(name + ' records keyed-out samples outside its parts and frames.')
-            continue
-        keyed[name] = ({rest, *compared_frames}, {tuple(p) for p in measured.get('keyed_out', [])})
-        if (result.get('status') != 'PASS' or measured.get('frames') != frames
-                or measured.get('moving_parts') != len(names)
-                or measured.get('measured_parts') != sorted(samples)
-                or measured.get('sample_count') != sum(len(s) for s in samples.values())
-                or measured.get('limits') != {'mean': limits[0], 'p99': limits[1]}
-                or measured.get('failures') != {} or measured.get('unbaked') != []):
-            errors.append(name + ' does not contain a complete passing measurement.')
-        rows = report.get('swim_rows')
-        if name == 'texture_swim' and rows is not None and (
-                len(rows) != measured.get('sample_count')
-                or {(r[0], r[1]) for r in rows} != {(p, f) for p, s in samples.items() for f in s}):
-            errors.append('texture_swim rows are not the samples it reports.')
-    if len(keyed) == 2:
-        (swim_at, swim_off), (wear_at, wear_off) = keyed['texture_swim'], keyed['wear_hold']
-        shared = swim_at & wear_at
-        if {p for p in swim_off if p[1] in shared} != {p for p in wear_off if p[1] in shared}:
-            errors.append('The checks disagree on which parts the render keys out.')
-    return errors
-
-# Limits in 0-255 levels, from the contact chamber: v6 bakes every moving part's finish at rest,
-# and on v5 wear hold failed 126 of the 152 moving parts (docs/evidence/contact-chamber-v6).
-# Wear hold: v6 largest 0.23 / 6.5; v5's least failure 1.66 / 14.2.
-WEAR_MEAN, WEAR_P99 = 1.5, 24.0
-# Texture swim at every fourth frame (store:_workspace/evidence/codification-2026-10-11/finish):
-# v6 largest 0.28 / 4.1 (0.30 / 4.6 with ten parts at every frame); v5's 126 from 0.56 mean.
-# The mean limit sits between the two. They also fail 17 v5 parts wear hold passed: the disc and
-# its 8 hoppers, worst at frame 60, and 8 arm parts.
-SWIM_MEAN, SWIM_P99 = 0.4, 8.0
-
 COVERED = 0.5          # a texel with alpha over this was baked
-MIN_COVER = 20         # a part covering under 1/20 of its image did not bake
 
 
 # --- What a material reads of the world ----------------------------------------------------------
 
-# The surface's Principled BSDF inputs the checks bake: texture swim the colour, wear hold the
-# colour's value, the roughness and the metal.
+# The surface's Principled BSDF inputs whose world reads the rest bake replaces.
 MEASURED = ("Base Color", "Roughness", "Metallic")
 
 # Cycles' standard attribute names in Blender 5.2: the strings `Attribute::standard_name` returns
@@ -317,14 +216,6 @@ def neighbour_reach(nodes) -> float:
     return reach
 
 
-def kept_box(lo, hi, reach: float, rise: float, far: float) -> tuple[np.ndarray, np.ndarray]:
-    """The box about a neighbourhood's bounds `lo` to `hi` outside which the checks hide the scene
-    while it bakes: `reach` round and `rise` above for its finish groups, and `far`, its direct
-    readers' `neighbour_reach`, every way. An unbounded `far` keeps the whole scene."""
-    side, up = max(reach, far), max(rise, far)
-    return np.asarray(lo, float) - side, np.asarray(hi, float) + (side, side, up)
-
-
 # --- Reads attached to the part ------------------------------------------------------------------
 #
 # A world position or direction is a world read, but some arithmetic over them reads the part
@@ -336,21 +227,22 @@ def kept_box(lo, hi, reach: float, rise: float, far: float) -> tuple[np.ndarray,
 
 SCALAR, LOCAL = "scalar", "local"
 INVARIANT = (SCALAR, LOCAL)
+REST_POSITION, REST_SWITCH = "rest_position", "add_rest_position_attribute"
+"""Blender's attribute of each point's place in the object before shape keys and modifiers, and
+the object setting that writes it, which the moving version of a material reads as an object
+attribute to choose it over Object coordinates (`forge.bl.materials.wear.Wire.position`)."""
 CONSUMERS = ("VECT_MATH", "VECT_TRANSFORM", "MATERIAL_RAYCAST", "AMBIENT_OCCLUSION")
 """Nodes whose output can hold still on the part while world reads feed them (`frame_kind`): a
 local occlusion's normal, say, carried from the part's frame to the world."""
 ATTACHED_SAMPLERS = ("AMBIENT_OCCLUSION",)
 """Reads of the part's own geometry (`own_read`) that read only the part and whose expected
-value is the same in every pose. On a block turning once about a level axis, wear hold at
-96 texels moved a local occlusion 0.68 mean at 8 node and 16 bake samples and 0.07 at 64 and
+value is the same in every pose. On a block turning once about a level axis, baked at 96
+texels, a local occlusion moved 0.68 mean at 8 node and 16 bake samples and 0.07 at 64 and
 128: an unbiased estimate, whose change between poses is sampling noise that samples remove."""
 BEVEL_ATTACHED_SAMPLES = 64
 """The fewest samples at which a Bevel normal is attached (`attached_sampler`). Its few samples
 lie on a basis that faces the world, so on the same block an 8-sample Bevel moved 5.5 mean and
-44.7 p99 at 128 bake samples, and a 64-sample one 0.21 and 2.5 (`FINE_CHECK_SAMPLES`)."""
-FINE_CHECK_SAMPLES = 128
-"""The bake samples the hold checks give a part that reads an attached Bevel: at 16, the
-64-sample Bevel above moved 0.78 mean and 10.0 p99, past the swim limit, from bake noise."""
+44.7 p99 at 128 bake samples, and a 64-sample one 0.21 and 2.5."""
 
 
 def attached_sampler(node) -> bool:
@@ -603,6 +495,70 @@ def world_reads(starts, skip_trees=(), met: list | None = None,
     return found
 
 
+def _rest_choice(node) -> bool:
+    """Whether `node` mixes Object coordinates and rest positions by the object's own setting."""
+    if node.type != "MIX" or getattr(node, "data_type", "") != "VECTOR":
+        return False
+    fed = feeder(node.inputs[0])
+    return bool(fed) and (fed[0].type == "ATTRIBUTE"
+                          and getattr(fed[0], "attribute_type", "") == "OBJECT"
+                          and getattr(fed[0], "attribute_name", "") == REST_SWITCH)
+
+
+PLACES = (("NEW_GEOMETRY", "Position"), ("MATERIAL_RAYCAST", "Hit Position"))
+"""Outputs that give a position in the world."""
+
+
+@_indexed
+def bend_reads(starts, held: bool = False) -> set[str]:
+    """`<node type>:<output>` of every read upstream of the sockets `starts` that holds still on a
+    rigid part but slides over a surface that bends: a point's place, as Object coordinates, a
+    point a transform carries into an object's frame, or a position in the world, the surface's own
+    or where a ray lands.
+
+    UV and generated coordinates, mesh attributes and constants stay with the surface. The part's
+    own occlusion, Bevel, rays and facing follow its bent shape, and are left out, with the point a
+    ray starts from. `held` is
+    whether the object carries rest positions, which the moving version then reads in place of
+    Object coordinates (`_rest_choice`)."""
+    found, seen = set(), set()
+    stack = [(s, ()) for s in starts]
+    while stack:
+        sock, groups = stack.pop()
+        for link in links_into(sock):
+            if getattr(link, "is_muted", False) or not getattr(link, "is_valid", True):
+                continue
+            node, out = link.from_node, link.from_socket
+            key = (_pointer(node), out.identifier, tuple(_pointer(g) for g in groups))
+            if key in seen:
+                continue
+            seen.add(key)
+            mute = getattr(node, "mute", False)
+            if node.type == "GROUP" and not mute:
+                inner = group_output_input(node, out)
+                if inner:
+                    stack.append((inner, (*groups, node)))
+            elif node.type == "GROUP_INPUT":
+                outer = groups and by_identifier(groups[-1].inputs, out.identifier)
+                if outer:
+                    stack.append((outer, groups[:-1]))
+            elif node.type == "TEX_COORD":
+                if out.name == "Object":
+                    found.add("TEX_COORD:Object")
+            elif not mute and (node.type, out.name) in PLACES:
+                found.add(f"{node.type}:{out.name}")
+            elif node.type == "MATERIAL_RAYCAST" and not mute:
+                stack.extend((s, groups) for s in node.inputs if s.name != "Position")
+            elif held and not mute and _rest_choice(node):
+                stack.append((node.inputs[MIX_AB["VECTOR"][1]], groups))
+            elif (node.type == "VECT_TRANSFORM" and not mute and node.convert_to == "OBJECT"
+                    and node.convert_from != "OBJECT" and node.vector_type == "POINT"):
+                found.add("VECT_TRANSFORM:Vector")
+            else:
+                stack.extend((s, groups) for s in node.inputs)
+    return found
+
+
 def _turns_with_part(node, output) -> bool:
     """Whether a normal node's output turns with a rigid part, as its geometric normal does:
     Geometry's normals, Bump, Bevel (it samples only its own object) and a tangent- or
@@ -696,26 +652,6 @@ def scan_frames(rest: int, loop: int) -> range:
     return range(rest + step, rest + loop, step)
 
 
-def swim_frames(rest: int, loop: int, stride: int = 1) -> range:
-    """Every `stride`th frame of the loop after rest."""
-    return range(rest + stride, rest + loop, stride)
-
-
-def change(a: np.ndarray, b: np.ndarray) -> tuple[float, float] | None:
-    """Mean and 99th percentile, in 0-255 levels, of each texel's largest colour channel change
-    between two RGBA bakes of shape (n, 4), over the texels both cover; None when they share none."""
-    both = (a[:, 3] > COVERED) & (b[:, 3] > COVERED)
-    if not both.any():
-        return None
-    d = np.abs(a[both, :3] - b[both, :3]).max(axis=1) * 255
-    return round(float(d.mean()), 2), round(float(np.percentile(d, 99)), 1)
-
-
-def baked(a: np.ndarray, size: int) -> bool:
-    """Whether an RGBA bake of a `size` square image covers enough texels to measure."""
-    return int((a[:, 3] > COVERED).sum()) >= size * size // MIN_COVER
-
-
 def pick_frames(travel: dict[str, np.ndarray], frames, pick: int) -> tuple[int, ...]:
     """The `pick` frames that together carry each part's motion furthest.
 
@@ -732,39 +668,6 @@ def pick_frames(travel: dict[str, np.ndarray], frames, pick: int) -> tuple[int, 
         picked.append(frames[best])
         covered = np.maximum(covered, share[:, best])
     return tuple(sorted(set(picked)))
-
-
-def worst_by_mean(rows) -> dict[str, tuple[float, float, int]]:
-    """Each part's row with the largest mean change: `rows` is (part, frame, mean, p99) in bake
-    order, and a tie keeps the earlier row."""
-    worst: dict[str, tuple[float, float, int]] = {}
-    for name, frame, mean, p99 in rows:
-        if name not in worst or mean > worst[name][0]:
-            worst[name] = (mean, p99, frame)
-    return worst
-
-
-def worst_by_limit(rows, mean_limit: float, p99_limit: float) -> dict[str, tuple[float, float, int]]:
-    """Each part's row nearest failing, or furthest past it: the largest of mean over its limit
-    and p99 over its limit. A tie keeps the earlier row."""
-    worst: dict[str, tuple[float, float, int]] = {}
-    score: dict[str, float] = {}
-    for name, frame, mean, p99 in rows:
-        s = max(mean / mean_limit, p99 / p99_limit)
-        if name not in worst or s > score[name]:
-            worst[name], score[name] = (mean, p99, frame), s
-    return worst
-
-
-def failures(worst: dict[str, tuple[float, float, int]], mean_limit: float,
-             p99_limit: float) -> dict[str, tuple[float, float, int]]:
-    """The parts whose row passes either limit, by name."""
-    return {n: v for n, v in sorted(worst.items()) if v[0] > mean_limit or v[1] > p99_limit}
-
-
-def largest(worst: dict[str, tuple[float, float, int]], count: int = 16) -> dict[str, tuple[float, float, int]]:
-    """The `count` parts with the largest mean change, largest first; a tie keeps bake order."""
-    return dict(sorted(worst.items(), key=lambda kv: -kv[1][0])[:count])
 
 
 def order(turn: np.ndarray, limit: int = 48, tol: float = 1e-3) -> int | None:
@@ -840,7 +743,7 @@ REASONS = {
     NOT_BAKED: "its finish reads the world with no rest bake; pin it with wear.localize or bake it at rest",
     STALE: "a bake input changed since the bake",
     DIRECT_READ: "a material outside a finish group reads the world with no rest bake; pin it to the part or bake it at rest",
-    DEFORMS: "its evaluated vertices move on the part",
+    DEFORMS: "it bends or stretches under a pattern that is not attached to its surface, or its scale changes; use the moving version and call wear.hold_rest on it",
     TOPOLOGY: "its evaluated topology changes",
     ANIMATED_UV: "its baked UVs change",
     ANIMATED_SELECTOR: "which faces read the atlas changes",
@@ -852,22 +755,53 @@ REASONS = {
     SHADER_PATH: "a shader input the bake does not replace reads the world",
 }
 
-BAKED_CHANNELS = ("color", "roughness", "metallic")
-"""The inputs whose world reads the rest bake replaces, and what texture swim (colour) and wear
-hold (roughness and metal) measure."""
-
 
 def reason_kind(reason: str) -> str:
     """The REASONS key of `reason`: `shader-path:Normal` is a SHADER_PATH."""
     return reason.split(":", 1)[0]
 
 
-def channels_needed(reason: str) -> tuple[str, ...]:
-    """The channels an expert measurement must cover to clear `reason`. A shader path needs the
-    input it names, which no expert measurement takes, so it cannot be cleared."""
-    if reason_kind(reason) == SHADER_PATH:
-        return (reason.split(":", 1)[1].lower(),)
-    return BAKED_CHANNELS
+def fix(reasons) -> str:
+    """The one thing to do first about a part refused for `reasons`."""
+    kinds = {reason_kind(r) for r in reasons}
+    if kinds == {DEFORMS}:
+        return ("use the moving version of its material and call wear.hold_rest on it; a part "
+                "whose scale changes needs a FINISH_ALLOW entry "
+                "(technique-machine-grime.md, Moving parts)")
+    if TOPOLOGY in kinds:
+        return ("keep its vertex count the same through the loop, or name it in FINISH_ALLOW if "
+                "its look must change")
+    return ("use the moving version of its material, wear.localize "
+            "(technique-machine-grime.md, Moving parts)")
+
+
+def exceptions(entries, refused: dict) -> tuple[dict, list]:
+    """The parts of `refused` ({part: reasons}) that a build's `FINISH_ALLOW` `entries` allow, each
+    with why, and the entries that match no refused part.
+
+    An entry is (part name pattern, reason kinds, one line of reason), its kinds one key of
+    `REASONS` or several. A part is allowed when its entries cover every reason it is refused for.
+    Raises ValueError for a malformed entry."""
+    rows = []
+    for e in entries:
+        if (not isinstance(e, (tuple, list)) or len(e) != 3
+                or not str(e[0]).strip() or not str(e[2]).strip()):
+            raise ValueError(f"FINISH_ALLOW entry {e!r} needs (part name pattern, reason kinds, "
+                             "reason) and none may be blank")
+        kinds = {e[1]} if isinstance(e[1], str) else set(e[1])
+        if not kinds or kinds - set(REASONS):
+            raise ValueError(f"FINISH_ALLOW entry {e!r} names no reason kind certify gives; use "
+                             f"{', '.join(REASONS)}")
+        rows.append((e, kinds))
+    allowed, used = {}, set()
+    for part, reasons in refused.items():
+        need = {reason_kind(r) for r in reasons}
+        hits = [i for i, (e, kinds) in enumerate(rows)
+                if fnmatchcase(part, e[0]) and kinds & need]
+        used.update(hits)
+        if hits and need <= set().union(*(rows[i][1] for i in hits)):
+            allowed[part] = [rows[i][0][2] for i in hits]
+    return allowed, [e for i, (e, _) in enumerate(rows) if i not in used]
 
 
 DEEP = 0.01
@@ -1685,105 +1619,3 @@ def orbit_powers(image, pairs) -> tuple[np.ndarray, np.ndarray]:
                 if power[g] < 0:
                     heapq.heappush(heap, (d + cost, g))
     return rep, power
-
-
-# --- Expert acceptance (BRIEF C6) ----------------------------------------------------------------
-#
-# A part `certify` refuses can still ship on an owner decision over expert evidence: texture swim
-# and wear hold measured it, passed, over every scan frame and every channel its reasons need, on
-# exactly the inputs certify read. The decision lives in the build's bundle, bound to those
-# inputs, and a later certify reports the part ACCEPTED_EXPERT only while they hold.
-
-ACCEPTANCE = "finish-acceptance.json"
-"""The owner decisions, in the build's bundle beside the evidence they rest on."""
-EVIDENCE_DIR = "finish-evidence"
-ACCEPTED_MARKER = "ACCEPTED_EXPERT"
-SWIM_CHANNELS = ("color",)
-WEAR_CHANNELS = ("value", "roughness", "metallic")
-"""What texture swim and wear hold measure: the albedo, and its value with roughness and metal."""
-
-
-def evidence_parts(result: dict, rows, channels, keyed_out=()) -> dict:
-    """Per part of a texture swim or wear hold `result`, whether it passed, the frames it was
-    measured or keyed out at, and `channels`: what an acceptance reads from the evidence."""
-    m = result["measurements"]
-    bad = set(m["failures"]) | set(m["unbaked"]) | set(m["unmeasured"])
-    frames: dict[str, set] = {}
-    for row in rows:
-        frames.setdefault(row[0], set()).add(int(row[1]))
-    for name, f in keyed_out:
-        frames.setdefault(name, set()).add(int(f))
-    return {name: {"pass": name not in bad, "frames": sorted(fs), "channels": list(channels)}
-            for name, fs in frames.items()}
-
-
-def _binding(record: dict, part: str) -> dict:
-    """What an acceptance binds a part to in a certify result or a piece of evidence."""
-    fp = record.get("fingerprints") or {}
-    return {"part": (fp.get("parts") or {}).get(part), "scene": fp.get("scene"),
-            "checker": (record.get("identity") or {}).get("checker_sha256"),
-            "blender": record.get("blender")}
-
-
-def measured(part: str, certified: dict, e: dict) -> set[str]:
-    """The channels evidence record `e` measured `part` passing on over every scan frame, taken on
-    the inputs `certified` (the certify result) read with the same checker files and Blender;
-    empty when it does not count for the part."""
-    want = _binding(certified, part)
-    scan = set(certified.get("scan") or ())
-    if want["part"] is None or not scan or _binding(e, part) != want:
-        return set()
-    have = set()
-    for check in (e.get("checks") or {}).values():
-        entry = (check.get("parts") or {}).get(part)
-        if entry and entry["pass"] and scan <= set(entry["frames"]):
-            have.update(entry["channels"])
-    return have
-
-
-def cleared(part: str, reasons, certified: dict, evidence) -> tuple[list[str], list[str]]:
-    """The `reasons` of `part` the `evidence` (evidence records) clears, and those it does not:
-    a reason clears when what the evidence `measured` covers every channel it needs
-    (`channels_needed`); a shader path never does."""
-    have = set().union(*(measured(part, certified, e) for e in evidence))
-    ok, left = [], []
-    for r in reasons:
-        need = set(channels_needed(r))
-        (ok if reason_kind(r) != SHADER_PATH and need <= have else left).append(r)
-    return ok, left
-
-
-def decide(certified: dict, evidence: dict, evidence_sha: dict,
-           when: str) -> tuple[dict, dict]:
-    """Owner decisions for every refused part of `certified` the `evidence` ({file name: record},
-    each file's sha256 in `evidence_sha`) clears in full, and the refused parts it does not, with
-    the reasons left."""
-    decisions, left = {}, {}
-    for part, reasons in sorted((certified.get("parts") or {}).items()):
-        used = [name for name, e in evidence.items() if measured(part, certified, e)]
-        ok, rest = cleared(part, reasons, certified, list(evidence.values()))
-        if rest:
-            left[part] = rest
-            continue
-        decisions[part] = {**_binding(certified, part), "reasons": sorted(ok),
-                           "evidence": sorted(used),
-                           "evidence_sha256": {f: evidence_sha[f] for f in sorted(used)},
-                           "decided": when}
-    return decisions, left
-
-
-def accepted(certified: dict, decisions: dict, evidence_sha: dict) -> dict:
-    """The refused parts of `certified` a recorded decision still accepts: bound to the same
-    inputs, checker files and Blender, naming every reason the part is refused for now, and
-    resting on evidence whose files `evidence_sha` ({file name: sha256 or None}) still holds."""
-    out = {}
-    for part, reasons in (certified.get("parts") or {}).items():
-        d = decisions.get(part)
-        if (d and {k: d.get(k) for k in ("part", "scene", "checker", "blender")}
-                == _binding(certified, part) and set(reasons) <= set(d.get("reasons", ()))
-                and all(SHADER_PATH != reason_kind(r) for r in reasons)
-                and d.get("evidence") and all(evidence_sha.get(f) == s
-                                              for f, s in d.get("evidence_sha256", {}).items())
-                and set(d.get("evidence_sha256", {})) == set(d["evidence"])):
-            out[part] = sorted(reasons)
-    return out

@@ -106,7 +106,8 @@ def target_identity(build: str, spec: itemmod.ItemSpec) -> str:
     files += [evidence_input(base, name) for name in (data["brief"],
                                                        *data.get("design_references", ()))]
     files += [ROOT / name for name in PIPELINE]
-    payload = {paths.display(p): digest(p) for p in files}
+    from .review_inputs import shared_input
+    payload = {paths.display(p): shared_input(p, digest(p)) for p in files}
     adapter = re.sub(r"(expected_sha256\s*=\s*['\"])[0-9a-fA-F]{64}(['\"])",
                      r"\1<accepted-source>\2", adapter_path.read_text(encoding="utf-8"))
     payload["adapter"] = hashlib.sha256(adapter.encode()).hexdigest()

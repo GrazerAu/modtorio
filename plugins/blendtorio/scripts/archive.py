@@ -12,7 +12,7 @@ minutes of GPU to answer a question a saved PNG answers instantly.
 So: after a revision is rendered and committed, archive it.
 
     out/<entity-id>/revisions/rev16/
-        placement.png  context.png  loop.gif  turntable.png
+        placement.png  context.png  loop.webp  turntable.png
         frame0000.png            -- one shipped base frame, unscaled
         manifest.txt             -- revision, commit, spec numbers, timestamp
 
@@ -52,7 +52,7 @@ from forge.workflow import require_fresh_sheets  # noqa: E402
 ARTEFACTS = (
     ("placement.png", True),
     ("context.png", True),
-    ("loop.gif", False),
+    ("loop.webp", False),
     ("turntable.png", False),
 )
 
@@ -61,10 +61,16 @@ ARTEFACTS = (
 # building-path artefacts a belt build never regenerates, and archiving their
 # stale copies once recorded an 08-04 render as revision 2.
 BELT_ARTEFACTS = (
-    ("layout_mockup.gif", True),
+    ("layout_mockup.webp", True),
     ("vs_vanilla.png", True),
     ("layout_all.png", False),
 )
+
+
+def _animation(src, name):
+    preferred = src / name
+    candidates = [p for p in (preferred, preferred.with_suffix(".gif")) if p.is_file()]
+    return max(candidates, key=lambda p: p.stat().st_mtime_ns, default=preferred).name
 
 
 def _git(*args: str) -> str:
@@ -138,8 +144,11 @@ def archive(build: str, out: Path, force: bool) -> int:
 
     is_belt = hasattr(mod, "BELT")
     artefacts = BELT_ARTEFACTS if is_belt else ARTEFACTS
-    regen = ("scripts/belt_layout.py <b> mockup --gif and scripts/belt_vs_vanilla.py"
+    regen = ("scripts/belt_layout.py <b> mockup --animate and scripts/belt_vs_vanilla.py"
              if is_belt else "forge run <b> --full-review")
+    # Old runs can have a GIF beside a newer WebP, or a later explicit GIF export.
+    artefacts = [(_animation(src, name) if name.endswith(".webp") else name, required)
+                 for name, required in artefacts]
     missing = [n for n, req in artefacts if req and not (src / n).exists()]
     if missing:
         raise SystemExit(

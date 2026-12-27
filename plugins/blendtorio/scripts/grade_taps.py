@@ -77,7 +77,7 @@ def setup(build: str, frame: int, samples: int, variant: str | None = None):
     identity = {"build": build, "source": str(path), "source_sha256": digest,
                 "scene": sc.name,
                 "pinned": digest == source.expected_sha256.upper(),
-                "frame": frame, "source_frame": spec.source_frame(frame, "base"),
+                "frame": frame, "source_frame": spec.source_position(frame, "base"),
                 "samples": samples, "resolution": [g.res_x, g.res_y]}
     return spec, sc, identity
 
@@ -116,7 +116,7 @@ def main() -> None:
     settings.color_depth = "32"
     sc.render.filepath = str(args.out / "passes.exr")
     with R._pass("base", spec):
-        sc.frame_set(record["source_frame"])
+        sc.frame_set(int(record["source_frame"]), subframe=record["source_frame"] % 1)
         rig.validate_preserved_sun(spec, "base")
         bpy.ops.render.render(write_still=True)
         result = bpy.data.images["Render Result"]

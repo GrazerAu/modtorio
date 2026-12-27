@@ -23,7 +23,7 @@ def check_direction(spec, scene, facing="north", yaw=0):
     frame, subframe = scene.frame_current, scene.frame_subframe
     try:
         for i in range(spec.frames_for("base")):
-            scene.frame_set(spec.source_frame(i, "base"))
+            scene.frame_set(**spec.source_time(i, "base"))
             for _, obj, _, poses in rods:
                 poses.append(obj.matrix_world.to_quaternion())
     finally:

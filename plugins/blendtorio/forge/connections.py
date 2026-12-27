@@ -358,13 +358,15 @@ def declare(spec, prototype_connections, *, rotatable: bool = False, hosts=None,
     return tuple(sorted(records, key=lambda r: (KINDS.index(r.kind), EDGES.index(r.edge), r.key)))
 
 
-REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights", "sockets", "kit_vessels", "ground", "masonry")
+REVIEW_KEYS = ("connections", "rotatable", "hosts", "heights", "sockets", "kit_vessels", "ground", "masonry",
+               "covers", "cover_exceptions")
 
 
 def from_review(spec, value) -> tuple:
     """The places a `review.json` `connections` value declares: `[]` for a build with no fluid or
     heat connection, or an object holding `connections`, the prototype's connections as `declare`
-    takes them, `rotatable`, `hosts` and optionally `heights`, `sockets`, `kit_vessels`, `ground` and `masonry`. Raises
+    takes them, `rotatable`, `hosts` and optionally `heights`, `sockets`, `kit_vessels`, `ground` and `masonry`,
+    with `covers` and `cover_exceptions` for the pipe cover check (`forge.covers`). Raises
     `DeclarationError` listing every problem, its shape's and `declare`'s."""
     if isinstance(value, list) and not value:
         return ()
@@ -401,10 +403,19 @@ def from_review(spec, value) -> tuple:
     ground = value.get("ground", [])
     if not isinstance(ground, list) or not all(isinstance(k, str) and k.strip() for k in ground):
         problems.append("connections.ground lists the fluid place keys whose fitting goes into the ground")
+    covers = value.get("covers")
+    if covers is not None and not (isinstance(covers, str) and (covers == "fitting" or covers.endswith(".py"))):
+        problems.append('connections.covers is "fitting" for Forge\'s own at every host, or the bundle\'s .py whose '
+                        "build_covers(spec, records) makes the shipped pipe covers")
     if problems:
         raise DeclarationError(problems)
-    return declare(spec, listed, rotatable=value["rotatable"], hosts=hosts, heights=heights, sockets=sockets,
-                   kit_vessels=kit_vessels, ground=ground, masonry=value.get("masonry"))
+    records = declare(spec, listed, rotatable=value["rotatable"], hosts=hosts, heights=heights, sockets=sockets,
+                      kit_vessels=kit_vessels, ground=ground, masonry=value.get("masonry"))
+    from .covers import exceptions
+    problems = exceptions(value.get("cover_exceptions"), records)[1]
+    if problems:
+        raise DeclarationError(problems)
+    return records
 
 
 def body_view(views):
@@ -635,6 +646,8 @@ def _port_problems(found: dict, records, label: str) -> list[str]:
         if not seen["covered"]:
             problems.append(f"{label}fluid place {r.key}: its picture stops short of the flange; nothing "
                             f"draws at {seen['face_px']}, where the vanilla pipe ends")
+        if got.get("cover_meets_body"):
+            continue
         if seen["gap_px"] > REACH_GAP:
             problems.append(f"{label}fluid place {r.key}: {seen['gap_px']} px of ground between the flange "
                             f"and the body (at most {REACH_GAP})")
@@ -646,9 +659,9 @@ def _port_problems(found: dict, records, label: str) -> list[str]:
 def kit_problems(kit: dict, records, mirrored_records=None) -> list[str]:
     """What a rendered kit lacks for its declaration: a picture with base and shadow at every
     fluid place but a north one (which may draw nothing under the body art), a shadow layer that
-    draws, a picture that reaches from the vanilla flange to the body (`reach`, `REACH_GAP`), and
-    the heat glow when the declaration has heat. A kit with a flipped set is checked the same way
-    against `mirrored_records`."""
+    draws, a picture that reaches from the vanilla flange to the body (`reach`, `REACH_GAP`, or the
+    cover check where a cover bends, `_bent_covers`), and the heat glow when the declaration has
+    heat. A kit with a flipped set is checked the same way against `mirrored_records`."""
     problems = _port_problems(kit["ports"], records, "")
     flipped = kit.get("mirrored")
     if flipped is not None:
@@ -932,6 +945,7 @@ def reach(spec, point, edge: str, port_alpha, body_alpha, g, threshold: float = 
     r = 0.8 * ports.TUBE_R
     face = pixel(point)
     covered, gap, body = False, 0, True
+    gaps = set()
     for k in (0.0, -1.0, 1.0):
         x0, y0 = pixel(tuple(a + k * r * b for a, b in zip(point, side)))
         run, met = 0, False
@@ -945,10 +959,12 @@ def reach(spec, point, edge: str, port_alpha, body_alpha, g, threshold: float = 
                 met = True
                 break
             run = 0 if drawn[row, col] else run + 1
-            gap = max(gap, run)
+            if run:
+                gaps.add(k)
+                gap = max(gap, run)
         body = body and met
     return {"face_px": [round(face[0], 1), round(face[1], 1)], "covered": bool(covered), "gap_px": int(gap),
-            "body": bool(body)}
+            "body": bool(body), "side_only": body and len(gaps) == 1 and 0 not in gaps}
 
 
 def _render(spec, pass_name, tmp):
@@ -1039,6 +1055,22 @@ def _holdouts(objects, material):
             o.is_holdout = flag
 
 
+def _bent_covers(spec, records, found):
+    """Check whether the picture shows ground beside a bend or a narrower neck.
+    A bent brick cover is left to reach because we cannot follow it."""
+    doubtful = [r for r in records if r.kind == "fluid" and (found.get(r.key) or {}).get("reach")
+                and (found[r.key]["reach"]["gap_px"] > REACH_GAP or not found[r.key]["reach"]["body"])]
+    if not doubtful:
+        return
+    from . import covers
+    judged = covers.check(spec, doubtful)
+    for r in doubtful:
+        found[r.key].pop("cover_meets_body", None)
+        row = judged["places"].get(r.key, {})
+        if covers.explains_gap(r, row, side_only=found[r.key]["reach"].get("side_only", False)):
+            found[r.key]["cover_meets_body"] = True
+
+
 def _port_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int):
     """Each fluid key's base and shadow on the context scene, as `render_kit` describes, written to
     `out` with sprite paths under `graphics`, each with its `reach`. Returns the ports and the
@@ -1101,6 +1133,7 @@ def _port_set(spec, records, out: Path, graphics: str, hold, tmp, samples: int):
         for o in sc.objects:
             if o.name in shown:
                 o.hide_render, o.is_holdout = shown[o.name]
+    _bent_covers(spec, records, found)
     return found, body
 
 
@@ -1237,7 +1270,7 @@ def render_kit(spec, records, out, *, samples: int = 128, glow_material: str | N
     A fluid key's parts render alone through the body's base camera at its pixels per tile, lit
     as the base pass, every other solid an opaque holdout (a holdout keeps its shader's
     transparency, so glass would leave a faint disc in every crop), and record how the picture
-    meets the vanilla flange and the body (`reach`). Its shadow is the shadow pass with only
+    meets the vanilla flange and the body (`reach`, `_bent_covers`). Its shadow is the shadow pass with only
     those parts shown. The glow is the heat pipes' emission alone (objects tagged `HEAT_TAG`,
     `glow_material`'s `HeatGlow` at 1), every other solid a holdout, ungraded, over a pale halo,
     and clipped to the body's own silhouette. Each crop's shift is from the tile the engine draws
@@ -1497,12 +1530,37 @@ INNER_RAYS = 8
 """The inner ring `body_clearance` adds, with the axis ray, to find a stub narrower than the ring."""
 
 
+def mesh_visibility(scene, *, joined=False):
+    """Each mesh and what keeps it out of the picture. The kit switches on
+    the joined cover and its socket, even though both hide on the free body."""
+    import bpy
+
+    def visible(layer):
+        if not (layer.exclude or layer.collection.hide_render or layer.holdout):
+            yield from layer.collection.objects
+            for child in layer.children:
+                yield from visible(child)
+
+    shown = set(visible(bpy.context.view_layer.layer_collection))
+    for ob in scene.objects:
+        if ob.type != "MESH":
+            continue
+        reason = ("reserved FORGE_ name" if ob.name.startswith("FORGE_") else
+                  "camera visibility off" if not ob.visible_camera else
+                  "holdout on" if ob.is_holdout else
+                  "collection excluded, hidden from renders or set to holdout" if ob not in shown else
+                  "hidden from renders" if ob.hide_render and not joined else "")
+        yield ob, reason
+
+
+def drawn(scene) -> list:
+    """The meshes the body render draws without connection hardware."""
+    return [ob for ob, reason in mesh_visibility(scene) if not reason and not ob.get(KEY)]
+
+
 def body_solids(scene) -> list:
-    """Each mesh the body render draws, as (name, BVH tree): every rendered mesh but the
-    connection hardware and the rig's `FORGE_` objects."""
-    objects = [o for o in scene.objects if o.type == "MESH" and not o.hide_render and not o.get(KEY)
-               and not o.name.startswith("FORGE_")]
-    body = [(o.name, _tree([o])) for o in objects]
+    """Each mesh of the building (`drawn`), as (name, BVH tree)."""
+    body = [(o.name, _tree([o])) for o in drawn(scene)]
     return [(n, t) for n, t in body if t is not None]
 
 
@@ -1531,8 +1589,8 @@ def _in_front(rows, host: str | None) -> dict:
 def _socket_meshes(record: Connection) -> list:
     """The place's socket objects that are meshes in the scene."""
     import bpy
-    objects = [bpy.data.objects.get(n) for n in record.socket]
-    return [o for o in objects if o is not None and o.type == "MESH"]
+    return [o for o, reason in mesh_visibility(bpy.context.scene, joined=True)
+            if o.name in record.socket and not reason]
 
 
 def _socket_tree(record: Connection):

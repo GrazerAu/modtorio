@@ -25,6 +25,7 @@ and the renderer stays ignorant of what is moving.
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 from contextlib import contextmanager, nullcontext
@@ -35,7 +36,7 @@ import bpy
 import mathutils
 
 from ..contract import (EntitySpec, check_sheet, describe, geometry,
-                        source_render_settings_problems, yaw_for)
+                        source_render_settings_problems, view_pictures, yaw_for)
 from .. import sun as sunmod
 from ..views import (View, effective_footprint, resolve as resolve_views,
                      source_plane_affine, source_yaw)
@@ -1176,7 +1177,7 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
             wanted = range(count) if frames is None else sorted({f % count for f in frames})
             gpu_queue.expect(len(wanted), " ".join(f"{label}{name}".split()))
             for i in wanted:
-                scene.frame_set(spec.source_frame(i, name))
+                scene.frame_set(**spec.source_time(i, name))
                 rig.validate_preserved_sun(spec, name)
                 path = os.path.join(pdir, f"{i:04d}.png")
                 scene.render.filepath = path
@@ -1234,6 +1235,25 @@ def _oriented(spec, view):
         yield
 
 
+def _repeat(root: str, source: str, direction: str,
+            paths: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Give `direction` the frames and empty-pass markers `source` rendered, for a view that
+    draws the same picture (`view_pictures`). Returns its paths per pass."""
+    written: dict[str, list[str]] = {}
+    for name, frames in paths.items():
+        have, dest = os.path.join(root, source, name), os.path.join(root, direction, name)
+        os.makedirs(dest, exist_ok=True)
+        marker = os.path.join(dest, ".absent")
+        if os.path.isfile(os.path.join(have, ".absent")):
+            shutil.copyfile(os.path.join(have, ".absent"), marker)
+        elif os.path.isfile(marker):
+            os.remove(marker)
+        written[name] = [shutil.copyfile(path, os.path.join(dest, os.path.basename(path)))
+                         for path in frames]
+    print(f"[forge] {direction}: the same picture as {source}, not rendered again")
+    return written
+
+
 def render(spec: EntitySpec, outdir: str, samples: int = 128,
            *, allow_directions: bool = False, prepare_view=None,
            views: tuple[View, ...] | None = None, clean_scene=None,
@@ -1281,12 +1301,23 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
 
     written: dict[str, dict[str, list[str]]] = {}
     by_name = {view.factorio_key or view.name: view for view in rows}
-    for direction in spec.directions:
-        if preview_facings and direction not in preview_facings:
-            continue
-        view = by_name.get(direction)
-        if view is None:
+    wanted = [d for d in spec.directions if not preview_facings or d in preview_facings]
+    for direction in wanted:
+        if direction not in by_name:
             raise ValueError(f"no declared view produces output {direction!r}")
+    # Without prepare_view the scene is not reloaded per view, so nothing is shared.
+    pictures = view_pictures(spec, rows) if prepare_view is not None else {}
+    drawn: dict[str, str] = {}
+    for direction in wanted:
+        view = by_name[direction]
+        picture = pictures.get(direction, direction)
+        if picture in drawn:
+            written[direction] = _repeat(os.path.join(outdir, spec.id), drawn[picture],
+                                         direction, written[drawn[picture]])
+            if runtime_setup is not None:
+                runtime_setup[direction] = copy.deepcopy(runtime_setup[drawn[picture]])
+            continue
+        drawn[picture] = direction
         view_spec = replace(spec, tiles=effective_footprint(spec.tiles, view.yaw_deg))
         if prepare_view is not None:
             if clean_scene is None:
@@ -1295,6 +1326,11 @@ def render(spec: EntitySpec, outdir: str, samples: int = 128,
             prepare_view(view)
             rig.apply(view_spec, samples=samples)
             with _oriented(spec, view):
+                # The repeats' shafts are checked here: their scene is this one.
+                for other in wanted:
+                    if other != direction and pictures.get(other) == picture:
+                        line_shaft.check_direction(spec, bpy.context.scene, other,
+                                                   by_name[other].yaw_deg)
                 written[direction] = _frames(
                     view_spec, os.path.join(outdir, spec.id, direction),
                     label=f"{direction:<6} ", absent_passes=view.absent_passes,
@@ -1356,7 +1392,7 @@ def cardinal_evidence(
         prepare_view(view)
         rig.apply(evidence_spec, samples=samples)
         scene = bpy.context.scene
-        scene.frame_set(spec.source_frame(frame, "base"))
+        scene.frame_set(**spec.source_time(frame, "base"))
         rig.validate_preserved_sun(spec)
         yaw = CARDINAL_EVIDENCE_YAWS[key]
         path = os.path.join(outdir, spec.id, "_turntable", f"yaw{yaw:03d}.png")
@@ -1465,7 +1501,7 @@ def turntable(
     for yaw in yaws:
         rig.apply(view_spec, samples=samples, yaw_deg=yaw)
         scene = bpy.context.scene
-        scene.frame_set(spec.source_frame(frame, "base"))
+        scene.frame_set(**spec.source_time(frame, "base"))
         rig.validate_preserved_sun(spec)
         path = os.path.join(outdir, spec.id, "_turntable", f"yaw{int(yaw):03d}.png")
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1509,7 +1545,7 @@ def preview(spec: EntitySpec, path: str, samples: int = 48, frame: int = 0) -> s
     rig.apply(spec, samples=samples)
     scene = bpy.context.scene
     line_shaft.check_direction(spec, scene)
-    scene.frame_set(spec.source_frame(frame, "base"))
+    scene.frame_set(**spec.source_time(frame, "base"))
     rig.validate_preserved_sun(spec)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with _entity_pass("base", spec):

@@ -142,6 +142,11 @@ def _validate_critique(data, packet: Path | None = None, prepared: dict | None =
                        manifest: dict | None = None) -> dict:
     """An independent critique as `review-gate.md` § Critique loop reports it."""
     keys = {"stage", "verdict", "findings", "input_failures", "reviewer", "references"}
+    if isinstance(data, dict) and "covers_by_eye" in data:
+        keys.add("covers_by_eye")
+        notes = data["covers_by_eye"]
+        if not isinstance(notes, dict) or not all(_text(k) and _text(v) for k, v in notes.items()):
+            raise ValueError("covers_by_eye needs a written observation for each place")
     if not isinstance(data, dict) or set(data) != keys:
         raise ValueError(f"a critique has exactly {sorted(keys)}")
     if data["stage"] not in CRITIQUE_STAGES:
@@ -193,6 +198,10 @@ def _validate_critique(data, packet: Path | None = None, prepared: dict | None =
     if data["verdict"] in ("present", "approve with fixes") and any(
             row["tier"] == 1 for row in data["findings"]):
         raise ValueError("an open tier 1 finding makes the critique verdict revise")
+    if prepared is not None and data["verdict"] != "input failure":
+        places = set(prepared.get("covers_by_eye", ()))
+        if set(data.get("covers_by_eye", {})) != places:
+            raise ValueError("covers_by_eye must record exactly the requested places " + ", ".join(sorted(places)))
     _validate_references(data, prepared)
     return data
 

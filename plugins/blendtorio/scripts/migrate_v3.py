@@ -65,7 +65,7 @@ KEEP_ACCEPTED = frozenset({"manifest.json", "native-review-request.json", "game.
                            "detail.png", "context.png", "ingame.json", "owner-acceptance.json",
                            "native-capture.json"})
 """The accepted files the slim allowlist keeps (SPEC 6.2), with `KEEP_PATTERNS`."""
-KEEP_PATTERNS = ("preview-*.gif", "preview-*.png", "*-acceptance.json")
+KEEP_PATTERNS = ("preview-*.webp", "preview-*.gif", "preview-*.png", "*-acceptance.json")
 DROP_DIRS = ("raw", "parts")
 DROP_FILES = ("blender.log",)
 ACCEPTED_SOURCE = "source.blend"

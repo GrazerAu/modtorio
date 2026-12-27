@@ -2,6 +2,10 @@
 
 The GPU queue owns render turns. This FIFO owns only the interval before a
 spawn. A separate inherited file handle accounts for the child's lifetime.
+
+Renders and other work wait in separate lanes. The policy's limit counts renders. Up to
+`CPU_WORKERS` other jobs run beside them while memory lasts, so 5 to 10 agents can model at once
+and still only one renders (owner, 2026-12-26).
 """
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +31,22 @@ from .bl import gpu_queue as queue
 MIB = 1 << 20
 OWNER = "FORGE_WORKER_REQUEST"
 NOTE_SECONDS = 45
+LANES = ("gpu", "cpu")
+ENV_LANE = "FORGE_WORKER_LANE"
+GPU_STAGES = queue.MULTI_FRAME_STAGES | {
+    "resource-geometry", "convert-render", "review-frames", "richness-parts", "item-review", "preview", "swatches", "turntable"}
+_RENDERS = re.compile(r"\brender\.render\s*\(|\b_gpu\s*\(|\bselect_gpu\s*\(|\bbl_seam\b")
+# Builds, checks and packing that may run together. The policy file cannot hold this: older Forge
+# copies share that file and refuse a field they do not know.
+CPU_WORKERS = 10
+# RAM and commit set aside for one worker of a lane, never more than the policy's. Jobs outside the
+# render stages peaked at 1074 and 1372 MiB on average. Long builds take more, so several that grow
+# at once can use the reserve and page: accepted, so that 5 to 10 agents can model. Nine of ten
+# renders peaked under 3.4 GB of RAM, and most of a render's commit is never resident.
+SHARE_MIB = {"gpu": (3072, 4096), "cpu": (1024, 1536)}
+# What a running worker may still take, however much it holds.
+GROWTH_MIB = {"gpu": 1024, "cpu": 256}
+_RENDER_FLAGS = {"-a", "--render-anim", "-f", "--render-frame"}
 _spawn_lock = threading.Lock()
 
 
@@ -59,8 +80,8 @@ def _deadline(policy):
 
 @dataclass(frozen=True)
 class Policy:
-    # Bootstrap one at a time. Use the observed 3.9 GiB production peak
-    # rounded up and keep the existing CPU fallback margin for the desktop.
+    # The limit counts renders. Use the observed 3.9 GiB production peak rounded up as the
+    # most any worker sets aside, and keep the existing CPU fallback margin for the desktop.
     # Local paired measurements are required before raising this limit.
     version: int = 1
     limit: int = 1
@@ -168,31 +189,118 @@ def memory_mib():
     return (p.available * p.page // MIB, (p.limit - p.commit) * p.page // MIB)
 
 
-def _check_possible(policy):
+def _check_possible(policy, lane=None):
     try:
         p = _performance()
     except OSError:
         return  # missing data is handled by the admission loop
     # A second worker can always wait for the first one to exit. Commit limit
     # may grow with the pagefile. Only a single-worker physical minimum is final.
-    need = policy.ram_reserve_mib + policy.ram_worker_mib
+    need = policy.ram_reserve_mib + _share(policy, lane)[0]
     if p.total and need * MIB > p.total * p.page:
         raise ImpossibleAdmission(f"requires {need} MiB physical RAM, "
                                   f"machine has only {p.total * p.page // MIB} MiB")
 
 
-def blocked(policy, count, exclusive, free):
-    if count >= policy.limit or (exclusive and count):
+def lane(argv, stage, cwd=None):
+    """The lane a launch waits in: "gpu" for a render, "cpu" for the rest.
+
+    A Cycles GPU render in the CPU lane still waits for its GPU ticket. Any other render there runs
+    beside the rest, so a script that renders through another file must name its lane."""
+    if os.environ.get(ENV_LANE) in LANES:
+        return os.environ[ENV_LANE]
+    if stage:
+        return "gpu" if stage in GPU_STAGES else "cpu"
+    flags = argv[1:argv.index("--") if "--" in argv else None]
+    if _RENDER_FLAGS.intersection(flags):
+        return "gpu"
+    for flag, value in zip(flags, flags[1:]):
+        if flag in ("-P", "--python"):
+            try:
+                value = (Path(cwd or ".") / value).read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+        elif flag != "--python-expr":
+            continue
+        if _RENDERS.search(value):
+            return "gpu"
+    return "cpu"
+
+
+def _ticket(path):
+    """A waiting launch's lane and how many workers it lets run there. None for each it has not
+    said: an older Forge names no lane, or names one and allows only the policy's limit."""
+    try:
+        record = json.loads(path.with_suffix(".json").read_bytes())
+        return record.get("lane"), record.get("worker_limit")
+    except (OSError, ValueError, AttributeError):
+        return None, None
+
+
+def _lease_lane(path):
+    name = path.name.split("-")[0]
+    return name if name in LANES else None
+
+
+def _in_use(leases):
+    """Physical and private MiB each running worker holds now, zeros when it cannot be read."""
+    if os.name != "nt":
+        return [(0, 0)] * len(leases)
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = ct.c_void_p
+    result = []
+    for lease in leases:
+        used, handle = (0, 0), None
+        try:
+            record = json.loads(lease.with_suffix(".json").read_bytes())
+            # Limited query and memory read.
+            handle = kernel.OpenProcess(0x1010, False, int(record["pid"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if handle:
+            try:
+                info = _Counters()
+                if (_stamp(handle) == record.get("child_start")
+                        and ct.windll.psapi.GetProcessMemoryInfo(
+                            ct.c_void_p(handle), ct.byref(info), ct.sizeof(info))):
+                    used = (info.ws // MIB, info.private // MIB)
+            finally:
+                kernel.CloseHandle(ct.c_void_p(handle))
+        result.append(used)
+    return result
+
+
+def _limit(policy, lane):
+    """Workers that may run together in a lane."""
+    return policy.limit if lane == "gpu" else CPU_WORKERS
+
+
+def _share(policy, lane):
+    """RAM and commit to set aside for one worker. An unknown lane takes the policy's full share."""
+    most = (policy.ram_worker_mib, policy.commit_worker_mib)
+    return tuple(map(min, most, SHARE_MIB[lane])) if lane in SHARE_MIB else most
+
+
+def _busy(running, lane):
+    """Workers that take a place in a lane. One that names no lane takes a place in both."""
+    return sum(name in (None, lane) for name, _ in running)
+
+
+def blocked(policy, lane, running, free):
+    """Why a launch in `lane` must wait, or "". `running` has each worker's lane and the RAM and
+    commit it holds. The rest of its share, and never under its growth, is kept back."""
+    if _busy(running, lane) >= _limit(policy, lane):
         return "worker capacity"
     if free is None:
         return "memory telemetry unavailable"
-    for name, available, reserve, demand in (
-        ("RAM", free[0], policy.ram_reserve_mib, policy.ram_worker_mib),
-        ("commit", free[1], policy.commit_reserve_mib, policy.commit_worker_mib),
-    ):
-        need = reserve + (count + 1) * demand
-        if available < need:
-            return f"{name} {available} MiB available, need {need} MiB"
+    reserves = (policy.ram_reserve_mib, policy.commit_reserve_mib)
+    for i, name in enumerate(("RAM", "commit")):
+        need = reserves[i] + _share(policy, lane)[i]
+        for other, held in running:
+            share = _share(policy, other)[i]
+            need += max(share - held[i], min(share, GROWTH_MIB.get(other, GROWTH_MIB["gpu"])))
+        if free[i] < need:
+            return f"{name} {free[i]} MiB available, need {need} MiB"
     return ""
 
 
@@ -228,11 +336,30 @@ def _note(text):
         pass
 
 
+@contextmanager
+def _append_turn(file):
+    """One writer at a time. Windows finds a file's end and writes there in two steps, so two workers
+    that end together could overwrite each other's line. The locked byte is far past the end."""
+    if os.name != "nt":
+        yield
+        return
+    import msvcrt
+    far = 1 << 30
+    file.seek(far)
+    msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+    try:
+        file.seek(0, os.SEEK_END)
+        yield
+    finally:
+        file.seek(far)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def _record(path, data, *, append=False):
     try:
         line = (json.dumps(data, ensure_ascii=True) + "\n").encode()
         if append:
-            with path.open("ab", buffering=0) as f:
+            with path.open("ab", buffering=0) as f, _append_turn(f):
                 f.write(line)
         else:
             tmp = path.with_suffix(".tmp")
@@ -305,7 +432,7 @@ def _process_count(leases, legacy=()):
 
 
 @contextmanager
-def _fifo(argv, stage):
+def _fifo(argv, stage, cwd=None):
     app = getattr(sys.modules.get("bpy"), "app", None)
     if os.environ.get(OWNER) or getattr(app, "background", False) or queue._active is not None:
         raise RuntimeError("nested Blender launch: submit it from the outer Forge controller")
@@ -327,6 +454,8 @@ def _fifo(argv, stage):
     if not queue.enabled() or queue.slots() != 1:
         _note(f"nonstandard GPU policy at {root.parent}: enabled={queue.enabled()}, slots={queue.slots()}")
     entry = _Waiting(root / "waiting")
+    # Each lane has a head. Only one of them at a time counts workers and memory and spawns.
+    gate = _Waiting(root / "admitting", log=lambda message: None)
     start = time.monotonic()
     deadline = _deadline(policy)
     warned_pressure = False
@@ -336,7 +465,9 @@ def _fifo(argv, stage):
     warned_unmanaged = False
     record = dict(request=uuid.uuid4().hex, parent=os.getpid(), parent_start=_stamp(-1),
                   build=_arg(argv, "--build"), stage=stage or "unknown", submitted=time.time())
-    record.update(engine=__version__, estimate_mib=[policy.ram_worker_mib, policy.commit_worker_mib])
+    mine = lane(argv, stage, cwd)
+    record.update(lane=mine, engine=__version__, estimate_mib=list(_share(policy, mine)),
+                  worker_limit=_limit(policy, mine))
     source = _arg(argv, "--review-sha256")
     key = None
     if stage == "review-render" and record["build"] and source and len(source) == 64:
@@ -354,7 +485,7 @@ def _fifo(argv, stage):
     history_checked = False
     extra_until = 0
     try:
-        _check_possible(policy)
+        _check_possible(policy, mine)
     except ImpossibleAdmission as exc:
         _record(root / "history.jsonl",
                 dict(record, outcome=exc.outcome, reason=str(exc), wait_s=0), append=True)
@@ -368,11 +499,17 @@ def _fifo(argv, stage):
                 ahead = entry._ahead(me)
                 if ahead is None:
                     raise OSError("worker ticket disappeared")
+                said = [_ticket(entry.root / t.name) for t in ahead]
+                # Only the other lane's head can start next. The launches behind it wait for it.
+                older = next(((name, most) for name, most in said if name not in (None, mine)), None)
+                ahead = [t for t, (name, _) in zip(ahead, said) if name in (None, mine)]
                 reason = "FIFO"
                 if not ahead:
                     leases = _active(active)
-                    single = not stage or any(p.name.startswith("solo-") for p in leases)
                     count = _process_count(leases, legacy)
+                    # A device job outside this queue names no lane and holds an unknown amount.
+                    running = list(zip(map(_lease_lane, leases), _in_use(leases)))
+                    running += [(None, (0, 0))] * max(0, count - len(leases))
                     if count > len(leases) and not warned_unmanaged:
                         _note("unmanaged device job detected. Older Forge sessions including "
                               "0.5.2 may share this device queue without worker admission.")
@@ -381,7 +518,10 @@ def _fifo(argv, stage):
                         free = memory_mib()
                     except OSError:
                         free = None
-                    reason = blocked(policy, count, single, free)
+                    reason = blocked(policy, mine, running, free)
+                    if not reason and older and _busy(running, older[0]) < (older[1] or policy.limit):
+                        # It waits for memory, and later work must not keep taking that.
+                        reason = "an older launch in the other lane goes first"
                     if any(token not in p.name for p in leases):
                         reason = "draining previous worker policy"
                     if not reason and key:
@@ -405,15 +545,23 @@ def _fifo(argv, stage):
                                 else:
                                     _note("WARNING " + warning + ". Proceeding under shared policy.")
                                 break
+                    if not reason and not gate.held:
+                        if gate.try_acquire():
+                            continue  # Read everything again, now that no other launch can start.
+                        reason = "another launch is starting"
                     if not reason:
-                        name = ("" if stage else "solo-") + token + "-" + record["request"] + ".lease"
+                        name = mine + "-" + token + "-" + record["request"] + ".lease"
                         record.update(wait_s=round(elapsed, 3), free_mib=free, admitted=time.time(),
-                                      wait_reason=last_reason, worker_limit=policy.limit)
+                                      wait_reason=last_reason)
                         yield root, active / name, record
                         return
+                gate.release()
                 # No deadline runs behind another request or a busy worker.
                 # Bound only a continuous memory/telemetry refusal at the head.
-                if ahead or reason.startswith("observed peak:") or reason in ("worker capacity", "draining previous worker policy"):
+                if ahead or reason.startswith("observed peak:") or reason in (
+                        "worker capacity", "draining previous worker policy",
+                        "another launch is starting",
+                        "an older launch in the other lane goes first"):
                     pressure_since = None
                     warned_pressure = False
                 elif pressure_since is None:
@@ -430,7 +578,7 @@ def _fifo(argv, stage):
                     _note(f"WARNING FIFO head {record['request']} (pid {os.getpid()}) blocked "
                           f"for 30 minutes: {reason}. Waiting in order. Cancel this request "
                           "and resubmit later to defer it.")
-                message = f"{reason}, position {len(ahead)+1}, waited {elapsed:.1f}s"
+                message = f"{mine} lane, {reason}, position {len(ahead)+1}, waited {elapsed:.1f}s"
                 last_reason = reason
                 if elapsed >= next_note:
                     _note(message)
@@ -441,6 +589,7 @@ def _fifo(argv, stage):
         finally:
             _discard(file)
     finally:
+        gate.release()
         entry.release()
 
 
@@ -517,7 +666,10 @@ def launch(argv, *, stage=None, executable=None, **options):
     if (not stage and script and Path(script) == Path(__file__).resolve().parents[1] / "run.py"
             and _configured(args[0], executable)):
         stage = _arg(args, "--stage")
-    with _fifo(args, stage) as (root, lease, record):
+    with _fifo(args, stage, options.get("cwd")) as (root, lease, record):
+        if record["lane"] == "cpu" and not options.get("creationflags"):
+            # Leave the render beside it the cores it needs to feed the GPU.
+            options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
         base = options.get("env")
         options["env"] = {**(os.environ if base is None else base), OWNER: record["request"]}
         state = lease.with_suffix(".watch")

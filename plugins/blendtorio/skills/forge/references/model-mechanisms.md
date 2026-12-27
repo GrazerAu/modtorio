@@ -5,26 +5,23 @@ Vanilla measurements cover Factorio 2.0.77 to 2.1.25.
 
 ## Form
 
-- One static mass carries the silhouette in every frame. Build it from overlapping masses of
-  different sizes, each with its own finish; one plain box or parallel slabs of one height fail.
-- Keep the outline inside the footprint without squaring it: step it, cut corners, break its top
-  edge. Vanilla reaches at most 0.23 tile past a side.
-- Show each mechanism through an opening in the static mass (a rim, bay, window or housing
-  mouth). A mechanism in the open, or an opening showing ground or an empty cavity, fails.
-- Each mechanism is a whole part with one job; the count follows the work (crusher 1, recycler 3,
-  foundry 7). A plain cylinder reads unfinished: add a cast shoulder, foot flange, webs, hoses.
-- Cover the static mass in small detail: cables 2 to 3 px thick, bolts, grilles, springs, seams,
-  lamps. About a fifth of the pixels are near black, in recesses and gaps, never on a lit face.
-- One paint per building, with small saturated accents on moving parts and controls.
+- Keep a fixed outline across frames. Overlap masses of different sizes and finishes.
+  A plain box or equal-height parallel slabs fail.
+- Step the outline, cut corners and vary height. Vanilla extends up to 0.23 tile past a side.
+- Frame each mechanism in a rim, bay, window or housing. Exposed mechanisms and openings
+  showing ground or an empty cavity fail.
+- Give each mechanism one job (crusher 1, recycler 3, foundry 7). Finish plain cylinders
+  with shoulders, flanges, webs or hoses.
+- Add 2 to 3 px cables, bolts, grilles, springs, seams and lamps. Near-black recesses
+  and gaps take about a fifth of the pixels. Keep lit faces brighter.
+- Use one paint with small saturated accents on moving parts and controls.
 
 ## Detail inside the outline
 
-`forge diag richness <build> --source <candidate.blend>` (or a packet's `richness.json`) measures
-the luma gradient inside the silhouette, eroded 3 px, on frame 0. Vanilla machines read a
-`grad_mean` of at least 13.7 and a `share_over_8` of at least 0.54 (foundry). This is a hint and
-passes nothing. Vanilla earns it with hard-edged parts and dark gaps; soft bevels
-on every edge lower it, and material noise raises it without adding a part, so judge beside
-vanilla too.
+`forge diag richness <build> --source <candidate.blend>` and `richness.json` measure luma
+gradients 3 px inside the frame 0 outline. Vanilla reaches at least 13.7 `grad_mean` and
+0.54 `share_over_8` (foundry). Compare hard edges and dark gaps by eye. Soft bevels lower
+these advisory scores and surface noise can inflate them.
 
 ## Motion
 
@@ -47,12 +44,14 @@ vanilla too.
 
 ## Loop length
 
-A crafting machine draws `animation_speed` times `animation_progress` (default 0.5) frames a tick
-at 60 ticks a second, times its crafting speed unless `match_animation_speed_to_activity` is
-false. Every layer runs at the first layer's speed. Choose `animation_speed` from the loop length
-wanted at base speed. Where `crafting_speed` times `animation_progress` passes 1, 2.1 slows the
-machine; measure that loop in game (`forge ingame loop`). Smoke with `constant_speed` ignores the
-machine's speed. Crusher: 48 frames at 0.5, 3.2 s; recycler: 64 frames at 4 with speed 0.5, 1.07 s.
+At 60 ticks/s, a crafting machine advances `animation_speed` × `animation_progress` (default
+0.5) frames per tick, multiplied by crafting speed unless `match_animation_speed_to_activity`
+is false. The first layer sets the speed. At base speed 1, 48 frames at 0.5 take 3.2 s.
+When `crafting_speed` × `animation_progress` exceeds 1, 2.1 slows the machine. Time a cycle
+in game. Smoke with `constant_speed` ignores machine speed.
+
+For a turning or repeating part, set the poses per turn by the
+[even rotation recipe](../../model/recipes/technique-even-rotation-loop.md).
 
 ## Where the work shows
 
@@ -71,8 +70,9 @@ split ships frame 0 held plus the changing tiles (`render-output.md`). Model an 
 over a still body as separate objects. Plan tiers as the same motion and outline with different
 materials. A higher tier adds parts and speed, not frames.
 
-Show material only as fluid, dust, glow or smoke in its own layer, never as modelled items, and
-only the middle stage: one sprite serves every recipe.
+Show work that fits every recipe. For visible solids, seat a stone in a scoop or a blank
+in a press until the next part takes it. Break or reshape it at the tool. Use recipe tint
+when only colour varies and a neutral process cue when no solid fits every recipe.
 
 ## Hide the restart
 
@@ -121,7 +121,7 @@ beside the motion, such as a small status lamp.
 
 ## Recipe tint
 
-Tint fluid, foam, glow, smoke and dust, never structure. Plan channels as a set: liquid primary,
+Tint moving material, foam, glow, smoke and dust. Keep the structure untinted. Plan channels as a set: liquid primary,
 foam or second fluid secondary, smoke tertiary and quaternary. A layer drawn only by recipe tint
 vanishes on a recipe without one, so set `default_recipe_tint` and `recipe_not_set_tint`.
 
@@ -171,10 +171,11 @@ vanishes on a recipe without one, so set `default_recipe_tint` and `recipe_not_s
   tightest. Animate it as one mesh with keyed scale; end cups are narrower than the coil.
 - Before growing a part that cannot be seen, move it: raycast with `--stage occlusion`.
 
+Keep `forge.bl.kit` belt travel below half a pitch per frame.
+
 ## Inserters
 
-Forge has no inserter rig, view contract or Lua output; build sheets to these rules and write the
-graphics fields by hand.
+Build the sheets and write the graphics fields by hand.
 
 - The arm is three sprites the engine places, turns and stretches every tick: upper arm
   (`hand_base_picture`, 32 x 136, scale 0.25), forearm open and closed (72 x 164) and a shadow
@@ -186,6 +187,5 @@ graphics fields by hand.
   6.5)`, its shadow baked into the sheet. Each frame's leg points to the drop side.
 - Arm shadows are pure black at alpha 128 to 170, sharing their part's outline.
 - Tier colour goes on the platform, upper arm and forearm stem; fingers stay steel and brass.
-- Check in game: `forge ingame inserter run --project <id> --entity <name> --override <json>`
-  writes a chest-to-chest GIF. Look for elbow gaps, off-line art, ovals at full reach, a jump on
-  the open/closed swap and a shadow that separates.
+- Check a chest-to-chest transfer in game. Look for elbow gaps, off-line art, ovals at full
+  reach, a jump when the grip opens or closes and a shadow that separates.

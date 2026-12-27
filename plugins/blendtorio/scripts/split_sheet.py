@@ -3,12 +3,16 @@
     python scripts/forge.py diag split-sheet <sheet.png> [<sheet.png> ...] --frame W H --frames N
         --scale S --speed A --shift X Y --mod <mod> --entity <id> --out <new dir>
         [--additive] [--draw-as draw_as_glow] [--repeat N] [--name <stem>]
+        [--group NAME LEFT TOP RIGHT BOTTOM CYCLE ... --rest hold|cut]
 
 Run it on a downloaded or video-made animation before wiring it, or on one already in a mod. A
 Forge build declares `split_passes` instead. The sheets are one loop in frame order, each read
 left to right in rows. `--scale`, `--speed` and `--shift` (`util.by_pixel` pixels) are the
 layer's present values, `--repeat` its `repeat_count`. `--additive` is for a layer drawn with
-`blend_mode = "additive"`.
+`blend_mode = "additive"`. Each `--group` ships one mechanism as one layer
+(`forge.contract.MovingGroup`): its box in tiles from the entity centre, y down, and the pictures
+it repeats after, 0 for the whole loop. Run it on a build's packed full sheet to try groups before
+the build declares them.
 
 Writes the static sheet, the tiles and `layers.lua` to `--out`, which must be new or empty, and
 prints the sprite memory before and after. When the split saves under `MIN_SAVING` it says so and
@@ -33,7 +37,7 @@ sys.path.insert(0, str(ROOT))
 
 from forge import atlas  # noqa: E402
 from forge.budget import MIB, load_calibration  # noqa: E402
-from forge.contract import SHEET_MAX_PX  # noqa: E402
+from forge.contract import SHEET_MAX_PX, MovingGroup, MovingGroups  # noqa: E402
 from forge.lua import TILE_PX, _split_layers  # noqa: E402
 from forge.sheet import _split_pass  # noqa: E402
 
@@ -84,7 +88,7 @@ def split_sheet(a: argparse.Namespace) -> bool:
     with tempfile.TemporaryDirectory(dir=a.out.parent, prefix=".split-") as folder:
         work = Path(folder)
         split = _split_pass(spec, stem, list(frames), str(work / f"{stem}.png"),
-                            [v / TILE_PX for v in a.shift], {})
+                            [v / TILE_PX for v in a.shift], {}, a.moving)
         layers = [dict(split["static"], frame_count=1, line_length=1)] if split["static"] else []
         layers += split["tiles"]
         after = 0.0
@@ -128,7 +132,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--draw-as", choices=("draw_as_glow", "draw_as_light"))
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--name")
-    split_sheet(p.parse_args(argv))
+    p.add_argument("--group", nargs=6, action="append", default=[],
+                   metavar=("NAME", "LEFT", "TOP", "RIGHT", "BOTTOM", "CYCLE"))
+    p.add_argument("--rest", choices=("hold", "cut"), help="needed with --group")
+    a = p.parse_args(argv)
+    if bool(a.group) != bool(a.rest):
+        p.error("--group and --rest go together")
+    a.moving = MovingGroups(tuple(
+        MovingGroup(name, tuple(map(float, box)), int(cycle) or None)
+        for name, *box, cycle in a.group), a.rest) if a.group else None
+    split_sheet(a)
     return 0
 
 

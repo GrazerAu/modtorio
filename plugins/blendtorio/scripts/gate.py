@@ -25,8 +25,6 @@ and the CLI prints them separately:
     MEASURED         an advisory gate ran; it has no threshold, so read the number.
     NOT-ENFORCED     a conditional gate ran and enforced nothing, such as `clearance`
                      on a build with no CLEARANCE_ALLOW list.
-    ACCEPTED-EXPERT  the gate's finding is cleared by a fresh owner decision on expert
-                     evidence, which its output names.
 """
 
 from __future__ import annotations
@@ -112,7 +110,7 @@ def _summary_verdict(res: gates.Result) -> str:
         return gates.FAIL
     if res.needs_reading:
         return "ADVISORY"
-    if res.verdict in (gates.SKIPPED, gates.INAPPLICABLE, gates.ACCEPTED_EXPERT):
+    if res.verdict in (gates.SKIPPED, gates.INAPPLICABLE):
         return res.verdict
     return gates.PASS
 
@@ -125,8 +123,7 @@ def _print_summary(results: list[gates.Result]) -> None:
     that floods a context window. An N/A line carries its reason in place of a log, and a gate
     interrupted before a verdict shows the reason after its log.
     """
-    words = (gates.PASS, gates.ACCEPTED_EXPERT, gates.FAIL, "ADVISORY", SUMMARY_SKIPPED,
-             gates.INAPPLICABLE)
+    words = (gates.PASS, gates.FAIL, "ADVISORY", SUMMARY_SKIPPED, gates.INAPPLICABLE)
     counts = dict.fromkeys(words, 0)
     for res in results:
         verdict = _summary_verdict(res)
@@ -137,7 +134,6 @@ def _print_summary(results: list[gates.Result]) -> None:
         suffix = f" ({reason}, not judged)" if reason else ""
         print(f"{verdict} {res.gate.key} {where}{suffix}")
     print(f"TOTAL {len(results)} gate(s): {counts[gates.PASS]} pass, "
-          f"{counts[gates.ACCEPTED_EXPERT]} accepted-expert, "
           f"{counts[gates.FAIL]} fail, {counts['ADVISORY']} advisory, "
           f"{counts[SUMMARY_SKIPPED]} skipped, {counts[gates.INAPPLICABLE]} n/a")
 
@@ -217,10 +213,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             for res in blocked:
                 print(f"\n----- {res.gate.key} -----\n{res.stdout.strip()}")
         return 1
-    advisory = [r for r in results if r.needs_reading or r.verdict == gates.ACCEPTED_EXPERT]
+    advisory = [r for r in results if r.needs_reading]
     if advisory:
-        print(f"[gate] {len(advisory)} gate(s) passed without a verdict of their own or "
-              f"through an owner decision -- read their output: "
+        print(f"[gate] {len(advisory)} gate(s) passed without a verdict of their own "
+              f"-- read their output: "
               f"{', '.join(r.gate.key for r in advisory)}")
         if not args.stream:
             for res in advisory:

@@ -63,11 +63,16 @@ standard. Keep sun, fill and world constant across views.
 ## Render controls
 
 - `FORGE_CYCLES_DEVICE`: leave unset for default GPU rendering (including multi-frame connection
-  kits and review composites). `CPU` skips GPU detection (only for tests, CPU-only hosts, or small
-  diagnostics; `run.py` warns on multi-frame stages). `GPU` requires a GPU backend. `EITHER` may
-  fall back to the CPU only for a few throwaway stills (`<= 4` frames when declared via
-  `forge_gpu_queue.job()`, and rejected on multi-frame `run.py` stages). `FORGE_RENDER_THREADS`
-  sets a fixed thread count.
+  kits and review composites). `CPU` is for tests, CPU-only hosts and small diagnostics, and
+  multi-frame `run.py` stages ignore it. `GPU` requires a GPU backend. `EITHER` may fall back to
+  the CPU for a few throwaway stills, and multi-frame `run.py` stages reject it.
+  `FORGE_RENDER_THREADS` sets a fixed thread count.
+- A background job never renders on the CPU while the GPU is free. Forge moves it before its next
+  frame, including a script that sets `scene.cycles.device` itself or never selects a GPU. While
+  the GPU is taken a short job may use the CPU. One of over 12 frames, by
+  `forge_gpu_queue.job()`, or with 60 seconds of CPU rendering done waits for the GPU.
+  `FORGE_CYCLES_CPU_FRAMES=0` keeps a test that needs the CPU there. Never set it to skip a GPU
+  wait.
 - Background GPU renders join a per-user queue (`forge/bl/gpu_queue.py`): one job at a time,
   `FORGE_GPU_TURN_SECONDS` (default 600) before yielding to a waiter, `FORGE_GPU_SLOTS` (default
   1), `FORGE_GPU_QUEUE=0` to disable. GUI sessions never queue. Wrap a background bake in
@@ -123,10 +128,10 @@ The bundle's `review.json`:
   and print the kept, changed and replaced table.
 - `review_frames`, `review_variants` (`{"<name>": {"VARIABLE": "value"}}`).
 - `construction_parts` (optional, defaults by collection; the `blendtorio:model` skill) and
-  `construction_evidence`.
+  `construction_evidence`, with `pipe-covers.png` for a build with fluid ports.
 - `review_helpers`: every file a callback imports that the target identity does not hash.
 - Entity `connections` is required before form or full review. Verify the prototype. Use `[]` for no fluid or heat ports, else `{"connections", "rotatable", "hosts"}` with optional
-  `heights`, `sockets`, `kit_vessels`, `ground` (`model-connections.md`).
+  `heights`, `sockets`, `kit_vessels`, `ground`, `masonry`, `covers`, `cover_exceptions` (`model-connections.md`).
 - `required_checks` with `review_checks(spec, frames)` and `review_evidence(spec, frames)`
   callbacks in the adapter.
 

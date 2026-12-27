@@ -321,13 +321,15 @@ class Material:
     tone_band: tuple[float, ...]
     source: str
 
+    origin: str = "calibration"
+
     @property
     def part_refs(self) -> list[str]:
         """Each part named once, as written: `pipework.riveted_run`, `masonry.*`."""
         return list(dict.fromkeys(f"{m}.{f}" for _, m, f in self.parts))
 
     def to_dict(self) -> dict:
-        return {"id": self.id, "family": self.family, "status": self.status,
+        return {"origin": self.origin, "id": self.id, "family": self.family, "status": self.status,
                 "forms": list(self.forms), "parts": self.part_refs,
                 "tone_band": list(self.tone_band), "source": self.source}
 
@@ -374,17 +376,26 @@ class ProjectMaterial:
     function: str | None
     """`<module>.<function>` of the library call, None when the project's shared code has none."""
     source: str
+    origin: str = "project"
 
     def call(self, variant: str | None = None) -> str | None:
         """The call a build writes for `variant`, the class's default when None."""
         if self.function is None:
             return None
         chosen = variant or self.default
+        if self.function == "forge.bl.core_materials.material" and chosen is None:
+            # A class may have no default or its default can belong to a different source.
+            if not self.variants:
+                return None
+            chosen = self.variants[0][0]
         args = f'"{self.name}"' + (f', "{chosen}"' if chosen else "")
+        if self.function == "forge.bl.core_materials.material":
+            return f'{self.function}({args}, project="{self.project}")'
         return f"{self.function}({args}, ...)"
 
     def to_dict(self) -> dict:
         return {"project": self.project, "class": self.name, "default": self.default,
+                "origin": self.origin,
                 "variants": [v for v, _ in self.variants],
                 "palette": {v: p for v, p in self.variants if p},
                 "call": self.call(), "source": self.source}
@@ -419,28 +430,62 @@ def project_library(project: str) -> list[ProjectMaterial]:
 def library_materials(project: str) -> list[ProjectMaterial] | None:
     """`project`'s material classes from its material library receipt; None when it has no
     readable receipt (a project not yet generated falls back to `style_library`)."""
-    from . import library_assets
+    from . import core_library, library_assets
 
-    try:
-        assets, _ = library_assets.scan(project=project)
-    except library_assets.LibraryError:
+    root = paths.content_root()
+    if root is None:
         return None
-    receipt = next((a for a in assets if a.kind == "material" and a.project == project), None)
-    if receipt is None or not isinstance(receipt.receipt.get("classes"), dict):
+    declaration = root / project / "materials.toml"
+    if declaration.is_file():
+        spec = core_library.resolve_project_spec(project, root)
+        return _material_rows(project, spec["classes"], "forge.bl.core_materials.material",
+                              paths.display(declaration))
+    assets, _ = library_assets.scan(root, project=project)
+    receipts = {a.project: a for a in assets if a.kind == "material"
+                and isinstance(a.receipt.get("classes"), dict)}
+    local, shared = receipts.get(project), receipts.get(None)
+    if not local and not shared:
         return None
-    data = receipt.receipt
-    function = data.get("function") if isinstance(data.get("function"), str) else None
-    function = function or _library_function(project)
-    source = paths.display(receipt.receipt_path)
+    core_classes = shared.receipt["classes"] if shared else {}
     out = []
-    for name, entry in data["classes"].items():
-        if not isinstance(entry, dict):
+    if local:
+        function = local.receipt.get("function") or _library_function(project)
+        out = _material_rows(project, local.receipt["classes"], function,
+                             paths.display(local.receipt_path), core_classes=core_classes)
+    else:
+        try:
+            out = style_library(project)
+        except KeyError:
+            out = []
+    if shared:
+        taken = {(row.name, v) for row in out for v, _ in row.variants}
+        inherited = _material_rows(project, core_classes, "forge.bl.core_materials.material",
+                                   paths.display(shared.receipt_path), origin="core")
+        for row in inherited:
+            remaining = tuple(v for v in row.variants if (row.name, v[0]) not in taken)
+            if remaining:
+                out.append(replace(row, variants=remaining,
+                                   default=row.default if row.default in dict(remaining) else None))
+    return out
+
+
+def _material_rows(project, classes, function, source, *, origin="project", core_classes=None):
+    """Group variants by origin so each search result names one source and callable."""
+    out = []
+    for name, entry in classes.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("variants"), dict):
             continue
-        rows = entry.get("variants") if isinstance(entry.get("variants"), dict) else {}
-        variants = tuple((variant, str((row or {}).get("palette", "")))
-                         for variant, row in rows.items())
-        out.append(ProjectMaterial(project, name, entry.get("default"), variants,
-                                   str(entry.get("text", "")), function, source))
+        inherited = (core_classes or {}).get(name, {}).get("variants", {})
+        groups = {}
+        for variant, row in entry["variants"].items():
+            default_origin = "override" if variant in inherited else origin
+            tag = (row or {}).get("origin", default_origin)
+            groups.setdefault(tag, []).append((variant, str((row or {}).get("palette", ""))))
+        for tag, variants in groups.items():
+            default = entry.get("default")
+            out.append(ProjectMaterial(project, name, default if default in dict(variants) else None,
+                                       tuple(variants), str(entry.get("text", "")), function,
+                                       source, tag))
     return out
 
 

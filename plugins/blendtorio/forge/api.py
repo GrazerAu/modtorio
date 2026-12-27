@@ -85,6 +85,16 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     "forge.bl.heat_pipe": ("socket",),
     # Fluid and heat connections: a brief places them and a kit builds and screens them.
     "forge.connections": ("declare", "build", "screen"),
+    # Shared finishes, named project sets and construction parts.
+    "forge.core_library": ("material_sets", "resolve_role"),
+    "forge.bl.core_materials": ("material",),
+    "forge.bl.kit": (
+        "riveted_seam", "flange_sizes", "bolted_flange", "wheel_sizes", "handwheel",
+        "bolted_strap", "bend_sizes", "seam_end_on_bend", "riveted_bend", "riveted_pipe",
+        "gear_sizes", "open_gear", "loop_turns", "pegged_bevel_pair", "laced_belt",
+        "belt_travel", "plinth_sizes", "cast_plinth", "valve_sizes", "globe_valve",
+        "saddle_sizes", "timber_saddle", "sight_glass",
+    ),
     # Materials (C3).
     "forge.bl.mat": ("COPPER", "GRIME_LEAD", "GRIME_VERDIGRIS", "LEAD_WORN", "RADIUM",
                      "anchor_objects", "brass_polished", "canal_ceramic", "copper", "ember",
@@ -130,6 +140,9 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     "forge.bl.evidence": ("construction_stills",),
     # Finishing passes a moving part's recipe calls.
     "forge.bl.finish": ("bake_world_reads",),
+    # Background Blender launch admission taught to render controllers.
+    "forge.gates": ("blender",),
+    "forge.worker_admission": ("launch", "run"),
 }
 
 INTERNAL: dict[str, str] = {
@@ -190,13 +203,14 @@ INTERNAL: dict[str, str] = {
 in any release; a skill that starts teaching one moves it to `PUBLISHED`."""
 
 BUILD_MODULE = ("SPEC", "build", "BELT", "build_belt", "STRUCTURE", "ROTATED",
-                "CLEARANCE_ALLOW", "CAMERA", "ITEM", "build_item")
+                "CLEARANCE_ALLOW", "FINISH_ALLOW", "CAMERA", "ITEM", "build_item")
 """What a build module defines: `SPEC` and `build(spec)` for a building, `BELT` with
-`build_belt(belt, direction)`, `STRUCTURE`, `ROTATED`, an optional `CLEARANCE_ALLOW`, an
+`build_belt(belt, direction)`, `STRUCTURE`, `ROTATED`, optional `CLEARANCE_ALLOW` and
+`FINISH_ALLOW` lists, an
 optional `CAMERA`, the camera profile that overrides its project's (`forge.cameras`), and `ITEM`
 with `build_item(ispec)` for an item's icon and pictures (`forge.item`) in a module of its own."""
 
-COMMANDS = ("setup", "new", "find", "scene", "inspect", "validate", "render", "run", "verify",
+COMMANDS = ("storage", "setup", "new", "find", "scene", "inspect", "validate", "render", "run", "verify",
             "diag", "review", "capture", "promote", "convert-to-blend", "migrate", "status",
             "camera", "next", "ingame", "library")
 

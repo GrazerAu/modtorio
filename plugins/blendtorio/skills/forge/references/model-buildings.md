@@ -179,12 +179,14 @@ For leafy `flora`:
 - A building read as one colour usually lacks near-neutral area: about 12 to 15% of lit pixels
   under saturation 0.20, on the element that is honestly not the primary material.
 
+Use 0.125 x 0.30 kiln brick. Avoid floating rods.
+
 ## Size
 
 North overhang covers the row behind. `overhang_tile_rows` and `overhang_span` ceilings fail a
 frame in the tone gate; keep every full-width part inside the north edge.
 `height_over_footprint` is advisory and never a reason to cross the north edge; judge height
-against vanilla peers. The `forge review` packet and `python scripts/context.py <build>` show the
+against vanilla peers. The review packet and context script show the
 build beside vanilla on ground at game size; judge it beside a neighbour, never alone.
 
 ## What breaks the look
@@ -192,4 +194,4 @@ build beside vanilla on ground at game size; judge it beside a neighbour, never 
 - Photoreal contrast, uniform gloss, hard specular hits, perfect bilateral symmetry.
 - Regular tiling on dry-laid stone; detail that exists only above 2x zoom.
 - A clean, sparse or clear-water look, whatever the family shows.
-- A repeated detail whose rhythm reads as another culture's cliche: check the solid-to-gap ratio.
+- Check repeated details for the solid-to-gap ratio.

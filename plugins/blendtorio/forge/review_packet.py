@@ -258,9 +258,9 @@ def _peer_animation(config: dict, base: Path) -> list[tuple[dict, dict]]:
             continue
         images = animation.get("images")
         if (set(animation) != {"shows", "images"} or not isinstance(images, list) or not images
-                or not all(_text(name) and Path(name).suffix.lower() in (".png", ".gif")
+                or not all(_text(name) and Path(name).suffix.lower() in (".png", ".gif", ".webp")
                            for name in images)):
-            raise ValueError("vanilla peer animation needs PNG poses, a GIF loop, or a reason "
+            raise ValueError("vanilla peer animation needs PNG poses, a WebP or GIF loop, or a reason "
                              "the closest equivalent has no suitable animation")
         for name in images:
             vanilla_animation_input(base, name)
@@ -1178,7 +1178,7 @@ def _complete(raw, spec, frames, evidence, scope=None):
 
 def _render(build: str, spec, source: Path, source_hash: str, packet: Path, indices: list[int],
             loop: list[int] = (), *, reuse=None) -> bool:
-    """Run the review render: the review frames and the `loop` frames `loop.gif` plays. False
+    """Run the review render: the review frames and the `loop` frames the animation plays. False
     when a measured check failed, so Blender wrote its results and skipped evidence capture
     and rendering."""
     executable = _blender()
@@ -1528,7 +1528,7 @@ def _form_images(spec, packet: Path, blockouts: list[str] = ()) -> list[str]:
 
 
 CLAY_STRIP = "clay-strip.png"
-CLAY_LOOP = "clay-loop.gif"
+CLAY_LOOP = "clay-" + loop_gif.NAME
 CLAY_LOOP_MS = 250
 """Each clay loop frame's delay: five sampled poses, slow enough to read each one."""
 BLOCKOUT_BOARD = "blockouts.png"
@@ -1543,24 +1543,10 @@ def _union_box(images: list[Image.Image]) -> tuple[int, int, int, int] | None:
             max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def _write_gif(pictures: list[Image.Image], target: Path, delay_ms: int) -> None:
-    """`pictures` as one looping GIF on a palette shared by every frame, undithered, so a pixel
-    that does not change keeps its colour (as `loop_gif.write`)."""
-    width, height = pictures[0].size
-    montage = Image.new("RGB", (width, height * len(pictures)))
-    for i, picture in enumerate(pictures):
-        montage.paste(picture, (0, i * height))
-    palette = montage.quantize(colors=256, method=Image.Quantize.MEDIANCUT,
-                               dither=Image.Dither.NONE)
-    indexed = [picture.quantize(palette=palette, dither=Image.Dither.NONE) for picture in pictures]
-    indexed[0].save(target, save_all=True, append_images=indexed[1:], duration=delay_ms, loop=0,
-                    disposal=1, optimize=False)
-
-
 def _form_motion(spec, raw: Path, folder: Path, name: str) -> list[str]:
     """For a build with more than one frame, the view's sampled clay frames
     (`forge.bl.evidence.CLAY_FRAMES`) at game scale on their common bounds: a labelled horizontal
-    strip (`clay-strip.png`) and a loop of them (`clay-loop.gif`). None for a still build."""
+    strip (`clay-strip.png`) and a loop of them (`clay-loop.webp` or GIF). None for a still build."""
     from .composite import GAME_TILE_PX, GROUND, to_screen
 
     count = loop_gif.frame_count(spec)
@@ -1592,7 +1578,7 @@ def _form_motion(spec, raw: Path, folder: Path, name: str) -> list[str]:
         picture = Image.new("RGB", image.size, GROUND)
         picture.paste(image, (0, 0), image)
         pictures.append(picture)
-    _write_gif(pictures, folder / CLAY_LOOP, CLAY_LOOP_MS)
+    loop_gif.encode(pictures, folder / CLAY_LOOP, [CLAY_LOOP_MS] * len(pictures))
     return [f"form/{name}/{CLAY_STRIP}", f"form/{name}/{CLAY_LOOP}"]
 
 
@@ -1946,11 +1932,13 @@ def _runtime_composite(build: str, base: Path, packet: Path, snapshot: Path,
 
 
 def _verify_review_image(path: Path) -> None:
-    expected = {".png": "PNG", ".gif": "GIF"}[path.suffix.lower()]
+    expected = {".png": "PNG", ".gif": "GIF", ".webp": "WEBP"}[path.suffix.lower()]
     with Image.open(path) as image:
-        if image.format != expected or (expected == "GIF" and image.n_frames < 2):
+        if image.format != expected or (expected != "PNG" and image.n_frames < 2):
             raise ValueError(f"expected a {expected} review image with the declared motion: {path}")
-        image.verify()
+        for index in range(image.n_frames):
+            image.seek(index)
+            image.load()
 
 
 def _peer_motion_images(config: dict, base: Path, packet: Path,
@@ -2064,6 +2052,13 @@ def _reviewer_selection(config: dict) -> dict:
     return dict(selected)
 
 
+def _covers_by_eye(checks) -> list[str]:
+    """The places whose pipe cover `forge.covers` can't judge, which only the critic then does."""
+    views = checks.get("views", {}).values() if isinstance(checks, dict) else ()
+    results = (view.get("results", {}).get("connections", {}) for view in views)
+    return sorted({key for result in results for key in result.get("measurements", {}).get("covers_by_eye", ())})
+
+
 def _expected_native_request(packet: Path, config: dict, manifest: dict) -> dict:
     """Reconstruct every operational reviewer field from canonical packet data."""
     selected = _reviewer_selection(config)
@@ -2090,6 +2085,8 @@ def _expected_native_request(packet: Path, config: dict, manifest: dict) -> dict
             request["manifest"][field] = manifest[field]
     if "brief_decisions" in manifest:
         request["brief_decisions"] = manifest["brief_decisions"]
+    if by_eye := _covers_by_eye(manifest.get("checks")):
+        request["covers_by_eye"] = by_eye
     if manifest.get("exemplars"):
         request["exemplars"] = [{"image": str(packet / row["copy"]), "shows": row["shows"]}
                                 for row in manifest["exemplars"]]
@@ -2102,13 +2099,16 @@ def _expected_native_request(packet: Path, config: dict, manifest: dict) -> dict
     # match the manifest it is later checked against.
     request['images'] += [str(packet / manifest['samples'][key]) for key in sorted(manifest['samples'])]
     request["images"] += [str(packet / name) for name in _extra_images(manifest)]
-    if loop_gif.NAME in manifest.get("content_sha256", {}):
-        request["images"].append(str(packet / loop_gif.NAME))
+    loops = {"loop.webp", "loop.gif"}.intersection(manifest.get("content_sha256", {}))
+    if len(loops) > 1:
+        raise ValueError("ambiguous review animation")
+    for name in loops:
+        request["images"].append(str(packet / name))
     return request
 
 
 def _content_hashes(packet: Path) -> dict[str, str]:
-    return {path.relative_to(packet).as_posix(): digest(path) for pattern in ("*.png", "*.gif")
+    return {path.relative_to(packet).as_posix(): digest(path) for pattern in ("*.png", "*.gif", "*.webp")
             for path in packet.rglob(pattern)}
 
 
@@ -2143,6 +2143,12 @@ CONNECTIONS_RETIRED = (
     'connections with rotatable and hosts, or [] for a build with none (render-contract.md)')
 
 
+COVER_PICTURE = "pipe-covers.png"
+COVER_PICTURE_MISSING = (
+    f"review.json construction_evidence needs {COVER_PICTURE} for a build with fluid connections: every "
+    "place enlarged with a vanilla pipe joined, on every edge it can turn to (model-connections.md)")
+
+
 def _connections(config: dict, spec) -> tuple:
     """The connection places `review.json` `connections` declares (`connections.from_review`).
     A review.json without the key, or still carrying `connections_required`, is a finding, as
@@ -2157,6 +2163,26 @@ def _connections(config: dict, spec) -> tuple:
         raise ReviewFindings([f"connections: {problem}" for problem in exc.problems]) from exc
 
 
+def _cover_result(record, row, eye, declared):
+    """A pass needs measurements, a declared arch for the critic or an owner's missing cover decision."""
+    if not isinstance(row, dict) or row.get("unchecked") or not isinstance(row.get("fails"), list):
+        return False
+    allowed = (declared.get("cover_exceptions") or {}).get(record.key, {}).get("checks", [])
+    if sorted(row["fails"]) != sorted(allowed) or eye != bool(row.get("by_eye")):
+        return False
+    if row.get("missing"):
+        return not eye and allowed == ["missing"]
+    if row.get("starts") is not True and "join" not in allowed:
+        return False
+    if eye and "lands" not in row:
+        return record.masonry
+    if not all(k in row for k in ("lands", "thin_pct", "open_pct")):
+        return False
+    if eye:
+        return row.get("narrowest") is None and bool(row.get("eye_reason"))
+    return record.masonry or row.get("narrowest") is not None
+
+
 def _measured_check_findings(spec, config: dict, checks: dict, source_hash: str,
                              indices: list[int]) -> list[str]:
     """The modeller's measured proof stays separate from the visual verdict. A build with a
@@ -2166,7 +2192,7 @@ def _measured_check_findings(spec, config: dict, checks: dict, source_hash: str,
         raise ValueError("measured checks do not match candidate bytes")
     findings = []
     views = resolve(spec.views, spec.directions)
-    fluid = any(r.kind == "fluid" for r in connections.from_review(spec, config.get("connections", [])))
+    fluid = {r.key: r for r in connections.from_review(spec, config.get("connections", [])) if r.kind == "fluid"}
     body = connections.body_view(views) if fluid else None
     if fluid and body is None:
         findings.append("connections: no view draws the north-facing entity unturned, so the body "
@@ -2177,6 +2203,14 @@ def _measured_check_findings(spec, config: dict, checks: dict, source_hash: str,
         for required in ['construction_topology', 'grime', *(['connections'] if view == body else []),
                          *config.get("required_checks", [])]:
             result = measured.get("results", {}).get(required, {})
+            if required == "connections" and result.get("status") == "PASS":
+                values = result.get("measurements") or {}
+                rows = values.get("covers") or {}
+                for key, record in fluid.items():
+                    row = rows.get(key) if isinstance(rows, dict) else None
+                    eye = key in (values.get("covers_by_eye") or ())
+                    if not _cover_result(record, row, eye, config["connections"]):
+                        findings.append(f"{direction}/connections: missing or incomplete cover result for {key}")
             if measured.get("frames") != indices or result.get("status") != "PASS" or not result.get("measurements"):
                 values = result.get("measurements") or {}
                 detail = values.get("failures", values) if isinstance(values, dict) else values
@@ -2218,6 +2252,32 @@ def _finish_role_findings(build: str, candidate: Path, packet: Path) -> list[str
         return []
     detail = _failed_lines(result.stdout) or [(result.stderr or result.stdout)[-600:].strip()]
     return [f"finish roles: {line}" for line in detail]
+
+
+CERTIFIED_REPORT = "finish-certified.json"
+"""The packet's record of which moving parts' finishes hold still on them."""
+
+
+def _certified_findings(build: str, candidate: Path, folder: Path) -> tuple[list[str], list[str]]:
+    """The run's finish-certified gate on the candidate, before anything renders: a finding for
+    each moving part whose finish would slide, and a line for each part the build's `FINISH_ALLOW`
+    allows, so the owner sees it."""
+    from . import gates
+    if gates.BY_KEY["finish-certified"].inapplicable(gates.classes_of(build)):
+        return [], []
+    report = folder / CERTIFIED_REPORT
+    argv = [str(_blender()), "-b", "--python-exit-code", "1", "-P",
+            str(ROOT / "scripts" / "finish_check.py"), "--", "--build", build,
+            "--source", str(candidate), "--json", str(report)]
+    result = workers.run(argv, stage="finish-certified", cwd=ROOT, capture_output=True, text=True,
+                         check=False)
+    lines = [line.strip() for line in (result.stdout or "").splitlines()]
+    allowed = [f"moving finish {line}" for line in lines if line.startswith("allowed: ")]
+    if not result.returncode:
+        return [], allowed
+    refused = [line for line in lines if line.startswith(("uncertified: ", "stale: "))]
+    return [f"moving finish {line}" for line in
+            refused or [(result.stderr or result.stdout or "")[-600:].strip()]], allowed
 
 
 TONE_REPORT = "tone.json"
@@ -2359,6 +2419,14 @@ def _validate_visual_gate(name: str, gate: dict, packet: Path, manifest: dict,
                 or not (0 <= region[0] < region[2] <= width
                         and 0 <= region[1] < region[3] <= height)):
             raise ValueError(f"visual observation for {name} has an invalid pixel region")
+    if name == "G4" and gate["status"] == "PASS" and request.get("covers_by_eye"):
+        picture = f"raw/{manifest['asset_id']}/{COVER_PICTURE}"
+        seen = {row["observed"].partition(":")[0].strip() for row in gate["observations"]
+                if row["image"] == picture and row["observed"].partition(":")[2].strip()}
+        missing = sorted(set(request["covers_by_eye"]) - seen)
+        if missing:
+            raise ValueError(f"G4 needs a {COVER_PICTURE} observation for each of {', '.join(missing)}. "
+                             "Start each observation with the place key and a colon.")
 
 
 # A queue ticket is process-owned. Keep the wait log environment local to one
@@ -2423,7 +2491,9 @@ def review(build: str, source: Path, *, form: bool = False, fresh=False, reuse_r
                              "are scenes of one pinned master")
         config = _config(build, form=True) if form else _config(build)
         root = entities.source_root(module)
-        _connections(config, spec)
+        places = _connections(config, spec)
+        if not form and any(p.kind == "fluid" for p in places) and COVER_PICTURE not in config["construction_evidence"]:
+            raise ReviewFindings([COVER_PICTURE_MISSING])
         candidate, _ = _candidate(source, root)
         with clock.stage("snapshot"):
             snapshot, source_hash = _snapshot(candidate)
@@ -2513,6 +2583,12 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
         inventory, supplied = _inventory_diff(build, spec, state, config, snapshot, root,
                                               findings)
     packet.mkdir(parents=True)
+    if findings:
+        _blocked(packet, findings, advisories, clock, [], supplied)
+    with clock.stage("finish-certified"):
+        sliding, allowed = _certified_findings(build, snapshot, packet)
+    findings += sliding
+    advisories += allowed
     if findings:
         _blocked(packet, findings, advisories, clock, [], supplied)
     exemplars = _copy_exemplars(exemplar_rows, packet)
@@ -2832,6 +2908,8 @@ def preview(build: str, source: Path, *, facings=None, frames=None, passes=None)
     """A quick look at a saved candidate for a small tweak: one headless render of output frame
     0 of every shipping view and direction, without the review's checks, evidence, loop frames,
     variants, part close-ups, richness scene pass or finish-role, tone and evidence findings.
+    A preview of every view also names each moving part whose finish would slide
+    (`_certified_findings`) in `findings`, which a review refuses.
 
     It writes the game-size images and a registered base grid for each ground view to
     `preview/<hash>/` in the build's output folder, keyed by the candidate's bytes. It measures the
@@ -2866,6 +2944,10 @@ def preview(build: str, source: Path, *, facings=None, frames=None, passes=None)
                         [], (declared["file"], snapshot))["objects"])
             folder = _attempt(folder, reuse=False)
             folder.mkdir(parents=True)
+            sliding = []
+            if not scope:
+                with clock.stage("finish-certified"):
+                    sliding, _ = _certified_findings(build, snapshot, folder)
             with clock.stage("render"):
                 _render_frames(build, spec, snapshot, source_hash, folder / "raw",
                                scope["frames"] if scope else [PREVIEW_INDEX], what="preview render",
@@ -2904,8 +2986,9 @@ def preview(build: str, source: Path, *, facings=None, frames=None, passes=None)
         if supplied is not None:
             result["supplied_geometry"] = supplied
             result["findings"] = supplied["findings"]
-        if fill_findings or tree_findings:
-            result["findings"] = [*result.get("findings", []), *fill_findings, *tree_findings]
+        if sliding or fill_findings or tree_findings:
+            result["findings"] = [*result.get("findings", []), *sliding, *fill_findings,
+                                  *tree_findings]
         return result
 
 

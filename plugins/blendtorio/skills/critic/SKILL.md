@@ -34,8 +34,18 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
    - **Full entity**. Inspect every shipping view and state, including the footprint and north
      edge on the grid, overhang, runtime layers, flow, motion where present, peers and family.
      Check every applicable gate and technique-plan row. Use base renders and close-ups to diagnose.
+   - **Pipe covers**, entities with fluid connections at full review. Use `pipe-covers.png`. For each
+     cover name the part of the machine the pipe goes into, or say it goes into the ground. If you
+     can't name one, or it ends at a thin plate or lip, hangs past an edge, looks stuck on, or its end
+     shows in an open bay beside the wall, report a tier 1 finding. Look for warped pipes and
+     wedges of daylight up to about 7 px at 64 px per tile. For each place in `covers_by_eye`,
+     record where the pipe leads and whether it fits in the critique's `covers_by_eye` map.
    - **Item**. Use the board, orbit sheet, icons and declared picture variants. Apply the
      requested item gates (G2–G5). Do not demand building grids, facings or animation.
+     For processed ores, compare adjacent stages in greyscale at 32 and 16 px on both the
+     belt and slot. Use supplied family references and flag missing comparisons. Cover the
+     brightest highlights to check the whole pile's outline. Uncover them and check that
+     the defining pieces still read in each pose.
    - **Crude parts**, entities except plants. Use `detail.png`, `peers.png` and any close-ups.
      Start with the main body, then go from the largest part down. At full review cover every part
      that shows at game size. At form stage judge only the main body's shape, not its surface, and
@@ -57,7 +67,7 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
      the arrangement. A machine building reads as one body: name any unit that could be lifted off
      without leaving a hole. A shared bed or deck is not a body, and adding
      one is not a fix. Compounds, open frames, plants and items are exempt.
-     Views that do not read as one machine turned: compare them side by side in `loop.gif`, or in
+     Views that do not read as one machine turned: compare them in `loop.webp` (legacy `loop.gif`), or in
      `states.png` without one, and fail a main body whose proportions, size or materials change
      between them. Different visible sides, a front changed to show the work, or a difference an
      `owner` item in the brief states, are not a fault.

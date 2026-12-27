@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import ast
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ import tempfile
 
 from . import api, entities, paths
 from .budget import absent, estimate, load_calibration
-from .contract import CONTRACT_VERSION, EntitySpec, geometry
+from .contract import CONTRACT_VERSION, EntitySpec, drawn_views, geometry
 from .gates import blender
 from .hashing import content_bytes, file_sha256
 from .lights import RECEIVED
@@ -39,11 +40,38 @@ def _sha(path: Path) -> str:
     return file_sha256(path)
 
 
+def _without_exceptions(raw: bytes) -> bytes:
+    """A build module's bytes without its `FINISH_ALLOW` assignment and the blank lines above it.
+    Which parts a check lets through draws nothing, so naming one leaves a finished render
+    current. A module that does not parse, or shares a line with it, is returned as it is."""
+    if b"FINISH_ALLOW" not in raw:
+        return raw
+    try:
+        body = ast.parse(raw).body
+    except (SyntaxError, ValueError):
+        return raw
+    lines = raw.split(b"\n")
+    drop = set()
+    for i, node in enumerate(body):
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "FINISH_ALLOW"):
+            continue
+        if any(n.end_lineno == node.lineno or n.lineno == node.end_lineno
+               for n in body[max(0, i - 1):i] + body[i + 1:i + 2]):
+            return raw
+        first = node.lineno - 1
+        while first and not lines[first - 1].strip():
+            first -= 1
+        drop.update(range(first, node.end_lineno))
+    return b"\n".join(line for i, line in enumerate(lines) if i not in drop)
+
+
 def _render_sha(path: Path) -> str:
-    """Hash render inputs while excluding output-only policy declarations."""
+    """Hash render inputs while excluding declarations that draw nothing."""
     raw = content_bytes(path)
     if path.suffix == ".py":
-        raw = OUTPUT_POLICY_DECLARATION.sub(b"", raw)
+        raw = _without_exceptions(OUTPUT_POLICY_DECLARATION.sub(b"", raw))
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -102,6 +130,7 @@ def render_fingerprint(build: str, spec: EntitySpec,
     spec_payload = asdict(spec)
     spec_payload.pop("lua_header_comments", None)
     spec_payload.pop("entity", None)
+    spec_payload.pop("moving_groups", None)
     payload = {
         "contract_version": CONTRACT_VERSION,
         "blender": blender(),
@@ -119,8 +148,9 @@ def render_fingerprint(build: str, spec: EntitySpec,
 
 def pack_fingerprint(render_hash: str, shadow_opacity: float,
                      lua_header_comments: bool = True,
-                     entity: str | None = None) -> str:
+                     entity: str | None = None, moving_groups=None) -> str:
     return _digest({
+        "moving_groups": moving_groups and asdict(moving_groups),
         "render": render_hash,
         "shadow_opacity": shadow_opacity,
         "lua_header_comments": lua_header_comments,
@@ -254,8 +284,9 @@ def sheet_paths(spec: EntitySpec, out: Path) -> list[Path]:
 
 def shipped_paths(spec: EntitySpec, out: Path) -> list[Path]:
     """The packed files a consumer ships: `sheet_paths`, with each split pass's full sheet
-    replaced by the static frame and tiles its wiring names (`forge/lua.py`)."""
-    directions = output_names(spec.views, spec.directions) or (None,)
+    replaced by the static frame and tiles its wiring names (`forge/lua.py`), and a repeated
+    view's files left out, since the wiring names the first view's (`view_pictures`)."""
+    directions = drawn_views(spec)
     metadata = _packed_metadata(spec, out)
     shipped = []
     for direction in directions:
@@ -363,6 +394,7 @@ def plan(build: str, spec: EntitySpec, out: Path, shadow_opacity: float = 1.0,
         errors.append(str(exc))
     pack_hash = pack_fingerprint(
         render_hash, shadow_opacity, spec.lua_header_comments, spec.entity_id,
+        spec.moving_groups,
     )
     placement_hash = placement_fingerprint(pack_hash)
     budget_hash = budget_fingerprint(calibration)
@@ -444,16 +476,16 @@ def rendered_blender_version(spec: EntitySpec, out: Path) -> str | None:
 
 
 def _finish_certified(path: Path) -> dict | None:
-    """The last `finish-certified` result for the receipt: its verdict, the parts refused and
-    the parts a fresh owner decision accepted on expert evidence (BRIEF C6), on which source."""
+    """The last `finish-certified` result for the receipt: its verdict, the parts refused, and the
+    parts the build's `FINISH_ALLOW` allows with why, on which source."""
     if not path.is_file():
         return None
     result = json.loads(path.read_text(encoding="utf-8"))
-    accepted = result.get("accepted") or {}
+    allowed = result.get("allowed") or {}
     return {"status": result.get("status"), "sha256": _sha(path),
             "source_sha256": (result.get("identity") or {}).get("source_sha256"),
-            "accepted_expert": accepted,
-            "refused": {p: r for p, r in (result.get("parts") or {}).items() if p not in accepted}}
+            "allowed": allowed,
+            "refused": {p: r for p, r in (result.get("parts") or {}).items() if p not in allowed}}
 
 
 def write_receipt(build: str, spec: EntitySpec, out: Path,
@@ -484,7 +516,9 @@ def write_receipt(build: str, spec: EntitySpec, out: Path,
                           else inspect_sheet(path, spec, name))
     calibration = load_calibration()
     receipt_budget = dict(current["budget"])
-    receipt_budget["alpha_cropped_estimate"] = cropped_estimate(spec, alpha, calibration)
+    drawn = {one or "" for one in drawn_views(spec)}
+    receipt_budget["alpha_cropped_estimate"] = cropped_estimate(
+        spec, {k: v for k, v in alpha.items() if k.rpartition("/")[0] in drawn}, calibration)
     # `budget` is the plan's full-canvas forecast; `shipped` is what the packed audit judged.
     receipt_budget["shipped"] = shipped(spec, read_sheet_metadata(out / spec.id), calibration,
                                         current["budget"], out / spec.id)
@@ -526,7 +560,8 @@ def write_receipt(build: str, spec: EntitySpec, out: Path,
         },
         "checks": [
             {"name": "spec-and-budget-preflight", "result": "pass"},
-            {"name": "packed-budget-and-alpha", "result": "pass"},
+            {"name": "packed-budget-and-alpha",
+             "result": "over-limit" if receipt_budget["shipped"]["questions"] else "pass"},
             {"name": "placement", "result": "pass"},
             {"name": "icon-handoff", "result": "pass"},
         ],

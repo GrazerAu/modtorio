@@ -10,7 +10,7 @@ runs through one of these.
   export        render (one stage), run (the full pipeline and the production profile)
   check         verify --profile, verify --list
   diagnose      diag <tool>, diag --list
-  in game       ingame <loop|batch|connections|heat|inserter>
+  workspace     ingame <loop|batch|connections|heat|inserter>
   accept        review, promote, status, next
 
 Root flags (--content, --output, --store, --blender, --factorio-data, --mcp-config) go before
@@ -556,11 +556,16 @@ def _claim_style(project_dir: Path, project: str, build: str) -> tuple[Path, str
     """Make the project's style profile claim the new build: write a vanilla-toned profile when
     the project has none, or list the build under `extra_builds` when the profile's prefix does
     not already claim it. The tone gate judges a build only against its own project's band."""
-    from forge import style
+    from forge.style_scaffold import scaffold_profile
+
+    project_dir.mkdir(parents=True, exist_ok=True)
+    materials = project_dir / "materials.toml"
+    if not materials.exists() and not (project_dir / "_shared/materials.py").is_file():
+        materials.write_text('schema = 1\nextends = "core"\ncore_version = ">=1,<2"\nversion = 1\n',
+                             encoding="utf-8")
     path = project_dir / "style.json"
     if not path.is_file():
-        project_dir.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(style.scaffold_profile(project, build), indent=2) + "\n",
+        path.write_text(json.dumps(scaffold_profile(project, build), indent=2) + "\n",
                         encoding="utf-8")
         return path, "written: a building band at vanilla's tone, to tune for the project"
     profile = json.loads(path.read_text(encoding="utf-8"))
@@ -860,13 +865,27 @@ def cmd_render(args: argparse.Namespace) -> int:
         return _run(_python(PACKERS[args.stage], args.build,
                             *PACKER_FLAGS.get(args.stage, ()), *out))
     opacity = _shadow_opacity(args.build, args.shadow_opacity)
-    return _run(_python(PACKERS[args.stage], args.build, "--shadow-opacity", str(opacity), *out))
+    code = _run(_python(PACKERS[args.stage], args.build, "--shadow-opacity", str(opacity), *out))
+    if not code and args.stage == "render":
+        from forge import entities
+        from forge.budget import packed_notice
+        spec = entities.load(args.build).SPEC
+        root = ROOT / out[1] if out else paths.out_dir()
+        if text := packed_notice(args.build, spec, root / spec.id):
+            print(text)
+    return code
 
 
 def cmd_ingame(args: argparse.Namespace) -> int:
     """Run one in-game capture script under `scripts/ingame/` (`INGAME`) with the rest of the
     command line: its own subcommand and flags, such as `run --project <id> --entity <name>`."""
-    return _run(_python(str(Path("ingame") / INGAME[args.tool]), *args.rest, *args.extra))
+    script = Path("ingame") / INGAME[args.tool]
+    if not (ROOT / "scripts" / script).is_file():
+        print(f"forge ingame {args.tool} needs the Factorio workspace capture tools. "
+              "For a Blender preview use forge capture <build> --mode blender. "
+              "Inspect the installed mod in Factorio for an in-game check.", file=sys.stderr)
+        return 2
+    return _run(_python(str(script), *args.rest, *args.extra))
 
 
 def _shadow_opacity(build: str, given: float | None) -> float:
@@ -943,7 +962,7 @@ def cmd_diag(args: argparse.Namespace) -> int:
 # ------------------------------------------------------------------------------- accept
 
 def cmd_review(args: argparse.Namespace) -> int:
-    from forge.review_flow import (ReviewFindings, accept_expert, accept_owner, review,
+    from forge.review_flow import (ReviewFindings, accept_owner, review,
                                    capture_review, critique_review, preview)
     fresh, reuse = getattr(args, "fresh", False), getattr(args, "reuse_render", None)
     if (fresh or reuse) and (not args.source or args.preview or args.form or args.packet):
@@ -977,9 +996,9 @@ def cmd_review(args: argparse.Namespace) -> int:
             print(json.dumps(result, indent=2))
             return 0
         if args.accept_expert:
-            result = accept_expert(args.build)
-            print(json.dumps(result, indent=2))
-            return 1 if result["not_cleared"] else 0
+            raise ValueError("--accept-expert is retired with the slow finish checks: use the "
+                             "moving version of the material, or name the part in the build's "
+                             "FINISH_ALLOW with the reason")
         if args.capture:
             result = capture_review(args.build, Path(args.capture))
         else:
@@ -1094,7 +1113,24 @@ def cmd_status(args: argparse.Namespace) -> int:
         # On stderr, so stdout stays one JSON document.
         print(_stage_line(row), file=sys.stderr)
     print(json.dumps(result, indent=2))
+    if text := _memory_notice(args.build):
+        print(text, file=sys.stderr)
     return 0
+
+
+def _memory_notice(build: str) -> str | None:
+    """The memory checklist of the last packed output (`forge.budget.packed_notice`), None when it
+    is under the limit or nothing is packed. It prices the sheets themselves, because an older
+    receipt holds no checklist and `render --pack` removes the receipt."""
+    from forge import entities
+    from forge.budget import packed_notice
+    spec = getattr(entities.load(build), "SPEC", None)
+    if spec is None:
+        return None
+    root = paths.out_dir() / spec.id
+    if not (root / "sheet-metadata.json").is_file():
+        return None
+    return packed_notice(build, spec, root)
 
 
 def _latest_candidate(bundle: Path) -> Path | None:
@@ -1331,6 +1367,21 @@ def parser() -> argparse.ArgumentParser:
         sub.set_defaults(func=func, needs_content=content, extra=[])
         return sub
 
+    from forge import storage
+    report = verb("storage", storage.command, "inventory output by asset and attempt family or save a rollback copy without deleting files",
+                  content=False)
+    recovery = report.add_mutually_exclusive_group()
+    recovery.add_argument("--archive-unbound", metavar="BUILD",
+                          help="preserve an unmatched old acceptance and allow its replacement")
+    recovery.add_argument("--save-rollback", type=Path, metavar="PACKET",
+                        help="copy a trusted review source and visual, then reopen in Blender to check dependencies")
+    report.add_argument("--csv", action="store_true", help="print one row per family, with logical byte counts")
+
+    report.add_argument("--retirement-plan", type=Path, action="append", default=[], metavar="DIR",
+                        help="dry run only. Check handoffs in DIR and verify accepted masters. Repeat for more handoffs.")
+    report.add_argument("--records", type=Path, action="append", default=[], metavar="DIR",
+                        help="with --retirement-plan, check additional documents for explicit references")
+
     setup = verb("setup", cmd_setup, "find Blender, Python packages and the live-session "
                  "provider; report export and live-authoring readiness; write the user config",
                  content=False)
@@ -1449,9 +1500,8 @@ def parser() -> argparse.ArgumentParser:
     mode = review.add_mutually_exclusive_group(required=True)
     mode.add_argument("--source")
     mode.add_argument("--capture", help=argparse.SUPPRESS)
-    mode.add_argument("--accept-expert", action="store_true",
-                      help="record the owner's acceptance of the parts finish-certified refused, "
-                           "where the expert finish evidence clears every reason")
+    # Retired; it only says what replaced it, and goes in the next engine series.
+    mode.add_argument("--accept-expert", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--accept-owner", action="store_true",
                       help="record the owner's acceptance of the latest prepared review packet, "
                            "after they have looked at its board; no reviewer verdict")
@@ -1473,8 +1523,8 @@ def parser() -> argparse.ArgumentParser:
                         help="entities only, with --source: prepare an independent form critique packet")
 
     capture = verb("capture", cmd_capture,
-                   "capture the latest review packet's approval preview: in-game day/night GIFs, "
-                   "or mode blender")
+                   "save a Blender preview from the review packet or, in the Factorio "
+                   "workspace, capture the machine in game")
     from forge.promote import capture_arguments
     capture_arguments(capture)
 
@@ -1515,17 +1565,15 @@ def parser() -> argparse.ArgumentParser:
     step.add_argument("build")
     step.add_argument("--json", action="store_true", help="print the result as JSON")
 
-    ingame = verb("ingame", cmd_ingame, "capture a project's runtime in an isolated Factorio: "
-                  "loop (a machine's animation loop by day and night as a GIF), batch (several "
-                  "entities or states in one launch), connections (fluid connections in every "
-                  "facing), heat (heat pipes against vanilla's) or inserter (an inserter chain "
-                  "as a GIF); the rest of the line goes to that tool, such as run --project <id> "
-                  "--entity <name>", content=False)
+    ingame = verb("ingame", cmd_ingame, "Factorio workspace only. Capture a machine loop, "
+                  "a batch of entities or states, fluid connections, heat pipes or an inserter "
+                  "chain in an isolated game. Pass the tool's arguments after its name.",
+                  content=False)
     ingame.add_argument("tool", choices=tuple(INGAME))
     ingame.add_argument("rest", nargs=argparse.REMAINDER)
 
     library = verb("library", cmd_library, "the .blend model and material libraries: list, index, "
-                   "append, build-materials")
+                   "append, init, sets, build-materials")
     library.add_argument("rest", nargs=argparse.REMAINDER)
     return top
 

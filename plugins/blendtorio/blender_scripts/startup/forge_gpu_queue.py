@@ -4,7 +4,8 @@
 this module at start, also under `--factory-startup`. In a background Blender it registers one
 persistent `render_pre` handler. When a render starts in a process with no queue handler, such as
 a script that selected the GPU itself, the handler calls `forge.bl.gpu_queue.join`, which queues a
-Cycles GPU render and waits for its turn. A GUI Blender registers nothing.
+Cycles GPU render and waits for its turn, and moves a Cycles CPU render to the GPU when the
+GPU is free or the job is large. A GUI Blender registers nothing.
 
 It imports nothing from Forge until a Cycles render starts outside the queue, and it never fails a
 render: an error is printed and the render goes on without the queue.

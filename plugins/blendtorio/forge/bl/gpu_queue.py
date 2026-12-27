@@ -53,12 +53,21 @@ first GPU render or bake: the GPU if a slot is free, else the CPU, else whicheve
 The CPU is free when one of `CPU_SLOTS` is, at least `CPU_IDLE_SHARE` of the machine's processor
 time is idle and `CPU_FREE_GB` of memory is free, since GUI renders, which never queue, and other
 work use both. The machine must read so `CPU_STEADY_READINGS` times running, because a busy
-machine reads free now and then. The choice holds for the life of the process, because frames of one animation
+machine reads free now and then. The choice holds up to the CPU limit below, because frames of one animation
 rendered on both devices could differ. A CPU job holds a ticket in the `cpu` subdirectory under
 the same rules and runs at below-normal priority, which leaves it the cores that the GPU job's
 scene sync and the GUI sessions do not use. The caller opts in because only it knows the run is
 short: a frame takes about five times as long on the CPU here, and a shipped sprite or a measured
 bake must not change with what else was rendering.
+
+No background process renders on the CPU while the GPU is free, however it came to the CPU:
+`FORGE_CYCLES_DEVICE`, a script that sets `scene.cycles.device`, or one that never selects a GPU
+backend. It looks before each frame and moves for the rest of the job. While the GPU is taken a
+short job goes on with the CPU. A large one waits for the GPU, so that it does not hold up quick
+work: over `CPU_MAX_FRAMES` frames by its declared or expected total, or `CPU_MAX_SECONDS` spent.
+A job that waits for the CPU slot takes the GPU if that frees first. The rule moves no bake, no
+render inside `hold()`, no `--cycles-device CPU` and no `FORGE_GPU_QUEUE=0`, but once a frame has
+moved the job its later bakes run on the GPU too.
 
 `install(cpu=True)` puts a process that renders only on the CPU, by `FORGE_CYCLES_DEVICE=CPU` or
 for want of a GPU backend, in the same CPU queue at normal priority (owner, 2026-12-12). It waits
@@ -120,6 +129,7 @@ ENV_SLOTS = "FORGE_GPU_SLOTS"
 ENV_DIR = "FORGE_GPU_QUEUE_DIR"
 ENV_WAIT_LOG = "FORGE_GPU_WAIT_LOG"
 ENV_TURN = "FORGE_GPU_TURN_SECONDS"
+ENV_CPU_MAX = "FORGE_CYCLES_CPU_FRAMES"
 MAX_SLOTS = 64
 MAX_TURN = 86400
 # A process that starts no GPU work for this long has ended its job. It spans the scene reload
@@ -136,9 +146,10 @@ CPU_SAMPLE_SECONDS = 0.2
 # A machine with every core busy read free on 1 reading in 12, and one such reading would set
 # the device for the life of the process.
 CPU_STEADY_READINGS = 5
-# Whole-job frame ceiling for EITHER CPU spillover (`forge_gpu_queue.job(total)`). Larger jobs
-# wait for the GPU instead of committing dozens of frames to CPU.
-CPU_EITHER_MAX_FRAMES = 4
+# What a background job may render on the CPU while the GPU is taken (owner, 2026-12-26). Past
+# either it waits for the GPU. `ENV_CPU_MAX` changes the frames, and 0 leaves a test on the CPU.
+CPU_MAX_FRAMES = 12
+CPU_MAX_SECONDS = 60.0
 MULTI_FRAME_STAGES = frozenset({
     "render", "review-render", "belt", "structure", "rotated", "resource", "item",
 })
@@ -491,6 +502,9 @@ class GpuQueue:
         if self.ticket is not None:
             raise RuntimeError("this GPU queue entry is already held")
         _retry_unremoved()
+        # Look first, so that a try that cannot succeed never shows up as a waiting process.
+        if len(self._live(self._tickets(), Ticket(0, os.getpid(), ""))) >= self.slots:
+            return False
         try:
             ahead = self._ahead(self._enqueue())
             if ahead is not None and len(ahead) < self.slots:
@@ -588,6 +602,12 @@ _job = {"held": 0.0, "waited": 0.0, "frames": 0, "cancelled": 0}
 # frames, and the pass `expect` declared with its frame count and frames done.
 _progress = {"started": None, "ends": [], "label": None, "total": None, "done": 0, "since": None}
 _pruned = False
+# Seconds this process rendered on the CPU, when its current CPU frame started, whether it was
+# moved to the GPU, and whether it found no GPU to move to.
+_cpu_seconds = 0.0
+_cpu_since: float | None = None
+_cpu_moved = False
+_no_gpu = False
 
 
 def _ended(reason: str, held: float) -> None:
@@ -736,7 +756,7 @@ def _kernel32():
     return ctypes.WinDLL("kernel32", use_last_error=True)
 
 
-def _lower_priority() -> None:
+def _lower_priority(priority: int = 0x4000) -> None:
     """Run this process below normal priority. A failure is logged, never raised."""
     try:
         if os.name == "nt":
@@ -745,12 +765,18 @@ def _lower_priority() -> None:
             kernel = _kernel32()
             kernel.GetCurrentProcess.restype = ctypes.c_void_p
             kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-            if not kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000):  # Below normal.
+            if not kernel.SetPriorityClass(kernel.GetCurrentProcess(), priority):
                 raise ctypes.WinError(ctypes.get_last_error())
         else:
             os.nice(5)
     except Exception as exc:
-        _log(f"WARNING could not lower this process's priority ({exc})")
+        _log(f"WARNING could not change this process's priority ({exc})")
+
+
+def _restore_priority() -> None:
+    """Undo `_lower_priority`. Only Windows lets a process raise itself again."""
+    if os.name == "nt":
+        _lower_priority(0x20)
 
 
 def _machine() -> tuple[float, float]:
@@ -820,23 +846,25 @@ def _wants(scene) -> bool:
     applies to the render that fired it (docs/evidence/forge-gpu-jobs-2026-11-21)."""
     if not enabled():
         return False
-    if _device != "CPU":
+    if _device != "CPU" and not _cpu_moved:
         return _uses_gpu(scene)
     import bpy
 
     scene = scene if scene is not None else bpy.context.scene
     if scene.render.engine != "CYCLES":
         return False
-    scene.cycles.device = "CPU"
-    return True
+    # The rig sets each scene it prepares to the device the job asked for, not the one it is on.
+    scene.cycles.device = _device
+    return _device == "CPU" or _uses_gpu(scene)
 
 
 def check_stage_device(stage: str | None) -> str | None:
-    """Enforce device policy for multi-frame `run.py` stages.
+    """Enforce device policy for multi-frame `run.py` stages, before they record their device.
 
     Refuses `FORGE_CYCLES_DEVICE=EITHER` on shipping and review render stages so multi-frame jobs
-    wait for the GPU instead of spilling to CPU. Logs and returns a warning when
-    `FORGE_CYCLES_DEVICE=CPU` is forced on those stages without breaking tests or CPU-only hosts.
+    wait for the GPU instead of spilling to CPU. Drops `FORGE_CYCLES_DEVICE=CPU` on those stages,
+    so they render on the GPU, and returns the warning it logged. A machine without a GPU still
+    renders them on the CPU, and `ENV_CPU_MAX=0` keeps them there for a test.
     """
     if stage not in MULTI_FRAME_STAGES:
         return None
@@ -846,11 +874,11 @@ def check_stage_device(stage: str | None) -> str | None:
             f"FORGE_CYCLES_DEVICE=EITHER is not allowed for stage {stage!r}: "
             "wait for the GPU instead of spilling multi-frame renders to CPU"
         )
-    if device == "CPU":
+    if device == "CPU" and cpu_max_frames():
+        del os.environ["FORGE_CYCLES_DEVICE"]
         warning = (
-            f"[forge] WARNING: FORGE_CYCLES_DEVICE=CPU on stage {stage!r}; multi-frame renders "
-            "run much slower on CPU and hold the single worker slot. Unset FORGE_CYCLES_DEVICE "
-            "to render on GPU."
+            f"[forge] WARNING: ignoring FORGE_CYCLES_DEVICE=CPU on stage {stage!r}: the CPU is for "
+            "short jobs while the GPU is taken, so this renders on the GPU"
         )
         print(warning, flush=True)
         return warning
@@ -868,9 +896,10 @@ def _declared_job_frames() -> int | None:
     return total if type(total) is int and total >= 0 else None
 
 
-def _take() -> GpuQueue:
+def _take(scene=None) -> GpuQueue:
     """Wait for a ticket on the device this process renders on, choosing the device first in a
-    process that may use either."""
+    process that may use either. A render passes its `scene`, so that one waiting for the CPU
+    takes the GPU if that frees first."""
     global _device
 
     def free():
@@ -881,14 +910,20 @@ def _take() -> GpuQueue:
         _job["waited"] += seconds
 
     if _device == "CPU":
-        entry = GpuQueue(cpu_dir(), CPU_SLOTS)
+        entry, gpu = GpuQueue(cpu_dir(), CPU_SLOTS), GpuQueue(queue_dir(), slots())
+        movable = scene is not None and cpu_max_frames() and not _no_gpu
+        note(entry.acquire(before_wait=free, give_up=gpu.try_acquire if movable else None))
+        if not gpu.held:
+            return entry
+        if _to_gpu(scene, "the GPU is free, so this job goes on there", gpu):
+            return gpu
         note(entry.acquire(before_wait=free))
         return entry
     entry = GpuQueue(queue_dir(), slots())
     declared = _declared_job_frames() if (_either and _device is None) else None
-    if not _either or _device == "GPU" or (declared is not None and declared > CPU_EITHER_MAX_FRAMES):
-        if _either and _device is None and declared is not None and declared > CPU_EITHER_MAX_FRAMES:
-            _log(f"job declares {declared} frames (>{CPU_EITHER_MAX_FRAMES}); waiting for the GPU "
+    if not _either or _device == "GPU" or (declared is not None and declared > CPU_MAX_FRAMES):
+        if _either and _device is None and declared is not None and declared > CPU_MAX_FRAMES:
+            _log(f"job declares {declared} frames (>{CPU_MAX_FRAMES}); waiting for the GPU "
                  "instead of spilling to CPU")
             _device = "GPU"
         note(entry.acquire(before_wait=free))
@@ -926,7 +961,6 @@ def _release_when_idle() -> None:
 
 
 def _enter(key, scene) -> bool:
-    global _active, _since, _watcher
     with _lock:
         if key in _held:
             return False
@@ -940,12 +974,19 @@ def _enter(key, scene) -> bool:
             _held.add(key)
             return True
     try:
-        entry = _take()
+        entry = _take(scene if key == "render" else None)
     except OSError as exc:
         _log(f"WARNING unavailable ({exc}); rendering without it")
         return False
     if _device == "CPU":
         _wants(scene)  # The device may have been chosen after the first check.
+    _hold(entry, key)
+    return True
+
+
+def _hold(entry: GpuQueue, key) -> None:
+    """Keep the ticket for this process's job, and count `key` as a call in progress."""
+    global _active, _since, _watcher
     with _lock:
         _active, _since = entry, time.monotonic()
         if _progress["started"] is None:
@@ -955,7 +996,6 @@ def _enter(key, scene) -> bool:
             _watcher = threading.Thread(target=_release_when_idle, name="forge-gpu-queue",
                                         daemon=True)
             _watcher.start()
-    return True
 
 
 def _leave(key) -> None:
@@ -1002,8 +1042,112 @@ def _scene(args):
     return next((a for a in args if hasattr(a, "render") and hasattr(a, "cycles")), None)
 
 
+def cpu_max_frames() -> int:
+    """The largest job that may render on the CPU, in frames. 0 leaves every job there."""
+    try:
+        return max(0, int(os.environ[ENV_CPU_MAX]))
+    except (KeyError, ValueError):
+        return CPU_MAX_FRAMES
+
+
+def _select_gpu():
+    from . import rig
+
+    return rig.select_gpu()
+
+
+def _limit_cpu(scene) -> None:
+    """Move a process that renders on the CPU to the GPU, if the GPU is free or the job is large.
+
+    It runs from `render_pre`, where a changed device still applies to the render that fired it.
+    A machine without a GPU backend stays on the CPU, and so does a render inside a held bake or
+    `hold()`, which keeps the ticket it has."""
+    global _no_gpu
+    limit = cpu_max_frames()
+    if not enabled() or not limit or _no_gpu or _held or _on_gpu(scene) is not False:
+        return
+    if (device_override() or "").split("+")[0] == "CPU":
+        _no_gpu = True
+        _log("WARNING --cycles-device CPU cannot be changed here, so this job stays on the CPU")
+        return
+    entry, why = None, "this job is too large for the CPU, so it goes on the GPU"
+    with _lock:
+        kept = _active is not None and _device != "CPU"
+    if kept:  # A second ticket would block the GPU for everyone until this process ends.
+        why = "this job holds the GPU, so it goes on there"
+    elif not _cpu_moved:
+        total = max(_declared_job_frames() or 0, _progress["total"] or 0)
+        if total <= limit and _cpu_seconds < CPU_MAX_SECONDS:
+            entry = GpuQueue(queue_dir(), slots())
+            try:
+                if not entry.try_acquire():
+                    return
+            except OSError as exc:
+                _log(f"WARNING unavailable ({exc}); this frame stays on the CPU")
+                return
+            why = "the GPU is free, so this job goes on there"
+    if _to_gpu(scene, why, entry) and entry is not None:
+        _hold(entry, "render")
+
+
+def _to_gpu(scene, message: str, entry: GpuQueue | None = None) -> bool:
+    """Put this process on the GPU for the rest of its job. `entry` is a GPU ticket taken for it,
+    released again when no GPU can be selected."""
+    global _active, _cpu_moved, _device, _either, _no_gpu
+    import bpy
+
+    scene = scene if scene is not None else bpy.context.scene
+    # A script may set the device again before every frame. The backend stays selected.
+    device, scene.cycles.device = scene.cycles.device, "GPU"
+    if not (_cpu_moved and _uses_gpu(scene)):
+        try:
+            found, why = _select_gpu(), "no GPU backend"
+        except Exception as exc:
+            found, why = None, f"WARNING could not select a GPU ({exc})"
+        if not found:
+            if entry is not None:
+                entry.release()
+            scene.cycles.device = device
+            _no_gpu = True
+            _log(f"{why}, so this job stays on the CPU")
+            return False
+    if _device == "CPU":  # A process already on the GPU keeps its ticket.
+        with _lock:
+            if _active is not None:
+                _active.release()
+                _active = None
+                _ended("turn", time.monotonic() - _since)
+        if _either:
+            _restore_priority()
+    if not _cpu_moved:
+        _free_kept("before leaving the CPU")
+        _log(message)
+    _device, _either, _cpu_moved = "GPU", False, True
+    return True
+
+
+def _on_gpu(scene) -> bool | None:
+    """Whether this Cycles render runs on the GPU, or None when it is not a Cycles render."""
+    import bpy
+
+    scene = scene if scene is not None else bpy.context.scene
+    if scene.render.engine != "CYCLES":
+        return None
+    return _device != "CPU" and _uses_gpu(scene)
+
+
+def _start_render(scene) -> None:
+    global _cpu_since
+    import bpy
+
+    scene = scene if scene is not None else bpy.context.scene
+    _limit_cpu(scene)
+    _enter("render", scene)
+    _cpu_since = time.monotonic() if _on_gpu(scene) is False else None
+
+
 def _render_pre(*args):
-    _enter("render", _scene(args))
+    _start_render(_scene(args))
 
 
 def _render_ended() -> None:
@@ -1020,6 +1164,9 @@ def _count(kind: str) -> None:
 
 
 def _render_post(*args):
+    global _cpu_seconds, _cpu_since
+    if _cpu_since is not None:
+        _cpu_seconds, _cpu_since = _cpu_seconds + time.monotonic() - _cpu_since, None
     _count("frames")
     _frame_done()
     _signal("frame completed")
@@ -1075,8 +1222,8 @@ def install(either: bool = False, cpu: bool = False) -> bool:
         return False
     count, root = slots(), queue_dir()
     turn_seconds()
-    _either = _either or either
-    if cpu:
+    _either = _either or (either and not _cpu_moved)
+    if cpu and not _cpu_moved:  # The rig installs again for each view, on a moved job as well.
         _device = "CPU"
     handlers = bpy.app.handlers
     added = False
@@ -1106,19 +1253,20 @@ def join(scene=None) -> bool:
     such as a script that selected the GPU itself, and wait for its turn.
 
     Forge's Blender startup module (`blender_scripts/startup/forge_gpu_queue.py`) calls it from
-    `render_pre`. It does nothing unless the render is Cycles on the GPU. It installs the handlers,
+    `render_pre`. It does nothing unless the render is Cycles. A Cycles render on the CPU takes no
+    ticket, but it moves to the GPU by the same rule. It installs the handlers,
     with `either` when `FORGE_CYCLES_DEVICE` is `EITHER` and no `--cycles-device` names the GPU,
     then enters the render that fired, so the
     installed `render_post` ends it. Returns whether the render holds a ticket."""
     import bpy
 
-    if not getattr(bpy.app, "background", False) or not enabled() or not _uses_gpu(scene):
+    if not getattr(bpy.app, "background", False) or not enabled() or _on_gpu(scene) is None:
         return False
     # A `--cycles-device` GPU beats the scene's device, so a CPU fallback could not move it.
     either = os.environ.get("FORGE_CYCLES_DEVICE") == "EITHER" and device_override() is None
     if not install(either=either):
         return False
-    _enter("render", scene)
+    _start_render(scene)
     with _lock:
         return "render" in _held
 

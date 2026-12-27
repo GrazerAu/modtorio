@@ -3,7 +3,11 @@
     forge library list [--project P] [--json]
     forge library index [--project P] [--static] [--json]
     forge library append <asset> [--project P] [--at x,y,z] [--into <file.blend>]
-    forge library build-materials <project>
+    forge library init [--force]
+    forge library build-materials <project> | --core
+    forge library sets --project P [--json]
+    forge library append [asset] --material <class>[.<variant>] [--project P] [--moving]
+    forge library append --project P --set NAME --role ROLE [--moving]
 
 A library is a folder of one-asset `.blend` files in the content root, read only from there so
 an installed plugin and a source checkout find the same assets:
@@ -43,7 +47,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import inputs, paths
+from . import core_library, inputs, paths
 from .sources import BlendSource, blend_sources, sha256 as file_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -209,6 +213,8 @@ def resolve_library_asset(name: str, project: str | None = None,
     (the shared library), or a material library by its `.blend` stem. A project's own asset
     wins over a shared one of the same id when `project` is given; otherwise a name two
     libraries hold is ambiguous. Raises `LibraryError`."""
+    if name == "core":
+        name = f"{SHARED}:{MATERIALS}/{Path(CORE_MATERIALS).stem}"
     scope, _, rest = name.partition(":") if ":" in name else (None, "", name)
     if scope is not None:
         project = None if scope == SHARED else scope
@@ -364,26 +370,54 @@ def index(*, project: str | None = None, content: Path | None = None,
     library, the receipt's `requires` UV maps and attributes on every mesh, every UV map a
     material reads on the mesh and declared, and a grounded asset's lowest point at z = 0.
 
-    Returns `{"assets": [{..., "problems": [...]}], "problems": [...]}`; empty problems
-    everywhere is a clean index."""
+    Asset and declaration problems fail the index. Duplicate warnings stay advisory."""
     assets, problems = scan(content, project=project)
+    root = _content(content)
+    warnings = []
+    declared = {}
+    projects = [root / project] if project else paths._projects(root)
+    for folder in projects:
+        if (not (folder / "materials.toml").is_file()
+                or not folder.resolve().is_relative_to(root.resolve())):
+            continue
+        owner = folder.name
+        try:
+            errors, notes = core_library.lint_project_materials(owner, root)
+            warnings.extend(f"{owner}: {note}" for note in notes)
+            problems.extend(f"{owner}: {error}" for error in errors)
+            if errors:
+                continue
+            version = core_library.resolve_project_spec(owner, root)["version"]
+            declared[owner] = version
+            if (folder / "_shared/materials.py").is_file():
+                legacy = project_materials_version(owner, root)
+                if legacy != version:
+                    problems.append(f"{owner}: materials.py version {legacy} disagrees with "
+                                    f"materials.toml effective version {version}")
+        except (OSError, ValueError) as exc:
+            problems.append(f"{owner}: {exc}")
     by_ref = {asset.ref: asset for asset in assets}
     rows: dict[str, dict] = {}
     jobs = []
     for asset in assets:
         found = receipt_problems(asset)
-        if asset.kind == "material" and asset.project is not None:
+        if asset.kind == "material":
             recorded = asset.receipt.get("version")
-            try:
-                current = project_materials_version(asset.project, content)
-            except LibraryError as exc:
-                found.append(str(exc))
+            owner = asset.project
+            current = None
+            if owner is None:
+                current = core_library.core_version()
+            elif (root / owner / "materials.toml").is_file():
+                current = declared.get(owner)
             else:
-                if recorded != current:
-                    found.append(f"{paths.display(asset.receipt_path)}: built from materials "
-                                 f"version {recorded}, but {asset.project}'s materials.version() "
-                                 f"is {current}; run `forge library build-materials "
-                                 f"{asset.project}`")
+                try:
+                    current = project_materials_version(owner, root)
+                except LibraryError as exc:
+                    found.append(str(exc))
+            if current is not None and recorded != current:
+                found.append(f"{paths.display(asset.receipt_path)}: built from materials "
+                             f"version {recorded}, but {owner or 'Core'}'s version is {current}; "
+                             f"run `forge library build-materials {owner or '--core'}`")
         rows[asset.ref] = {**asset.to_dict(), "problems": found}
         if blender and asset.blend.is_file():
             requires = asset.receipt.get("requires") if asset.kind == "model" else None
@@ -399,19 +433,21 @@ def index(*, project: str | None = None, content: Path | None = None,
             rows[key]["measured"] = result.get("bounds")
             rows[key]["images"] = [_relative(p, by_ref[key].blend.parent)[0]
                                    for p in result.get("images", [])]
-    return {"assets": list(rows.values()), "problems": problems}
+        core_graphs = {}
+        for key, result in inspected.items():
+            if by_ref[key].project is None:
+                core_graphs.update({h: n for n, h in result.get("graphs", {}).items()})
+        for key, result in inspected.items():
+            if by_ref[key].project:
+                for name, digest in result.get("graphs", {}).items():
+                    if digest in core_graphs:
+                        warnings.append(f"W1 {key}: {name} duplicates {core_graphs[digest]}")
+    return {"assets": list(rows.values()), "problems": problems, "warnings": warnings}
 
 
 def _receipt_material_names(receipt: dict) -> list[str]:
     """Every material name a material library receipt lists, moving twins included."""
-    names = []
-    for entry in (receipt.get("classes") or {}).values():
-        variants = entry.get("variants", {}) if isinstance(entry, dict) else {}
-        for variant in variants.values() if isinstance(variants, dict) else ():
-            if isinstance(variant, dict):
-                names += [variant[k] for k in ("material", "moving")
-                          if isinstance(variant.get(k), str)]
-    return names
+    return list(_stored_picks(receipt))
 
 
 def index_clean(report: dict) -> bool:
@@ -559,6 +595,8 @@ roots, objects, offset = [], [], Vector((0.0, 0.0, 0.0))
 if picked:
     for m in loaded.materials:
         if m is not None:
+            # Blender clears fake users on append. Keep loose picks through save and reopen.
+            m.use_fake_user = True
             used[m.as_pointer()] = m
 else:
     if loaded.collections:
@@ -632,25 +670,48 @@ def _parse_at(text: str | None) -> list[float] | None:
         raise LibraryError(f"--at takes three numbers, not {text!r}") from exc
 
 
+def _stored_picks(receipt: dict) -> dict[str, tuple[str, str, bool]]:
+    """Look up Blender names through the receipt, including projects with custom prefixes."""
+    names = {}
+    for cls, entry in (receipt.get("classes") or {}).items():
+        variants = entry.get("variants", {}) if isinstance(entry, dict) else {}
+        for variant, row in variants.items() if isinstance(variants, dict) else ():
+            if isinstance(row, dict):
+                for field in ("material", "moving"):
+                    if isinstance(row.get(field), str):
+                        names[row[field]] = (cls, variant, field == "moving")
+    return names
+
+
 def material_names(asset: LibraryAsset, wanted: list[str], *, moving: bool = False) -> list[str]:
     """The material library names `wanted` picks: `<class>` (its default variant),
     `<class>.<variant>`, or a material's full name, through the receipt's class index; with
     `moving`, each pick's `|moving` twin. Raises `LibraryError` for an unknown pick or a look
     that has no moving twin."""
     classes = asset.receipt.get("classes") or {}
-    every = set(_receipt_material_names(asset.receipt))
+    stored = _stored_picks(asset.receipt)
     out = []
     for pick in wanted:
-        if pick in every:
-            out.append(pick)
-            continue
-        cls, _, variant = pick.partition(".")
+        if pick in stored:
+            cls, variant, explicit_moving = stored[pick]
+            if explicit_moving or not moving:
+                out.append(pick)
+                continue
+        else:
+            cls, _, variant = pick.partition(".")
         entry = classes.get(cls)
         if not isinstance(entry, dict):
             raise LibraryError(f"{asset.ref} has no material class {cls!r}; known: "
                                f"{sorted(classes)[:30]}")
         variants = entry.get("variants") or {}
-        variant = variant or entry.get("default") or (next(iter(variants), None))
+        variant = variant or entry.get("default")
+        declarative = (asset.project is None
+                       or asset.receipt.get("function") == "forge.bl.core_materials.material"
+                       or (asset.folder.parent.parent / "materials.toml").is_file())
+        if declarative and variant not in variants:
+            raise LibraryError(f"{asset.ref}: choose an explicit variant for {cls!r}; "
+                               f"available here: {sorted(variants)}")
+        variant = variant or next(iter(variants), None)
         row = variants.get(variant)
         if not isinstance(row, dict):
             raise LibraryError(f"{asset.ref} class {cls!r} has no variant {variant!r}; known: "
@@ -661,6 +722,68 @@ def material_names(asset: LibraryAsset, wanted: list[str], *, moving: bool = Fal
                                f"{row.get('moving_refused') or 'none was built'}")
         out.append(name)
     return out
+
+
+def material_selections(project: str | None, wanted: list[str], *, moving: bool = False,
+                        content: Path | None = None) -> list[tuple[LibraryAsset, list[str]]]:
+    """Resolve the complete order before appending, keeping each material with its source."""
+    root = _content(content)
+    if project and (project.startswith((".", "_")) or Path(project).name != project):
+        raise LibraryError(f"expected a project id, got {project!r}")
+    assets, _ = scan(root, project=project)
+    libraries = {asset.project: asset for asset in assets
+                 if asset.kind == "material" and asset.project in (None, project)}
+    spec = (core_library.resolve_project_spec(project, root)
+            if project and (root / project / "materials.toml").is_file() else None)
+    groups = {}
+    stored = {}
+    for owner in dict.fromkeys((project, None)):
+        if owner in libraries:
+            for name, (cls, variant, _) in _stored_picks(libraries[owner].receipt).items():
+                stored.setdefault(name, (owner, cls, variant))
+    for pick in wanted:
+        if pick in stored:
+            owner, cls, variant = stored[pick]
+            if spec:
+                row = spec["classes"].get(cls, {}).get("variants", {}).get(variant)
+                if not row or (row["origin"] == "core") != (owner is None):
+                    raise LibraryError(f"unknown, hidden or overridden material {pick!r}")
+            selected = material_names(libraries[owner], [pick], moving=moving)
+            groups.setdefault(owner, []).extend(selected)
+            continue
+        cls, _, variant = pick.partition(".")
+        if spec:
+            entry = spec["classes"].get(cls, {})
+            variant = variant or entry.get("default")
+            if entry and not variant:
+                raise LibraryError(f"{cls!r} needs an explicit variant; known: "
+                                   f"{sorted(entry['variants'])}")
+            row = entry.get("variants", {}).get(variant)
+            if not row:
+                raise LibraryError(f"unknown or hidden material {pick!r} in {project}; "
+                                   f"known: {sorted(entry.get('variants', {}))}")
+            pick = f"{cls}.{variant}"
+            owner = None if row["origin"] == "core" else project
+        else:
+            owner = None
+            if project in libraries:
+                local = libraries[project].receipt
+                entry = (local.get("classes") or {}).get(cls, {})
+                if entry and (not variant or variant in entry.get("variants", {})):
+                    owner = project
+        asset = libraries.get(owner)
+        if asset is None:
+            raise LibraryError(f"missing library for {pick!r}; run forge library build-materials "
+                               f"{owner or '--core'}")
+        names = material_names(asset, [pick], moving=moving)
+        groups.setdefault(owner, []).extend(names)
+    for owner in groups:
+        if owner is None or spec:
+            current = spec["version"] if owner else core_library.core_version()
+            if libraries[owner].receipt.get("version") != current:
+                raise LibraryError(f"stale library for {owner or 'Core'}; run forge library "
+                                   f"build-materials {owner or '--core'}")
+    return [(libraries[owner], list(dict.fromkeys(names))) for owner, names in groups.items()]
 
 
 def append_args(asset: LibraryAsset, at: list[float] | None = None,
@@ -730,14 +853,17 @@ def append_into(asset: LibraryAsset, target: Path, at: list[float] | None = None
     """Append `asset` into the saved `target` headlessly and save it Zstd compressed, with
     every appended image relative. Refuses a master, review copy or library file
     (`refuse_target`) and an asset with packed images."""
+    return _into(target, {"args": append_args(asset, at, materials)})
+
+
+def _into(target: Path, job: dict) -> dict:
     target = Path(target).resolve()
     reason = refuse_target(target)
     if reason:
         raise LibraryError(reason)
     if not target.is_file():
         raise LibraryError(f"no such .blend: {target}")
-    return run_blender("append", {"target": str(target),
-                                  "args": append_args(asset, at, materials)})
+    return run_blender("append", {"target": str(target), **job})
 
 
 # ------------------------------------------------------------------------------ materials
@@ -755,16 +881,55 @@ def _project_classes(project: str) -> dict:
             for name, entry in palette.items() if isinstance(entry, dict)}
 
 
-def build_materials(project: str, content: Path | None = None) -> dict:
+def init_library(content: Path | None = None, *, force: bool = False) -> dict:
+    """Install bundled textures and build Core. Preserve local edits unless --force is given."""
+    content = _content(content)
+    shipped = ROOT / "library/core/textures"
+    textures = content / "textures"
+    for src in sorted(shipped.rglob("*")):
+        if not src.is_file():
+            continue
+        dst = textures / src.relative_to(shipped)
+        if not dst.resolve().is_relative_to(content.resolve()):
+            raise LibraryError(f"texture destination lies outside the content root: {dst}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst == textures / "ATTRIBUTION.md":
+            credit = src.read_text(encoding="utf-8").strip()
+            existing = dst.read_text(encoding="utf-8") if dst.exists() else ""
+            if credit and credit not in existing:
+                with dst.open("a", encoding="utf-8") as stream:
+                    stream.write(("\n\n" if existing else "") + credit + "\n")
+        elif force or not dst.exists():
+            dst.write_bytes(src.read_bytes())
+    return build_materials(None, content)
+
+
+def build_materials(project: str | None = None, content: Path | None = None) -> dict:
+    """Build Core, a project's declared changes or its legacy Python library."""
+    content = _content(content)
+    if project is not None:
+        if (not project or project.startswith(("_", ".")) or Path(project).name != project
+                or not (content / project).is_dir()):
+            raise LibraryError(f"no project folder {project!r} in the content root")
+        if not (content / project / "materials.toml").is_file():
+            return _legacy_materials(project, content)
+        errors, _ = core_library.lint_project_materials(project, content)
+        if errors:
+            raise LibraryError("\n".join(errors))
+    folder = (content / (project or "")) / LIBRARY / MATERIALS
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / (f"{project}-materials.blend" if project else CORE_MATERIALS)
+    return run_blender("core_materials", {"project": project, "out": str(out),
+                                           "content": str(content)})
+
+
+def _legacy_materials(project: str, content: Path) -> dict:
     """Generate `<project>/_library/materials/<project>-materials.blend` from the project's
     `_shared/materials.py` (every class's every variant, and its `|moving` twin where the look
     allows one), saved Zstd compressed with relative unpacked textures, and its `receipt.json`:
     the class index `forge.catalog` reads. Returns the receipt."""
-    content = _content(content)
     project_dir = content / project
     module_file = project_dir / "_shared" / f"{MATERIALS_MODULE[0]}.py"
-    if project.startswith(("_", ".")) or not project_dir.is_dir():
-        raise LibraryError(f"no project folder {project!r} in the content root")
     if not module_file.is_file():
         raise LibraryError(f"{project} has no material library code at "
                            f"{paths.display(module_file)}")
@@ -880,7 +1045,13 @@ def _inspect(job: dict) -> dict:
         if missing:
             problems.append(f"{len(missing)} material(s) its receipt lists are not in the file: "
                             f"{missing[:5]}")
-    return {"problems": problems, "images": deps["images"], "bounds": bounds}
+    graphs = {}
+    if job["kind"] == "material":
+        from forge.bl.core_materials import node_graph_hash
+
+        graphs = {name: node_graph_hash(bpy.data.materials[name])
+                  for name in job["materials"] if name in bpy.data.materials}
+    return {"problems": problems, "images": deps["images"], "bounds": bounds, "graphs": graphs}
 
 
 def _deps(job: dict) -> dict:
@@ -912,15 +1083,34 @@ def _relative_images(images, folder: Path) -> list[str]:
     return stuck
 
 
+def _append_single(args: dict) -> dict:
+    scope = {"ARGS": args}
+    exec(compile(APPEND, "forge.library_assets.APPEND", "exec"), scope)  # noqa: S102
+    return scope["result"]
+
+
+def _append_batch(batch: list[dict]) -> dict:
+    """Load picks from several origins in one live checkpoint or headless save."""
+    import bpy
+
+    before = {item.as_pointer() for item in bpy.data.user_map()}
+    try:
+        results = [_append_single(args) for args in batch]
+    except Exception:
+        bpy.data.batch_remove([item for item in bpy.data.user_map()
+                               if item.as_pointer() not in before])
+        raise
+    return {"sources": results, "materials": [n for r in results for n in r["materials"]],
+            "warnings": [w for r in results for w in r["warnings"]]}
+
+
 def _append(job: dict) -> dict:
     import bpy
 
     target = Path(job["target"])
     bpy.ops.wm.open_mainfile(filepath=str(target), load_ui=False)
     before = {i.as_pointer() for i in bpy.data.images}
-    scope = {"ARGS": job["args"]}
-    exec(compile(APPEND, "forge.library_assets.APPEND", "exec"), scope)  # noqa: S102
-    result = scope["result"]
+    result = _append_batch(job["batch"]) if "batch" in job else _append_single(job["args"])
     added = [i for i in bpy.data.images if i.as_pointer() not in before]
     stuck = _relative_images(added, target.parent)
     if stuck:
@@ -928,6 +1118,12 @@ def _append(job: dict) -> dict:
     bpy.ops.wm.save_mainfile(filepath=str(target), compress=True, relative_remap=True)
     result["saved"] = str(target)
     return result
+
+
+def _core_materials(job: dict) -> dict:
+    from forge.bl.core_materials import build_blend
+
+    return build_blend(Path(job["out"]), project=job["project"], content_root=Path(job["content"]))
 
 
 def _materials(job: dict) -> dict:
@@ -998,8 +1194,26 @@ def _inspect_all(job: dict) -> dict:
     return {item["key"]: _inspect(item) for item in job["assets"]}
 
 
-BLENDER_OPS = {"inspect": _inspect_all, "deps": _deps, "append": _append,
-               "materials": _materials}
+def _rollback(job: dict) -> dict:
+    """Open a saved copy in isolation and reject unresolved as well as live file references."""
+    import bpy
+    from forge.bl.sources import image_dependencies
+
+    out = {}
+    for blend in job["blends"]:
+        if "FINISHED" not in bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False, use_scripts=False):
+            raise LibraryError("Blender did not open the rollback source")
+        reads = image_dependencies()
+        external = set(reads["images"] + reads["libraries"])
+        external.update(p for p in bpy.utils.blend_paths(absolute=True, packed=False) if p)
+        if bpy.data.cache_files or bpy.data.volumes or bpy.data.movieclips:
+            external.add("scene uses caches, volumes or clips")
+        out[blend] = {"external_paths": sorted(external)}
+    return out
+
+
+BLENDER_OPS = {"rollback": _rollback, "inspect": _inspect_all, "deps": _deps, "append": _append,
+               "materials": _materials, "core_materials": _core_materials}
 
 
 def blender_main(argv: list[str] | None = None) -> None:
@@ -1041,7 +1255,7 @@ def cli(argv: list[str] | None = None) -> int:
                           help="receipts and digests only, without opening Blender")
     checking.add_argument("--json", action="store_true")
     adding = sub.add_parser("append", help="append an asset into the live scene, or a file")
-    adding.add_argument("asset", help="<id>, <cat>/<id>, <project>:<id> or _library:<id>")
+    adding.add_argument("asset", nargs="?", help="<id>, <cat>/<id>, <project>:<id> or _library:<id>")
     adding.add_argument("--project", help="prefer this project's library")
     adding.add_argument("--at", help="x,y,z of the asset's origin (default 0,0,0)")
     adding.add_argument("--into", type=Path, help="a saved candidate .blend to append into "
@@ -1051,8 +1265,16 @@ def cli(argv: list[str] | None = None) -> int:
                              "(repeatable)")
     adding.add_argument("--moving", action="store_true",
                         help="with --material: each material's |moving twin")
-    making = sub.add_parser("build-materials", help="generate a project's material library")
-    making.add_argument("project")
+    adding.add_argument("--set", dest="set_name", help="one project material set")
+    adding.add_argument("--role", action="append", default=[], help="role from --set (repeatable)")
+    sets = sub.add_parser("sets", help="list a project's material sets and roles")
+    sets.add_argument("--project", required=True)
+    sets.add_argument("--json", action="store_true")
+    init = sub.add_parser("init", help="install Core textures and build its shared library")
+    init.add_argument("--force", action="store_true", help="refresh existing Core textures")
+    making = sub.add_parser("build-materials", help="generate a project or Core material library")
+    making.add_argument("project", nargs="?")
+    making.add_argument("--core", action="store_true", help="generate the shared Core library")
     args = parser.parse_args(argv)
     try:
         if args.action == "list":
@@ -1077,31 +1299,71 @@ def cli(argv: list[str] | None = None) -> int:
                         print(f"    {problem}")
                 for problem in report["problems"]:
                     print(f"[library] {problem}")
+                for warning in report["warnings"]:
+                    print(f"[library] warning: {warning}")
                 print(f"[library] {len(report['assets'])} asset(s) indexed")
             return 0 if index_clean(report) else 1
-        if args.action == "append":
-            asset = resolve_library_asset(args.asset, args.project)
-            at = _parse_at(args.at)
-            picked = (material_names(asset, args.material, moving=args.moving)
-                      if args.material else None)
-            if args.into:
-                result = append_into(asset, args.into, at, picked)
+        if args.action == "sets":
+            roles = core_library.material_sets(args.project, _content())
+            if args.json:
+                print(json.dumps(roles, indent=2))
             else:
-                result = _live_append(asset, at, picked)
-            print(json.dumps(result, indent=2))
+                for name, entries in roles.items():
+                    print(name)
+                    for role, finish in entries.items():
+                        print(f"  {role} = {finish}")
             return 0
-        receipt = build_materials(args.project)
+        if args.action == "append":
+            print(json.dumps(_append_picks(args), indent=2))
+            return 0
+        if args.action == "init":
+            receipt = init_library(force=args.force)
+        else:
+            if bool(args.project) == args.core:
+                raise LibraryError("build-materials takes either a project or --core")
+            receipt = build_materials(args.project)
         print(f"[library] {receipt['blend']}: {len(receipt['classes'])} classes, materials "
               f"version {receipt['version']}, sha256 {receipt['sha256'][:12]}")
         return 0
-    except LibraryError as exc:
+    except (OSError, ValueError) as exc:
         print(f"[library] {exc}", file=sys.stderr)
         return 1
+
+
+def _append_picks(args: argparse.Namespace) -> dict:
+    at = _parse_at(args.at)
+    if args.set_name or args.role:
+        if not (args.project and args.set_name and args.role) or args.asset:
+            raise LibraryError("select roles with --project P --set NAME --role ROLE and no asset")
+        args.material.extend(core_library.resolve_role(args.project, args.set_name, role, _content())
+                             for role in args.role)
+    if args.asset:
+        asset = resolve_library_asset(args.asset, args.project)
+        picked = (material_names(asset, args.material, moving=args.moving)
+                  if args.material else None)
+    else:
+        if not args.material:
+            raise LibraryError("append needs an asset, --material, or --set with --role")
+        groups = material_selections(args.project, args.material, moving=args.moving)
+        if len(groups) > 1:
+            batch = [append_args(asset, at, names) for asset, names in groups]
+            if args.into:
+                return _into(args.into, {"batch": batch})
+            return _live_source("from forge.library_assets import _append_batch\n"
+                                f"result = _append_batch({batch!r})")
+        asset, picked = groups[0]
+    if args.into:
+        return append_into(asset, args.into, at, picked)
+    return _live_append(asset, at, picked)
 
 
 def _live_append(asset: LibraryAsset, at: list[float] | None,
                  materials: list[str] | None = None) -> dict:
     """Append into the live session through `scripts/mcp.py` (checkpointed as a mutating call)."""
+    return _live_source(append_source(asset, at, materials))
+
+
+def _live_source(source: str) -> dict:
     import importlib.util
 
     module = sys.modules.get("mcp")
@@ -1112,8 +1374,7 @@ def _live_append(asset: LibraryAsset, at: list[float] | None,
         spec.loader.exec_module(module)
     try:
         module.require_session()
-        reply = module.call(append_source(asset, at, materials), strict_json=True,
-                            mutating=True)
+        reply = module.call(source, strict_json=True, mutating=True)
     except (OSError, RuntimeError, TimeoutError) as exc:
         raise LibraryError(f"live append failed: {exc}; pass --into <candidate.blend> to "
                            "append into a saved file instead") from exc

@@ -7,8 +7,8 @@ The order, and why:
 
 1. Plan (`forge.workflow.plan`) before Blender starts: a sheet the contract refuses, a smoke pass
    under 64 samples, a directional body without `--directions` or an animated pass whose split is
-   undecided (`undecided_split`) stops here in seconds. The budget here is a full-canvas forecast
-   that only warns; the packed-budget audit judges cost.
+   undecided (`undecided_split`) stops here in seconds. The budget here is a forecast without
+   crops or splits; the packed-budget audit judges cost.
 2. The production profile's model gates (`gate.py run --profile production --set model`). They
    include the source audit and the clearance sweep, so a geometry fault stops before the render.
 3. Render, pack, packed-budget audit and placement, each skipped when the plan's fingerprints show
@@ -16,6 +16,8 @@ The order, and why:
 4. The receipt (`forge.workflow.write_receipt`), then the profile's render gates, which read the
    receipt and the frames it lists.
 5. Optional turntable, game-size context and archive.
+6. Past the hard memory limit, the checklist to answer (`forge.budget.notice`), last on every run
+   and on cache hits too. It blocks nothing.
 
 Several builds run one after another, so each has its own Blender processes and logs. The first
 failure stops the run. It replaced `scripts/build.ps1` and `scripts/workflow.py` (forge-product
@@ -34,6 +36,7 @@ import subprocess
 from typing import Callable, Sequence
 
 from . import cameras, entities, gates, paths, workflow
+from .budget import notice
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE_SAMPLES = 64
@@ -155,10 +158,9 @@ def run_build(build: str, options: Options, *, out: Path | None = None,
     plan = preflight(build, spec, out, options)
     if options.directions and plan["body_mode"] != "directional":
         _say("--directions ignored: this is a fixed-body build")
-    _say(f"{plan['id']}: {plan['body_mode']}, budget forecast "
-         f"{plan['budget']['estimated_mib']:.2f} MiB at full canvas")
-    for warning in plan["budget"]["warnings"]:
-        _say(f"WARN {warning}")
+    # The forecast ignores crops and splits, so it only informs. The packed sheets are judged last.
+    _say(f"{plan['id']}: {plan['body_mode']}, {plan['budget']['renders']} images to render, "
+         f"{plan['budget']['estimated_mib']:.2f} MiB before cropping and splitting")
     for warning in plan["input_warnings"]:
         _say(f"WARN {warning}")
 
@@ -203,6 +205,8 @@ def run_build(build: str, options: Options, *, out: Path | None = None,
     if options.archive:
         step("archive", _python("archive.py", build))
     _say(f"done: {plan['id']}; receipt {out / spec.id / 'build-receipt.json'}")
+    if text := notice(build, receipt["budget"]["shipped"]):
+        print(text, flush=True)
     return receipt
 
 

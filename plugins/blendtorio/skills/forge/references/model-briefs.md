@@ -98,10 +98,12 @@ A machine's brief has `## Working cycle`, written before modelling from `model-m
 building with no animated or working layer needs none.
 
 - Flow: where material enters, what happens, where it leaves, and which layer shows the middle
-  stage (fluid, dust, glow, smoke or a mechanism).
+  stage (workpiece, fluid, dust, glow, smoke or a mechanism).
 - Strategy: the "where the work shows" row the machine follows and the moving region's share.
 - Cycle: loop, stroke cycle or state chain; frames, `animation_speed`, loop length at base speed.
   Each sub-loop played with `repeat_count` divides the cycle's frame count.
+- Mechanisms: how many times each repeats in the loop, a number that divides the frame count where
+  it can, such as 4 buckets in 64 frames and not 5, and the pictures it needs.
 - Beats: one row per span.
 
   | Frames | Part | What happens | Sound accent | Restart hidden by |

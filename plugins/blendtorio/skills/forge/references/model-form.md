@@ -60,13 +60,26 @@ Only with the owner's words, quoted in the brief. Make no new clay bodies unless
 
 ## Rotating machines
 
-- A square machine that turns or flips keeps one still body. Only its pipe and shaft covers turn and mirror with it
-  (`model-connections.md`). Draw the body in more directions only for a reason the brief states, such as
-  work that one view cannot show. [owner 2026-12-24: "the rotated and flipped versions should just rotate and flip the
-  pipe and shaft covers, not the building. This should be standard for all buildings that are square unless justified
-  for additional directions."]
+Keep every placement and mirror state the prototype supports. For each, mark the footprint, shaft axis,
+inputs, outputs and item drop tile. Choose the fewest distinct body views that keep the machine working
+and looking as good in every state. State in the brief why each extra view is needed.
 
-A square machine with a shaft through it follows the same rule: give it a second view only for a reason the brief states.
+- **One view** for a fixed building or a square machine whose body can face the player throughout.
+  Keep its animation. Turn or mirror the pipe fittings and shaft covers separately.
+- **Two views** when the footprint or exposed drive needs one per axis and opposite placements can share.
+  A through-shaft engine turns as a unit. Never swing a shaft through a fixed gear or housing.
+- **More views** when reversing the machine swaps visibly different ends, moves an offset drive or hides
+  the work. Keep separate views if splitting the mechanism would cost more than it saves.
+
+For a directional outlet, try turning just the discharge assembly. On a drill this can include the pan,
+chute, moving ore and their shadows. Keep the cutter and drive shared only where they still fit.
+Check the assembled loop at game size in each facing and flipped state. Follow the material to the
+actual drop tile and check shaft alignment, timing, overlaps and shadows. Keep the extra view if any
+join shows, the action becomes harder to read or the machine would need different gameplay.
+
+When opposite facings share a picture, keep their Factorio keys and give them the same source scene,
+source yaw and alignment. Forge reuses the render when the passes and framing also match.
+For the declaration use Views and frames in the render contract listed in the skill index.
 
 For a machine drawn in more than one direction, work in this order. Fit every view before detailing any.
 

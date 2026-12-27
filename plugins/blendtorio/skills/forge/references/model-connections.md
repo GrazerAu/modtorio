@@ -3,13 +3,9 @@
 Read when: a building has fluid or heat connections, the vessels behind them, a connection kit,
 or a fitting the owner has corrected.
 
-A one-view building keeps its body sheet still while its connections turn with it and change with
-its recipe. The engine owns where a connection is and whether anything is drawn there; Forge
-renders the fittings as a kit of sprites the prototype hangs on those connections.
-`forge/connections.py` owns the route: `declare` reads the prototype's connections (`mirror` the
-flipped building's), `build` lays the hardware, `render_kit` writes the sprites, `kit.json` and
-`kit.lua`, and `registration` and `kit_problems` verify them. `tests/fixtures/connections_scene.py`
-is a worked example.
+On a one-view building the body stays still while the connections turn and change with the
+recipe. In `forge/connections.py`, use `declare` and `mirror` for layout, `build` for fittings and
+`render_kit` for sprites, `kit.json` and `kit.lua`. For an example open `tests/fixtures/connections_scene.py`.
 
 ## What the body sheet carries
 
@@ -23,6 +19,12 @@ is a worked example.
   cover to meet it or bend its flange to match. Never add a box, chest or flat pad to the building
   just so a pipe has somewhere to join. [owner 2026-12-24: "you can make the pipe covers mould to
   wahtever is suitable and believable"]
+- Run the whole bore into a closed wall or turn down full size into the ground. Even hidden
+  joints need full width and backing. Aim for 0.3 tiles of wall (19.2 px at 64 px per tile).
+  The grid can count 18 px as enough. The thin share of the flange plus the open share of
+  the bore must stay below 18%.
+- Start at the pipe. Only declared brick or stone mouths may sit back. Show 3 px beyond the
+  vanilla flange at visible joints. North covers can sit behind the machine.
 - If a straight pipe can't reach the wall, make the shaped piece a kit vessel
   ([Declaring](#declaring)).
 - If a part of the building is in the way, move the part or the connection. Never push the pipe
@@ -55,6 +57,23 @@ at the first host, socket or kit vessel it meets.
 `fitting`, `build` and `registration` do not work on a kit vessel, so build that cover yourself.
 Make its flange the game's size ([Fluid fittings](#fluid-fittings)), tag every part with the
 place's `KEY` and `KIND`, then check it with `render_kit` and `kit_problems`.
+
+### Handing the covers to the check
+
+Tag saved covers with `KEY` and `KIND`. Keep their collection and camera visibility on.
+Or set `connections.covers` to `"fitting"` for hosts or a kit script. Its
+`build_covers(spec, records)` makes and tags the shipped covers. List imports in `review_helpers`.
+Omit `--covers` for saved covers.
+
+```
+FORGE_WORKER_LANE=cpu python scripts/background.py -b <model.blend> --python-exit-code 1 -P scripts/cover_check.py -- --build <build> --covers <covers.py>
+```
+
+Only the owner can accept a failure. Set `connections.cover_exceptions` to
+`{"S1": {"checks": ["path"], "reason": "<owner's words> [owner YYYY-MM-DD]"}}`.
+Use `join` for the start, `gap` at the wall, `show` for too little visible neck, `path` for
+depth, `narrow` for a pinched pipe, `backing` for support and `missing` for an agreed absent cover.
+Remove stale exceptions. Unchecked work still blocks review.
 
 ## Fluid fittings
 
@@ -130,6 +149,17 @@ For masonry, registration and kit rendering check the crown and both sides of th
 against the pipe axis. A missing or misplaced vault or ring fails. A second pass masks the
 metal core to measure the masonry visible in each connected sprite. A copper-only crop fails.
 
+List `pipe-covers.png` from `review_evidence` in `construction_evidence`. Enlarge each joint and facing.
+Check flips and hidden joints. Record each bent masonry mouth and unmeasured neck.
+A short taper can pinch between the last slice and the wall.
+Look for open wedges up to 7 px at 64 px per tile.
+Judge moderate waves and kinks by eye even if the pipe stays joined.
+
+`render_kit` can set `cover_meets_body` for a sound bend or ground beside a neck.
+Both need a measured width and solid backing, even under a hood. For a neck, all three
+lines must reach the body, only one outer line may see ground and all 24 rim points must
+land without a gap. Rerender older kits to update `reach`.
+
 Compare free and connected ports in game by day and night for each facing and mirror state.
 Keep both captures with the delivery. Check the wall, cover and adjacent pipe together.
 Stop if the wall hides the exposed vault, the fitting caps a joined pipe, or a cover stays
@@ -138,14 +168,13 @@ on a free port. Check the layer order in both idle and working states after chan
 | Check | Fails |
 |---|---|
 | `body_check` in `forge review` | a body solid in a fluid place's tube before its host, on its target tile or in its edge tile |
+| `cover_check` in `forge review` and the `covers` gate | missing covers, gaps, thin or open walls, overhangs or joints hidden by the pipe flange |
 | `registration` | fitting sizes off vanilla, face or axis off anchor, vessel finish lost, inverted faces; heat socket tubes off vanilla lines, past the edge, unpartnered, untagged or hidden |
-| `kit_problems` | a non-north place that drew nothing, a picture without shadow, heat without glow, a picture missing the flange or with more than 2 px of ground before the body; the same for a flipped set |
-| `forge diag connection-shot` | by eye: junction gaps, wrong-side fittings on a mirrored building, finish mismatch |
+| `kit_problems` | a blank non-north place, missing shadow, heat glow or flange, or (unless a bend explains it) over 2 px of ground or no body within two tiles. Includes flipped sets |
 | `forge diag heat-pipe-match` | a run's line error or mean colour off vanilla past tolerance |
-| `forge diag heat-pipe-shot` | a socket orientation's line error in game above its noise floor |
 
-In game, `forge ingame connections` shoots every facing and `forge ingame heat` compares heat
-pipes with vanilla's.
+Check for gaps, misplaced mirrored fittings, finish changes and heat sockets off the vanilla
+centreline.
 
 ## Finishes
 

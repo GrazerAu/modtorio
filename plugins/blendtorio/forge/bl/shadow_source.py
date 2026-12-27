@@ -136,7 +136,7 @@ def reach(spec) -> dict:
     frames = spec.frames_for("shadow")
     for i in range(frames):
         frame = spec.source_frame(i, "shadow")
-        scene.frame_set(frame)
+        scene.frame_set(**spec.source_time(i, "shadow"))
         dg = clearance._source_depsgraph(settings)
         for ob in casters:
             verts, _ = _world(ob, dg)

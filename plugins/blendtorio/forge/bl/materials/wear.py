@@ -116,6 +116,13 @@ WEAR_SOURCE_KINDS = ("SOOT", "HEAT", "PATINA", "LEAK", "SWEAT")
 # still on the part too (`forge.finish.attached_sampler`); the world group
 # keeps its 8.
 #
+# Object coordinates slide over a surface that bends, so on a part whose rest
+# positions are switched on (`hold_rest`) the patterns and height are read from
+# Blender's `rest_position` attribute, each point's place in the object before
+# shape keys and modifiers. Elsewhere they read Object coordinates, which are
+# the same thing on a part that does not bend. Facing, occlusion and rays still
+# follow the bent shape.
+#
 # The local group is a twin, `<group> Local`, built by the same builder, so the
 # world group and every material on it stay node for node as they were.
 # `localize(material)` points one material at the twin; give a moving part a
@@ -218,6 +225,24 @@ class Wire:
             self.feed(n.inputs["Scale"], scale)
         return n.outputs["Value" if op in ("DOT_PRODUCT", "LENGTH") else "Vector"]
 
+    def position(self):
+        """The point's place in the part: Object coordinates, and in local coordinates its rest
+        position where the object has them switched on (`hold_rest`), so a pattern holds still
+        on a part that bends."""
+        here = self.node("ShaderNodeTexCoord").outputs["Object"]
+        if not self.local:
+            return here
+        held = self.node("ShaderNodeAttribute", attribute_type="OBJECT",
+                         attribute_name=ff.REST_SWITCH)
+        rest = self.node("ShaderNodeAttribute", attribute_type="GEOMETRY",
+                         attribute_name=ff.REST_POSITION)
+        mix = self.node("ShaderNodeMix", data_type="VECTOR")
+        a, b = ff.MIX_AB["VECTOR"]
+        self.feed(mix.inputs[0], held.outputs["Fac"])
+        self.feed(mix.inputs[a], here)
+        self.feed(mix.inputs[b], rest.outputs["Vector"])
+        return mix.outputs[ff.MIX_OUT["VECTOR"]]
+
     def axis(self, vector, name):
         """One component of `vector`; in local coordinates, of `vector` in the part's frame
         (`to_part`)."""
@@ -229,7 +254,7 @@ class Wire:
 
     def to_part(self, vector):
         """A world position or direction in the part's own frame: a Geometry position as
-        anchored object coordinates (`anchored`), a Geometry normal as the object-space normal,
+        the anchored position in the part (`anchored`), a Geometry normal as the object-space normal,
         and any other computed direction, such as a Bevel normal, through a world-to-object
         transform. A constant, a texture coordinate or a transform's output is returned as it
         is."""
@@ -394,10 +419,7 @@ def wear_basis(w, i, cavity_distance, shelter="ao"):
     of every closed solid.
     """
     geo = w.node("ShaderNodeNewGeometry")
-    tex = w.node("ShaderNodeTexCoord")
-    anchor = w.node("ShaderNodeAttribute", attribute_type="OBJECT",
-                    attribute_name="forge_anchor")
-    p = w.vec("ADD", tex.outputs["Object"], anchor.outputs["Vector"])
+    p = anchored(w)
     bevel = w.node("ShaderNodeBevel", samples=8)
     w.feed(bevel.inputs["Radius"], i["Bevel Radius"])
     normal = bevel.outputs["Normal"]
@@ -684,11 +706,75 @@ def anchor_objects(objects):
     """Store each object's current world location as `forge_anchor`, so the
     worn-surface noise is continuous across neighbours and fixed to moving
     parts, and the world height of its top as `forge_top`, which water
-    leaking over the part runs down from. Call at the rest frame."""
+    leaking over the part runs down from. A part that bends gets its rest
+    positions switched on (`hold_rest`). Call at the rest frame."""
+    objects = list(objects)
+    hold_rest(ob for ob in objects if _bends(ob))
     for ob in objects:
         ob["forge_anchor"] = tuple(ob.matrix_world.translation)
         ob["forge_top"] = max((ob.matrix_world @ mathutils.Vector(c)).z
                               for c in ob.bound_box)
+
+
+_BENDS = frozenset(("ARMATURE", "CLOTH", "HOOK", "LATTICE", "MESH_DEFORM", "SOFT_BODY",
+                    "SURFACE_DEFORM", "WAVE"))
+"""Modifiers that are there to bend a mesh over time."""
+_SHAPES = frozenset(("CAST", "CORRECTIVE_SMOOTH", "CURVE", "DISPLACE", "LAPLACIANDEFORM",
+                     "SHRINKWRAP", "SIMPLE_DEFORM", "SMOOTH", "WARP"))
+"""Modifiers that usually shape a mesh once, and bend it only when something animates them."""
+
+
+def _animates(idb, path=""):
+    """Whether an action, driver or NLA track of `idb` changes a property under `path`."""
+    from .. import anim
+
+    ad = getattr(idb, "animation_data", None)
+    if ad is None:
+        return False
+    curves = [*(anim.fcurves(ad.action) if ad.action else ()), *ad.drivers]
+    return bool(len(ad.nla_tracks)) or any(c.data_path.startswith(path) for c in curves)
+
+
+def _travels(ob):
+    """Whether `ob` or a parent is animated or constrained."""
+    while ob is not None:
+        if _animates(ob) or len(ob.constraints):
+            return True
+        ob = ob.parent
+    return False
+
+
+def _bends(ob):
+    """Whether `ob` is a mesh that bends over time: animated shape keys, a deforming parent or
+    modifier, or a shaping modifier that is animated or aims at an object while either moves.
+    A mesh only shaped by its modifiers keeps the pattern of its finished shape. The quick check
+    names a part that bends some other way."""
+    if ob.type != "MESH":
+        return False
+    if _animates(ob.data.shape_keys) or ob.parent_type in ("ARMATURE", "LATTICE"):
+        return True
+    for m in ob.modifiers:
+        if m.type in _BENDS:
+            return True
+        if m.type in _SHAPES:
+            if _animates(ob, f'modifiers["{bpy.utils.escape_identifier(m.name)}"]'):
+                return True
+            aims = [getattr(m, p.identifier) for p in m.bl_rna.properties if p.type == "POINTER"]
+            aims = [a for a in aims if isinstance(a, bpy.types.Object)]
+            if aims and any(_travels(a) for a in (ob, *aims)):
+                return True
+    return False
+
+
+def hold_rest(objects):
+    """Switch on Blender's rest positions for mesh `objects`, so the moving version of a material
+    holds still on them as they bend (`Wire.position`). Blender writes the attribute itself, from
+    the mesh before shape keys and modifiers. Apply a Mirror or Array first, or each copy shows
+    the pattern of the piece it was copied from."""
+    for ob in objects:
+        if ob.type != "MESH":
+            raise ValueError(f"{ob.name}: only a mesh has rest positions; convert it first")
+        ob.add_rest_position_attribute = True
 
 
 def set_part_offsets(ob, offsets):
@@ -801,12 +887,12 @@ def ray_shelter(w, geo, up, reach=0.5):
 
 
 def anchored(w):
-    """Object coordinates offset by the object's `forge_anchor`, as `wear_basis` samples them:
+    """The point's place in the part (`Wire.position`) offset by the object's `forge_anchor`:
     neighbours share one continuous field and moving parts do not swim."""
-    tex = w.node("ShaderNodeTexCoord")
+    here = w.position()
     anchor = w.node("ShaderNodeAttribute", attribute_type="OBJECT",
                     attribute_name="forge_anchor")
-    return w.vec("ADD", tex.outputs["Object"], anchor.outputs["Vector"])
+    return w.vec("ADD", here, anchor.outputs["Vector"])
 
 
 def source_soot(w, i, p, cells=lambda k: k):

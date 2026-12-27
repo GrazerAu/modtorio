@@ -400,31 +400,9 @@ def envelope(measured: list[dict]) -> dict:
 def scaffold_profile(project: str, build: str, template: Path = TEMPLATE) -> dict:
     """The style profile `forge new` writes for a project that has none: the project's own
     prefix, the new build claimed by name, and building and item bands at vanilla's tone."""
-    tpl = json.loads(template.read_text(encoding="utf-8"))
-    rows = tpl["vanilla_reference"]["building"]
-    items = tpl["vanilla_reference"]["item"]
-    return {
-        "$comment": "Written by `forge new` from the engine's library/style/project-template.json. "
-                    "This project owns it: tune the band to the project's look, add palette "
-                    "and tiers, and list builds without the prefix under extra_builds.",
-        "version": 1,
-        "display_name": project,
-        "build_prefix": project.replace("-", "_") + "_",
-        "extra_builds": {build: "Created by forge new."},
-        "palette": {},
-        "tiers": {},
-        "bands": {"building": {
-            **envelope(rows),
-            "height_over_footprint": tpl["height_over_footprint"],
-            "derivation": "The envelope of vanilla_reference.building (forge.style.envelope).",
-            "method": tpl["method"],
-        }, "item": {
-            **envelope(items),
-            "derivation": "The envelope of vanilla_reference.item (forge.style.envelope).",
-            "method": tpl["item_method"],
-        }},
-        "vanilla_reference": {"building": rows, "item": items},
-    }
+    from .style_scaffold import scaffold_profile as scaffold
+
+    return scaffold(project, build, template)
 
 
 def vanilla_reference(consumer_name: str, asset_class: str = "building",

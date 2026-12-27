@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 from . import atlas
-from .contract import EntitySpec, check_sheet, geometry
+from .contract import EntitySpec, check_sheet, drawn_views, geometry, rendered_passes
 from .views import output_names
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,30 +46,30 @@ def direction_count(spec: EntitySpec) -> int:
 
 def judge(total: int, calibration: dict, what: str) -> tuple[list[str], list[str]]:
     """`(warnings, errors)` for `total` bytes of `what` against the calibration's thresholds:
-    past the target a warning, and when the calibration is enforced, past the hard or the
-    redesign limit an error. The one budget judgment: `estimate` forecasts with it and
-    `shipped` decides with it."""
+    past the target a warning, past the hard or the redesign limit a second one that names it,
+    which is an error when the calibration is enforced. The one budget judgment: `estimate`
+    forecasts with it and `shipped` decides with it."""
     thresholds = calibration["threshold_mib"]
     warnings: list[str] = []
     errors: list[str] = []
     if total > thresholds["target"] * MIB:
         warnings.append(f"{what} {total / MIB:.2f} MiB exceeds the {thresholds['target']} MiB target")
-    if calibration.get("enforced"):
-        for limit in ("redesign", "hard"):
-            if total > thresholds[limit] * MIB:
-                errors.append(f"{what} {total / MIB:.2f} MiB exceeds the "
-                              f"{thresholds[limit]} MiB {limit} limit")
-                break
+    for limit in ("redesign", "hard"):
+        if total > thresholds[limit] * MIB:
+            (errors if calibration.get("enforced") else warnings).append(
+                f"{what} {total / MIB:.2f} MiB exceeds the {thresholds[limit]} MiB {limit} limit")
+            break
     return warnings, errors
 
 
 def estimate(spec: EntitySpec, calibration: dict | None = None) -> dict:
-    """The plan-time forecast: every pass at its full canvas on every frame. It warns past any
+    """The plan-time forecast: every pass at its full canvas on every frame of every view that is
+    no repeat (`contract.view_pictures`). `renders` counts the images to render. It warns past any
     threshold (`judge`) and never refuses on cost, since a split, crop or held pass ships less;
     `shipped` judges the packed sheets. Its errors are the sheet contract's (`check_sheet`)."""
     calibration = calibration or load_calibration()
     rates = calibration["bytes_per_pixel"]
-    directions = output_names(spec.views, spec.directions) or (None,)
+    directions = drawn_views(spec)
     dirs = len(directions)
     rows: list[PassBudget] = []
     for name in spec.passes or ("base",):
@@ -106,6 +106,7 @@ def estimate(spec: EntitySpec, calibration: dict | None = None) -> dict:
             )
         },
         "passes": [asdict(r) for r in rows],
+        "renders": sum(spec.frames_for(name) for _, name in rendered_passes(spec)),
         "estimated_bytes": total,
         "estimated_mib": total / MIB,
         "decoded_bytes": decoded,
@@ -235,10 +236,11 @@ def packed_cost(spec: EntitySpec, metadata: dict, calibration: dict,
     rectangle, which bounds the engine's cost from above. `requested_pixels` is the
     rectangles' area before trimming and padding. Atlas packing is not modelled; the probe
     measured it at -8% to +14% of the padded figure. `decoded` is these atlas pixels in RGBA8.
+    A repeated view names the first view's files, so it has no row (`contract.view_pictures`).
     """
     rates = calibration["bytes_per_pixel"]
     folder = Path(root) if root is not None else None
-    directions = output_names(spec.views, spec.directions) or (None,)
+    directions = drawn_views(spec)
     rows = []
     for direction in directions:
         branch = metadata.get(direction, {}) if direction else metadata
@@ -308,7 +310,8 @@ def shipped(spec: EntitySpec, metadata: dict | None, calibration: dict, forecast
     The forecast (`estimate`) is judged instead when the metadata (`read_sheet_metadata`) is
     unreadable or malformed, or when a pass it does not mark absent has no packed row, so a
     sheet the metadata misses is never priced at 0. `basis` says which was judged and
-    `unpriced` names the passes without a packed row."""
+    `unpriced` names the passes without a packed row. `questions` is the checklist an agent
+    answers past the hard limit, empty under it."""
     packed, unpriced, reason = None, [], None
     if metadata is None:
         reason = "sheet metadata unreadable"
@@ -319,7 +322,7 @@ def shipped(spec: EntitySpec, metadata: dict | None, calibration: dict, forecast
             reason = f"sheet metadata malformed ({type(exc).__name__}: {exc})"
         else:
             priced = {row["key"] for row in packed["passes"]}
-            for direction in output_names(spec.views, spec.directions) or (None,):
+            for direction in drawn_views(spec):
                 for name in spec.passes or ("base",):
                     key = f"{direction}/{name}" if direction else name
                     if key not in priced and not absent(metadata, direction, name):
@@ -333,4 +336,86 @@ def shipped(spec: EntitySpec, metadata: dict | None, calibration: dict, forecast
     warnings, errors = judge(total, calibration, what)
     return {"basis": "estimate" if reason else "packed", "reason": reason,
             "unpriced": unpriced, "estimated_bytes": total, "estimated_mib": total / MIB,
-            "packed": packed, "warnings": warnings, "errors": errors}
+            "packed": packed, "warnings": warnings, "errors": errors,
+            "questions": (questions(spec, metadata, packed)
+                          if total > calibration["threshold_mib"]["hard"] * MIB else [])}
+
+
+MANY_LAYERS = 8     # per view; past it the checklist asks whether the split went too far
+
+
+def questions(spec: EntitySpec, metadata: dict | None, packed: dict | None) -> list[str]:
+    """What to check on a build past the hard limit, each with this build's own numbers. It asks
+    only what the build's passes raise. Nothing refuses on it: an agent answers in its report
+    (`skills/forge-render/SKILL.md`)."""
+    metadata = metadata or {}
+    rows = (packed or {}).get("passes", [])
+    pictures = drawn_views(spec)
+    branches = [metadata.get(one, {}) if one else metadata for one in pictures]
+    layers = [b for b in branches if isinstance(b, dict)]
+
+    def split(name: str) -> bool:
+        return any(isinstance(b.get(name), dict) and b[name].get("split") for b in layers)
+
+    moving = [name for name in spec.passes if spec.frames_for(name) > 1
+              and not all(absent(metadata, one, name) for one in pictures)]
+    whole = [name for name in moving if not split(name)]
+    whole = [name for name in whole if name not in spec.crop_passes]
+    solid = [name for name in whole if name in ("base", "mechanism", "shadow")]
+    loose = [name for name in whole if name not in solid]
+    asked = []
+    if len(pictures) > 1 and len(pictures) == len(output_names(spec.views, spec.directions)):
+        asked.append(f"Views: {len(pictures)} views ship {len(pictures)} pictures. Do any two look "
+                     "the same? Give those one source view and it ships once.")
+    if moving:
+        longest = max(moving, key=spec.frames_for)
+        frames = spec.frames_for(longest)
+        speed = spec.speed_for(frames)
+        asked.append(f"Poses: {frames} frames, a new one every {1 / speed:.1f} ticks at "
+                     f"animation_speed {speed:g} and progress 1. Have you compared fewer poses per "
+                     "turn side by side at game zoom?")
+        asked.append(f"Loop: {frames} frames in {longest}. Which parts need the whole loop, and "
+                     "which repeat sooner? `forge diag motion` lists each part's cycle.")
+    if solid:
+        asked.append(f"Still parts: {', '.join(solid)} store every pixel on every frame. Does all "
+                     "of it move, or could moving parts be drawn over one still picture?")
+    if loose:
+        asked.append(f"Overlays: {', '.join(loose)} ship at the full frame. Could they be cropped "
+                     "to what is visible?")
+    count: dict[str, int] = {}
+    for row in rows:
+        view = row["key"].rpartition("/")[0]
+        count[view] = count.get(view, 0) + row["layers"]
+    if count and max(count.values()) > MANY_LAYERS:
+        low, high = min(count.values()), max(count.values())
+        asked.append(f"Layers: {low if low == high else f'{low} to {high}'} per view. Would fewer, "
+                     "larger pieces cost much more?")
+    if rows:
+        top = sorted(rows, key=lambda row: -row["estimated_bytes"])[:3]
+        asked.append("Largest: " + ", ".join(
+            f"{row['key']} {row['estimated_bytes'] / MIB:.1f} MiB" for row in top)
+            + ". Is each worth its share?")
+    asked.append("Hand-made images: do any that ship beside these sheets, such as port covers, "
+                 "gauges or masks, carry empty or unused frames?")
+    return asked
+
+
+def notice(build: str, verdict: dict | None) -> str | None:
+    """The memory checklist to print for `verdict` (`shipped`), None under the hard limit."""
+    asked = (verdict or {}).get("questions")
+    if not asked:
+        return None
+    limit = load_calibration()["threshold_mib"]
+    return "\n".join([
+        f"WARNING: {build} {'packs to' if verdict.get('basis') == 'packed' else 'is forecast at'} "
+        f"{verdict['estimated_mib']:.1f} MiB "
+        f"(target {limit['target']}, limit {limit['hard']}). Nothing is blocked.",
+        "Answer each question that applies in your report to the owner and in the model's log.md:",
+        *(f"{i}. {line}" for i, line in enumerate(asked, 1))])
+
+
+def packed_notice(build: str, spec: EntitySpec, root: str | Path) -> str | None:
+    """`notice` for a build just packed into `root`."""
+    calibration = load_calibration()
+    return notice(build, shipped(spec, read_sheet_metadata(root), calibration,
+                                 estimate(spec, calibration), root))

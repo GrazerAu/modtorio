@@ -77,7 +77,8 @@ def cover_alpha(m, attribute: str, *, edge_scale: float = 9.0, edge_detail: floa
     cover is shifted by `edge_shift` times an object-space noise (`edge_*`) less a half, so the
     edge wanders, eased by a smoothstep over `ease`, and thinned by a finer noise (`body_*`)
     mapped from `body_from` to `body_to`, so the part shows through the coat in patches. Every
-    read is in the part's own frame, so the coat holds still on the part as it turns. Records
+    read is in the part's own frame, so the coat holds still on the part as it turns, and
+    as it bends once `wear.hold_rest` is on. Records
     the attribute and `clear_below` on `m` for `shell_on`."""
     from ..materials.wear import Wire
 
@@ -91,7 +92,7 @@ def cover_alpha(m, attribute: str, *, edge_scale: float = 9.0, edge_detail: floa
     if _ff.feeder(bsdf.inputs["Alpha"]) is not None:
         raise ValueError(f"{m.name}: the Principled BSDF's Alpha is already fed")
     w = Wire(nt, local=True)
-    p = w.node("ShaderNodeTexCoord").outputs["Object"]
+    p = w.position()
     cover = w.node("ShaderNodeAttribute", attribute_type="GEOMETRY",
                    attribute_name=attribute).outputs["Fac"]
     edge = w.add(cover, w.mul(w.sub(w.noise(p, edge_scale, edge_detail, edge_rough), 0.5),

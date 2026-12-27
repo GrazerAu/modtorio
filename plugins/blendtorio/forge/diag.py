@@ -99,7 +99,7 @@ TOOLS: tuple[Tool, ...] = (
          findings=(1,)),
     Tool("loop-shot", PYTHON, "ingame/loop_shot.py",
          "run --project <id> --entity <name> --recipe <name> ... | compose <out-dir>",
-         "An animation loop in the running game, by day and by night, as a GIF."),
+         "A day and night loop in the running game, saved as lossless WebP with GIF fallback."),
     Tool("heat-pipe-shot", PYTHON, "ingame/heat_pipe_shot.py",
          "run --project <id> --entity <name> ... | measure <out-dir>",
          "A building's heat pipes in the running game beside vanilla heat pipes."),
@@ -114,7 +114,8 @@ TOOLS: tuple[Tool, ...] = (
          "render: a payload the in-game tools lay over their snapshot with --payload."),
     Tool("split-sheet", PYTHON, "split_sheet.py",
          "<sheet.png> ... --frame W H --frames N --scale S --speed A --shift X Y --mod <mod> "
-         "--entity <id> --out <new dir> [--additive] [--draw-as <field>] [--repeat N]",
+         "--entity <id> --out <new dir> [--additive] [--draw-as <field>] [--repeat N] "
+         "[--group NAME LEFT TOP RIGHT BOTTOM CYCLE ... --rest hold|cut]",
          "An animated sheet made outside Forge as one held frame, animated tiles and their Lua "
          "layers, with the sprite memory each version loads."),
     Tool("richness", PYTHON, "richness.py",
@@ -122,6 +123,9 @@ TOOLS: tuple[Tool, ...] = (
          "Model richness: unbevelled hard edges, untouched primitives, straight outline, detail "
          "inside the outline and untextured materials, beside the vanilla peers.",
          takes_source=True),
+    Tool("motion", BLENDER, "motion.py", "<build> [--json <file>]",
+         "What moves in a build, how soon each motion repeats and which could repeat sooner. It "
+         "renders nothing."),
     Tool("grade-taps", BLENDER, "grade_taps.py",
          "<build> <out-dir> [--frame N] [--samples N] [--variant V]",
          "The base pass's grade inputs at one frame, as a multilayer EXR."),

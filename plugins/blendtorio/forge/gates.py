@@ -312,9 +312,6 @@ class Gate:
     workspace_only: bool = False
     """The gate checks the Factorio workspace around the engine, so an installed engine has
     nothing for it to check."""
-    accepted_marker: str = ""
-    """Output that proves a gate passed only through a recorded owner decision, which the
-    verdict reports as ACCEPTED-EXPERT, never as PASS (BRIEF C6)."""
     concurrent: bool = False
     """The gate may run beside other gates (`run_profile`): it builds or opens its scene in its
     own process, uses no GPU, and writes only outputs no other gate reads. A gate that renders
@@ -490,6 +487,25 @@ MODEL_GATES: tuple[Gate, ...] = (
              "inside the pad, and correcting it moves their base frame.",
     ),
     Gate(
+        key="covers",
+        title="Pipe covers mould into the building and lead somewhere",
+        sets=(MODEL,),
+        interpreter="blender",
+        enforcement=CONDITIONAL,
+        measures="Every fluid cover, on every edge the building can turn, followed from the vanilla "
+                 "pipe's flange to where it meets the building: whether the machine is closed behind "
+                 "that wall or the cover turns into the ground, whether the wall backs the whole "
+                 "pipe, and whether the join shows with no gap or overhang.",
+        argv=_blender_script("cover_check.py"),
+        concurrent=True,
+        classes=(BUILDING,),
+        unenforced_marker="NO_FLUID_PLACES",
+        note="Geometry only, no GPU. Checks the unflipped building only, so look at a flipped set by "
+             "eye. Fails a fluid place with no cover: review.json connections.covers names the "
+             "project's cover script. Accept a cover only through connections.cover_exceptions, with "
+             "the owner's reason.",
+    ),
+    Gate(
         key="scene",
         title="Normalized scene against the scene standard",
         sets=(RENDER,),
@@ -513,9 +529,10 @@ MODEL_GATES: tuple[Gate, ...] = (
         sets=(MODEL,),
         interpreter="blender",
         enforcement=CONDITIONAL,
-        measures="Each moving or deforming part that reads a Worn finish group or the "
+        measures="Each moving or bending part that reads a Worn finish group or the "
                  "world, on the saved source. A part passes when every read its colour, "
-                 "roughness and metal take holds still on the part, or when a fresh rest "
+                 "roughness and metal take holds still on the part, and on its surface "
+                 "where it bends, when the build's FINISH_ALLOW names it, or when a fresh rest "
                  "bake (by provenance hash) replaces every world read. A rest bake passes "
                  "only when the motion is rigid, the evaluated mesh, baked UVs and atlas "
                  "selector hold still over the scan frames, every finish face reads the "
@@ -527,61 +544,12 @@ MODEL_GATES: tuple[Gate, ...] = (
         concurrent=True,
         classes=(BUILDING,),
         unenforced_marker="NO_MOVING_FINISH",
-        accepted_marker="ACCEPTED_EXPERT",
-        note="Bakes nothing. A refused part prints its reasons (forge.finish.REASONS). "
-             "Fix it by pinning the part's look (moving=True or wear.localize), joining "
-             "the pieces that move together, or baking at rest with "
-             "forge.bl.finish.bake_world_reads when a part bends or needs a shadow from "
-             "something that moves differently (technique-machine-grime.md, Moving "
-             "parts). Run --profile expert (finish-swim, finish-wear) only to settle a "
-             "doubt or for an owner decision.",
-    ),
-    Gate(
-        key="finish-swim",
-        title="Texture swim on moving parts",
-        sets=(MODEL,),
-        profile=EXPERT,
-        interpreter="blender",
-        enforcement=CONDITIONAL,
-        measures="Each moving part that reads a Worn finish group, or whose "
-                 "material reads the world directly (forge.finish.WORLD_READS), its "
-                 "shaded albedo baked to its own UVs at every sixteenth of the loop that "
-                 "shows it and compared with the rest frame, or the first frame that "
-                 "shows it, over the texels both cover, fails "
-                 "when the largest channel change passes 0.4 levels mean or 8 at "
-                 "the 99th percentile on any frame.",
-        argv=lambda ctx: [*_blender_script("finish_check.py")(ctx), "--check", "swim"],
-        classes=(BUILDING,),
-        unenforced_marker="NO_MOVING_FINISH",
-        note="One GPU bake per part per frame, about 1.3 s each. Run it only to settle "
-             "a doubt or to support an owner decision with forge review "
-             "--accept-expert. Fix a failure as the finish-certified note says "
-             "(technique-machine-grime.md, Moving parts). A direct read that "
-             "reaches only the normal or emission is not measured. For a saved "
-             "candidate run scripts/finish_check.py --source directly.",
-    ),
-    Gate(
-        key="finish-wear",
-        title="Wear hold on moving parts",
-        sets=(MODEL,),
-        profile=EXPERT,
-        interpreter="blender",
-        enforcement=CONDITIONAL,
-        measures="Each moving part that reads a Worn finish group, or whose "
-                 "material reads the world directly, its colour "
-                 "value, roughness and metal baked at rest and at every sixteenth of "
-                 "the loop that shows it, fails when the change passes 1.5 levels "
-                 "mean or 24 at the 99th percentile on any frame.",
-        argv=lambda ctx: [*_blender_script("finish_check.py")(ctx), "--check", "wear"],
-        classes=(BUILDING,),
-        unenforced_marker="NO_MOVING_FINISH",
-        note="Three bakes per part per frame. At two frames it took about 12 minutes on "
-             "the contact chamber; at every scan frame expect about six times that "
-             "(not measured). It reads roughness and metal, which finish-swim does "
-             "not. Its evidence, with finish-swim's, is what forge review "
-             "--accept-expert clears a finish-certified refusal on; "
-             "scripts/finish_check.py --wear-picked bakes only the two frames that "
-             "carry the motion furthest and cannot support an acceptance.",
+        note="Bakes nothing. A refused part prints its reasons (forge.finish.REASONS) and "
+             "the fix: anything that moves or bends uses the moving version of its material "
+             "(moving=True or wear.localize), and a part that bends also gets "
+             "wear.hold_rest (technique-machine-grime.md, Moving parts). Name a part whose "
+             "look must stay behind, such as flowing liquid, in the build's FINISH_ALLOW "
+             "with the reason.",
     ),
     Gate(
         key="integrity",
@@ -1242,9 +1210,6 @@ SKIPPED = "SKIPPED"
 BROKEN = "BROKEN"
 INAPPLICABLE = "N/A"
 """The gate does not apply to this build; `Result.detail` says why."""
-ACCEPTED_EXPERT = "ACCEPTED-EXPERT"
-"""The gate's finding is cleared by a fresh owner decision on expert evidence (BRIEF C6). It does
-not block, and it is not a PASS."""
 
 
 @dataclass
@@ -1275,14 +1240,21 @@ class Result:
 
 
 def _verdict(gate: Gate, returncode: int, output: str = "") -> str:
+    if gate.key == "covers":
+        if returncode:
+            return FAIL
+        for line in reversed(output.splitlines()):
+            if line.startswith("COVER_CHECK "):
+                return PASS if line.strip() == "COVER_CHECK PASS" else FAIL
+            if line.startswith("[covers] ") and line.endswith(": NO_FLUID_PLACES"):
+                return NOT_ENFORCED
+        return FAIL
     if gate.enforcement == ADVISORY:
         return MEASURED if returncode == 0 else BROKEN
     if (gate.enforcement == CONDITIONAL and returncode == 0
             and gate.unenforced_marker and gate.unenforced_marker in output):
         # It ran, it enforced nothing, and saying PASS here would be a lie.
         return NOT_ENFORCED
-    if returncode == 0 and gate.accepted_marker and gate.accepted_marker in output:
-        return ACCEPTED_EXPERT
     return PASS if returncode == 0 else FAIL
 
 

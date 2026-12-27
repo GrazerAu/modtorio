@@ -3,14 +3,12 @@
 Read when: preparing a candidate for the owner's approval, running or recording a critique,
 capturing the approval preview, or dispatching a native review.
 
-Live screenshots and checkpoint previews can guide edits without starting a critique. They
-cannot establish approval. Run the critique loop at the entity form checkpoint and before
-presenting a finished entity or item for final approval. Production output needs no native
-review. The rubric applies to every critique. Native capture applies only to a requested full
-native review. A critique grants no acceptance or promotion and does not count toward the native
-failure limit. The owner may accept a prepared packet after inspecting its board and bound
-preview with `forge review <build> --accept-owner`, which records no gate verdict and permits
-promotion.
+Use live screenshots and previews to guide edits. Run independent critique at entity form
+and before final approval of a finished entity or item. Apply the rubric each time.
+Critique grants no acceptance or promotion and never counts toward the native failure limit.
+Capture a native review only when requested. Production needs none. Once the owner reviews
+the board and bound preview, `forge review <build> --accept-owner` records their acceptance
+without a gate verdict and permits promotion.
 
 ## Approval preview
 
@@ -18,7 +16,7 @@ Items use full review only. Ore uses labelled resource-stage evidence.
 Packet acceptance requires a bound preview.
 `forge capture <build> [--mode consumer|preview-mod|blender]` writes it to
 `out/<id>/ingame/<review key[:20]>/`, outside the packet so its manifest stays hash-stable:
-`preview-day.gif` and `preview-night.gif` (`.png` for a still; night when the build has a glow
+`preview-day.webp` and `preview-night.webp` (`.gif` fallback, `.png` for a still; night when the build has a glow
 pass or its prototype draws light) and `ingame.json`, recording the review key, manifest and
 candidate digests, each sheet's digest, the mode, the runtime commit, the engine version and each
 preview's digest.
@@ -29,10 +27,10 @@ preview's digest.
 | `preview-mod` | a building with no consumer prototype yet, wired into a generated mod |
 | `blender` | the packet's own game-size render, labelled so: an item or flora, a bundle outside a registered project, or the standalone plugin |
 
-`--accept-owner` and a recorded native capture require a capture matching the packet and take one
-when there is none. Show the owner both GIFs beside the board and grid, at game speed: a seam, a
-popping layer, a glow that is wrong at night or a loop that does not close is a finding. A changed
-sheet or candidate makes the capture stale. Promotion moves the previews beside the master.
+`--accept-owner` and native capture take a matching preview if missing. Show the board,
+available previews and building grids. Play loops at game speed. Flag seams, popping, bad
+night glow or jumps on restart. Sheet or candidate changes invalidate capture. Promotion
+moves previews beside the master.
 
 ## Review rubric
 
@@ -60,9 +58,9 @@ lists it.
 | G1 | Each brief feature and built detail against the concept, references and baseline: theme, period, proportions, fabrication, materials. Flag lost detail or weaker forms against the family. |
 | G2 | Silhouette, depth, overlaps and dominant features legible in every shipping view. A footprint-filling box fails. |
 | G3 | Each element convincingly built: bevels, coping, opening depth, supports under every span, transitions, joints. Flag faceting, floating parts and unexplained details. Judge density and moving-part size against `model-buildings.md` § At 64 pixels. |
-| G4 | Parts and connections have visible purposes and credible endpoints; process flow reads where the brief asks. A visible moving liquid fails when the brief names no fluid simulation for it, or when it looks like a sliding pattern or a fixed shape (`blendtorio:model` § Rules). Water drawn on a belt or a belt structure is exempt. A pipe stub or flange baked into the body at a fluid connection fails (`model-connections.md`). |
+| G4 | Parts and connections have visible purposes and credible endpoints. When the brief calls for a visible load, follow one at game size from its source through pickup, contact, transfer and release. A visible moving liquid fails when the brief names no fluid simulation for it, or when it looks like a sliding pattern or a fixed shape (`blendtorio:model` § Rules). Water drawn on a belt or a belt structure is exempt. A pipe stub or flange baked into the body at a fluid connection fails (`model-connections.md`). |
 | G5 | Materials, seams and joints read at game size and match references and family. Wear has a visible cause; cracks or noise spread evenly are a defect. |
-| G6 | Motion communicates its action with convincing pivots, timing and loads, against the supplied vanilla poses or the named closest analogue. |
+| G6 | Motion communicates its action with convincing pivots, timing and loads, against the supplied vanilla poses or the named closest analogue. Flag unexplained changes in load size or arm reach and visible resets. |
 | G7 | Perspective, occupied mass, ground contact, light and shadow fit Factorio in every view. Scene metadata cannot establish it. On each grid the art reaches near the footprint's north and south edges; a form packet's and a preview's base grids draw the building at rest that the `footprint-fill` gate measures. The review has already failed a median bare strip at the north, a gap at the south and a stretched view past the gate's limits unless the owner accepted it, so judge what it cannot: a bare corner or courtyard that reads squat, or a south edge met only by a plate, a shaft stub or one narrow part. |
 | G8 | The images cover the brief's visual requirements, every shipping view and state, and the comparisons needed. |
 | G9 | Mass, gaps, part sizes, materials, palette, wear and light against named vanilla peer features. Justify differences by brief, scale or tier, never less surface detail than `peers.png` shows. |
@@ -126,7 +124,8 @@ The independent critic follows `blendtorio:critic`. A critique is separate from 
   `owner_approval_reason`, and `references`, one `{image, verdict, kept_elements,
   weakened_elements, lost_elements}` per design reference image of the request (`[]` for none;
   an `input failure` may omit some). Use only these fields. The binder checks reference verdicts.
-  Older records still read.
+  For `covers_by_eye`, return that field mapping each listed place to what you saw
+  in `pipe-covers.png`. Give bad joints tier 1.
 
 ## Native capture
 
@@ -139,6 +138,8 @@ The reviewer returns exactly `review_key`, `verdict`, `gates`, `blockers`. Each 
 `status` (PASS, FAIL or N/A), `evidence` and `observations`; each PASS or FAIL needs an observation
 with `image` (a supplied packet path), `region` (`[left, top, right, bottom]` pixels), `observed`
 and `comparison`. Forge checks the image and region exist, not that the observation is right.
+G4 needs a `pipe-covers.png` observation per `covers_by_eye` place to pass.
+Start `observed` with the key and colon, e.g. `W1: the arch fits the wall`.
 Only G4 and G6 may be N/A, with a brief-based reason. PASS needs no FAIL gate and no blockers;
 FAIL lists every blocker with `gate`, `evidence`, `observed` and `required`.
 

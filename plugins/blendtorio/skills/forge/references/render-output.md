@@ -1,20 +1,19 @@
 # Output, handoff and checks
 
-Read when: emitting or changing Lua graphics, choosing frames, crops or splits, pricing sprite
-memory, handing a build to a consumer, checking it in game, or selecting checks for a change.
+Read for Lua graphics, frames, crops, splits, sprite memory, handoff, in-game checks or tests.
 
 ## Graphics output
 
-`Animation` uses one view; `Animation4Way` one reusable view or the full north, east, south, west
-set; rotated fields use ordered yaw samples (`RotatedSpec`). The emitter rejects incomplete or
-unrepresentable mappings and never repeats, omits or reorders views. Optional passes are absent
-only where declared. Each tint pass is its own `working_visualisations` entry. Native pipe
-pictures and covers are consumer graphics unless a design authorizes rendered replacements.
+`Animation` takes one view, `Animation4Way` one reusable view or N/E/S/W, rotated fields
+ordered yaw samples (`RotatedSpec`). The emitter rejects incomplete or unrepresentable
+mappings and preserves view order and count. Declare missing optional passes. Give each
+tint its own `working_visualisations` entry. Keep native consumer pipes and covers unless
+the design authorizes rendered replacements.
 
-`lua.animation_block` emits `layers` in the order base, the mechanism, glow and smoke layers,
-then the shadow. Each layer states `width`, `height`, `frame_count`, `scale` and `shift`; an
-animated layer states `line_length` and `animation_speed`, and a one-frame layer beside it states
-`repeat_count` equal to the longest layer. More than one view emits the four-key form.
+`lua.animation_block` orders `layers` by base, mechanism, glow, smoke, shadow. Each has
+`width`, `height`, `frame_count`, `scale` and `shift`. Animated layers add `line_length` and
+`animation_speed`. Adjacent stills repeat via `repeat_count` to match the longest layer.
+Multiple views use four keys.
 
 ## Sheets
 
@@ -28,27 +27,30 @@ frames, then a lower `ppt`. `sheet.pack` refuses a pass whose sun stamp differs 
 
 ## Sprite memory
 
-The packed budget `forge run <build>` prints is what the Lua makes the engine load: each frame
-trimmed of transparent 4 px strips and padded to `ceil4(w + 2) x ceil4(h + 2)`, priced by
-`forge/calibration/sprite-budget-v1.json`. Past 8 MiB misses the target, past 16 MiB the hard
-limit, past 24 MiB the redesign limit; it is reported, not enforced. Read it after every pack
-that changes frames, passes or crops. Levers, in order, all declarations in the `EntitySpec`:
+`forge run <build>` estimates Lua sprite memory using `forge/calibration/sprite-budget-v1.json`.
+Trim transparent 4 px strips, then pad each frame to `ceil4(w + 2) x ceil4(h + 2)`.
+It reports target, hard and redesign thresholds (8, 16 and 24 MiB) without enforcing them.
+Above 16 MiB answer the printed checklist. Adjust `EntitySpec` in order.
 
-1. `pass_frames` holds an unchanging pass, usually the shadow, at one frame.
-2. `crop_passes` ships a sparse overlay at the union of its visible pixels.
-3. `split_passes` ships frame 0 held plus animated tiles over moving pixels, each replaying its
+1. Fewer frames, by the poses per turn in `technique/even-rotation-loop`.
+2. `pass_frames` holds an unchanging pass, usually the shadow, at one frame.
+3. `crop_passes` ships a sparse overlay at the union of its visible pixels.
+4. `split_passes` ships frame 0 held plus animated tiles over moving pixels, each replaying its
    unique frames with `frame_sequence`. A pass moving almost everywhere gains nothing.
    `forge run` refuses to render animated passes forecast at 1 MiB or more until the build states
    `split_passes`. State `()` only for such a pass, frames that are stages or variations and not a
    loop, or shipped art keeping its layers. Shadows and cropped passes are exempt; still hold or
-   split an animated shadow.
-4. Moving parts over a held body: `pass_frames=(("base", 1),)`, the parts in `mechanism` and
+   split an animated shadow. Split an animated glow too: its moving light keeps every frame.
+   For several mechanisms, or parts on different cycles, set `moving_groups`.
+5. Moving parts over a held body: `pass_frames=(("base", 1),)`, the parts in `mechanism` and
    `shadow` but not `base`, `mechanism_role="layer"`, crop and split on `mechanism`, and
    `carried_shadow=CarriedShadow()` for the shadow they cast on the body. Tag holdouts between a
    lit tint and the mechanism in `extend_source`, and sink a standing part's hidden face 5 mm.
-5. Shared layers between tiers with the same motion and outline: one build renders the full set,
+6. Shared layers between tiers with the same motion and outline: one build renders the full set,
    others only what differs, and every prototype names the same shared files.
-6. Fewer frames, after lowering the fastest repeated feature's speed.
+
+Views with the same source, `source_yaw_deg`, alignment, absent passes and frame size render and
+ship once; the wiring names the first view's files for each.
 
 Never draw a thin shadow at half resolution. Keep a glow at the body's density and reduce it with
 `crop_passes` or `split_passes`. When a layer split changes, compare memory from the `shipped`
@@ -57,7 +59,7 @@ the motion at the worst frame.
 
 The split marks a pixel moving above 12 levels (`STRONG`), or above 2 within 4 px of such a
 change; cuts disjoint tiles on an 8 px grid; dedupes frames within 4 levels; and overlaps a
-normal-blend tile by a 2 px band. Tune thresholds in `forge/split.py`. `wiring.lua` names only the
+normal-blend tile by a 2 px band. A cut must save more than `TILE_COST`. `wiring.lua` names only the
 static frame and tiles; an installer copies the files `wiring.lua` names. After splitting shipped
 art, search the consumer for code that indexes or cuts the body's layers: `layers[1]` is then the
 static frame alone. For a sheet made outside Forge run `forge diag split-sheet`.
@@ -114,7 +116,7 @@ The asset row covers final validation. Use the `blendtorio:model` iteration step
 | Vanilla peers and capture | `tests/test_vanilla_peers.py tests/test_runtime_game.py` |
 | Source loading, render setup, GPU queue | `tests/test_source_render_contract.py tests/test_source_render_metadata.py tests/test_run_variant_views.py tests/test_gpu_queue.py` |
 | Belts | `tests/test_belt.py tests/test_belt_sheet.py tests/test_belt_joins.py` |
-| Packing, splits, Lua layers, budget | `tests/test_split.py tests/test_carried_shadow.py tests/test_lua_layers.py tests/test_composite.py tests/test_budget.py tests/test_sprite_budget.py` |
+| Packing, splits, Lua layers, budget | `tests/test_split.py tests/test_split_sheet.py tests/test_motion.py tests/test_carried_shadow.py tests/test_lua_layers.py tests/test_composite.py tests/test_budget.py tests/test_sprite_budget.py` |
 | Body grade or compositor | `tests/test_grade_record.py tests/test_grade_compare.py` |
 | Tone measurement | `tests/test_tone_edge.py tests/test_tone_density.py tests/test_tone_rows.py tests/test_gate_tone_consumer.py` |
 | Sun, stamp or calibration | `tests/test_sun_stamp.py tests/test_rotated.py tests/test_calibrate.py`, then the calibration renders (`render-projection.md`) |
@@ -122,8 +124,8 @@ The asset row covers final validation. Use the `blendtorio:model` iteration step
 | Gate registry or scheduling | `tests/test_gate_cli.py tests/test_gate_profiles.py tests/test_gate_scheduling.py` |
 | Scene standard or rig | `tests/test_scene_standard.py tests/test_shadow_elevation.py`, then `forge scene check calib_tank` |
 | Glow presence or finish roles | `tests/test_glow_subject.py tests/test_finish_roles.py` |
-| Moving-part finish | `tests/test_finish.py tests/test_finish_certify.py tests/test_finish_acceptance.py` |
-| Connections | `tests/test_connections.py tests/test_connections_blender.py tests/test_heat_pipe.py` |
+| Moving-part finish | `tests/test_finish.py tests/test_finish_certify.py` |
+| Connections | `tests/test_connections.py tests/test_connections_blender.py tests/test_covers.py tests/test_heat_pipe.py` |
 | In-game tools | `tests/test_runtime_game.py tests/test_loop_shot.py tests/test_connection_shot.py tests/test_mod_load.py` |
 | Helper discovery | `tests/test_discovery_applicability.py` and a bounded `forge find` |
 

@@ -33,7 +33,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from forge import entities, paths  # noqa: E402
+from forge import entities, loop_gif, paths  # noqa: E402
 from forge import belt as beltmod  # noqa: E402
 
 # (direction, tile x east, tile y north). Each layout is a run that actually
@@ -229,19 +229,11 @@ def compose(bspec, outdir: Path, tiles, frame: int, shadow: bool = True):
     return board
 
 
-# Milliseconds per animation frame in the GIF.
-#
-# **Derived, not chosen, and it is 20 rather than 17 only because GIF says so.**
-# The cycle carries the art one full spatial period, which for this asset is
-# 0.5 tile (`periods_per_tile = 2`), and a basic yellow belt runs 0.03125 tiles
-# per tick at 60 ticks per second = 1.875 tiles/s. So the cycle is 0.267 s over
-# 16 frames = 16.7 ms each. GIF stores delays in hundredths of a second, so the
-# nearest legal value is 20 ms and the mock-up runs **20% slow**. Nothing to fix
-# -- it is the container -- but do not read a speed off the GIF.
-GIF_MS = 20
+# Keep the original 20 ms display interval for both formats.
+FRAME_MS = 20
 
 
-def _gif(bspec, outdir: Path, names: list[str], a) -> int:
+def _animate(bspec, outdir: Path, names: list[str], a) -> int:
     """The whole cycle, at shipped size, as one animated board.
 
     Shipped size and not 1:1: a mock-up answers "does the factory read", and
@@ -249,6 +241,11 @@ def _gif(bspec, outdir: Path, names: list[str], a) -> int:
     back up by an INTEGER factor with nearest neighbour, so it is legible on a
     screen without inventing a single pixel the asset does not ship.
     """
+    suffix = ".gif" if a.gif else Path(loop_gif.NAME).suffix
+    path = Path(a.out) if a.out else (
+        outdir / bspec.id / f"layout_{names[0] if len(names) == 1 else 'all'}{suffix}")
+    if path.suffix not in (".gif", ".webp") or (a.gif and path.suffix != ".gif"):
+        raise SystemExit("use .gif for --gif, or .webp or .gif for --animate")
     g = beltmod.geometry(bspec)
     pad = 18
     boards = []
@@ -273,19 +270,18 @@ def _gif(bspec, outdir: Path, names: list[str], a) -> int:
             y += p.height + pad
         boards.append(board.convert("RGB"))
 
-    # ONE palette for the whole loop. Quantising each frame on its own picks a
-    # slightly different 256 colours per frame, and the water -- which is most
-    # of what moves -- then shimmers between palettes rather than flowing.
-    pal = boards[0].quantize(colors=255, method=Image.MEDIANCUT)
-    frames = [b.quantize(palette=pal, dither=Image.FLOYDSTEINBERG)
-              for b in boards]
-    path = Path(a.out) if a.out else (
-        outdir / bspec.id / f"layout_{names[0] if len(names) == 1 else 'all'}.gif")
     path.parent.mkdir(parents=True, exist_ok=True)
-    frames[0].save(path, save_all=True, append_images=frames[1:],
-                   duration=GIF_MS, loop=0, optimize=False)
+    if path.suffix == ".gif":
+        # Preserve the original shared palette and dithering for legacy belt reviews.
+        pal = boards[0].quantize(colors=255, method=Image.MEDIANCUT)
+        frames = [b.quantize(palette=pal, dither=Image.FLOYDSTEINBERG)
+                  for b in boards]
+        frames[0].save(path, save_all=True, append_images=frames[1:],
+                       duration=FRAME_MS, loop=0, optimize=False)
+    else:
+        loop_gif.encode(boards, path, [FRAME_MS] * len(boards))
     print(f"[belt_layout] {', '.join(names)}, {bspec.frames} frames at "
-          f"{GIF_MS} ms, shipped size x{a.zoom} -> {path}")
+          f"{FRAME_MS} ms, shipped size x{a.zoom} -> {path}")
     return 0
 
 
@@ -299,11 +295,13 @@ def main() -> int:
                    help="drop the baked shadow, to tell a shadow artefact from "
                         "a geometry one")
     p.add_argument("--out", default=None)
-    p.add_argument("--gif", action="store_true",
+    animation = p.add_mutually_exclusive_group()
+    animation.add_argument("--gif", action="store_true", help="request a GIF for older viewers")
+    animation.add_argument("--animate", action="store_true",
                    help="animate every frame of the cycle instead of one still")
     p.add_argument("--zoom", type=int, default=1,
                    help="integer upscale of the shipped-size panel, nearest "
-                        "neighbour, so the GIF is legible without inventing "
+                        "neighbour, so the loop is legible without inventing "
                         "detail the sprite does not have")
     a = p.parse_args()
 
@@ -313,8 +311,8 @@ def main() -> int:
     outdir = paths.out_dir()
 
     names = sorted(LAYOUTS) if a.all else [a.layout]
-    if a.gif:
-        return _gif(bspec, outdir, names, a)
+    if a.gif or a.animate:
+        return _animate(bspec, outdir, names, a)
 
     panels = []
     for name in names:

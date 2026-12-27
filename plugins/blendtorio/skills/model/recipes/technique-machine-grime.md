@@ -2,9 +2,9 @@
 name: technique/machine-grime
 kind: technique
 status: canonical
-intents: machine grime, dirt and grime, dirty metal, grimy building, weathering, weather a building, rust runs, soot runs, streaks, drips, water stains, grime in corners, not dirty enough, cleaner than vanilla, worn metal, grime slides on moving parts, local coordinates, texture swim, wear hold, bake finish at rest
+intents: machine grime, dirt and grime, dirty metal, grimy building, weathering, weather a building, rust runs, soot runs, streaks, drips, water stains, grime in corners, not dirty enough, cleaner than vanilla, worn metal, grime slides on moving parts, moving version, bending parts, rest positions, local coordinates, bake finish at rest
 impl: forge/bl/mat.py
-last_verified: 2026-10-31 (against forge/bl/finish.py bake_world_reads and certify, forge/bl/materials/wear.py local_coordinates and localize, forge/finish.py frame_kind and attached_sampler, forge/bl/finish.py _check_samples and finish_groups, and forge/bl/mat.py worn_metal_group, weather_fields, grime_runs, grime_deposits, grime_ground and grime_check)
+last_verified: 2026-12-26 (against forge/bl/finish.py bake_world_reads and certify, forge/bl/materials/wear.py local_coordinates, localize, anchor_objects and hold_rest, forge/finish.py frame_kind, attached_sampler, bend_reads and exceptions, and forge/bl/mat.py worn_metal_group, weather_fields, grime_runs, grime_deposits, grime_ground and grime_check)
 summary: The shared grime layer every worn metal carries, as vanilla 2.0 machines do; on by default in FORGE_WornMetal and required by review.
 ---
 
@@ -70,57 +70,75 @@ runs' `from_top` mask, `grime_deposits` after any hot-part soot, and
 
 ## Moving parts
 
+**Anything that moves or bends uses the moving version of its material.** The review stops before
+it renders when a part does not.
+
+- Project library material: append its `|moving` twin with `forge library append
+  <project>-materials --material <class>.<variant> --moving`. The append refuses, with the
+  reason, a look that has no twin because it still reads the scene.
+- Engine finish group (`FORGE_WornMetal` and copies): give the part a material of its own, then
+  call `wear.localize(material)`. A library family's builder is found by its tag; pass `build=`
+  the builder of any other group.
+- Part that bends (shape keys, armature, lattice, or any deform modifier): also call
+  `wear.hold_rest([part])`. `anchor_objects` does it for the parts that are already animated to
+  bend, so call it after the animation. Convert a
+  curve to a mesh first. Apply Mirror and Array first, or each copy shows the pattern of the piece
+  it was copied from.
 - Join everything that moves together into one object, as the last step of the build. Keep
   pieces separate only when they move relative to each other. Select the pieces under one rig
   empty or bone, apply their modifiers, and join them with Blender's Join
   (`bpy.ops.object.join`). Crevice shadow then darkens the gaps between pieces, such as between a
-  rope's strands or where a rope meets a pan. Object-coordinate patterns shift slightly, because
-  they are measured from the joined object's origin.
-- Pin textures and grime on a moving object to that object. Its material never reads the scene:
-  not the world position, the world "up", the camera or other objects. For a project library
-  material, append its `|moving` twin with `forge library append <project>-materials --material
-  <class>.<variant> --moving`; the append refuses, with the reason, a look that has no twin
-  because it still reads the scene. For engine finish groups (`FORGE_WornMetal` and
-  copies), give the part a material of its own, then call `wear.localize(material)` to point it
-  at `<group> Local`, built by the same builder under `wear.local_coordinates()`. A library
-  family's builder is found by its tag; pass `build=` the builder of any other group.
-- A pinned look takes height and facing from the part's own frame. Its height is the rest-pose
-  height of a part built with no rotation or scale.
-- Crevice shadow and edge wear come from the object only. Ambient Occlusion and ray casts use
-  `only_local`, so they see only the object itself and get no shadow from another object. A Bevel
-  uses at least 64 samples, which costs render time.
+  rope's strands or where a rope meets a pan.
 - `Per Part` 0 goes on the materials of a turning assembly whose parts swap places over the loop.
   They then share one noise field and have no runs, so the loop closes. It does not stop a slide.
-- Bake at rest only when a part bends (shape keys or a deform) or must show a shadow from
-  something that moves differently. Run `finish.bake_world_reads` on the parts
-  `finish.moving_parts(..., direct=True)` returns, after the last pass that changes their meshes
-  or materials. Each part needs a mesh of its own. It bakes occlusion and ray casts at rest into
-  an atlas and sets world positions and facings to their rest values; noise, masks and mixing
-  stay live. It refuses some reads and prints why.
-- `finish-certified` is the normal check. It runs on the saved source without baking, in seconds.
-  It passes a moving part when every read its colour, roughness and metal take holds still on
-  the part, or is replaced by a fresh rest bake. A refused part prints its reasons (`REASONS` in
-  `forge/finish.py`).
-  - Reads that hold still: UV, generated or object coordinates; object coordinates of another
-    object that moves rigidly with the part (`attached_objects`); `only_local` occlusion about the
-    shading normal or an axis that turns with the part; an `only_local` ray cast along a direction
-    that turns with the part; a Bevel normal of at least 64 samples (`attached_sampler`); normals
-    carried into the part's frame.
-  - Reads that slide: a world position or facing, coordinates of an object left behind, scene
-    occlusion or rays, local occlusion or a local ray along a fixed world direction, and a Bevel
-    under 64 samples.
+- Bake at rest only when a rigid part must show a shadow from something that moves differently.
+  Run `finish.bake_world_reads` on the parts `finish.moving_parts(..., direct=True)` returns,
+  after the last pass that changes their meshes or materials. Each part needs a mesh of its own.
+  A part that bends cannot be baked.
 
-The slow swim and wear checks are under VERIFY. Use them only to settle a doubt or for an owner
-decision.
+What the moving version changes: height and facing come from the part's own frame, where height is
+the rest-pose height of a part built with no rotation or scale. Crevice shadow and edge wear come
+from the object only, so it gets no shadow from another object. A Bevel uses at least 64 samples,
+which costs render time. A part whose scale changes is refused, because shadow and wear distances
+do not scale with it; name it in `FINISH_ALLOW` if it looks right. On a part that bends the pattern stays on the surface, while crevice
+shadow, edge wear and facing follow the bent shape.
+
+`finish-certified` checks all this on the saved source without baking, in seconds for most models
+and a few minutes for the largest. `forge review`
+runs it before the render and stops on a refusal, and a full preview lists the same parts as
+findings. A refused part prints its reasons (`REASONS` in `forge/finish.py`) and the fix.
+
+- Reads that hold still: UV or generated coordinates; object coordinates on a rigid part, and rest
+  positions on one that bends; object coordinates of another object that moves rigidly with the
+  part; `only_local` occlusion about the shading normal or an axis that turns with the part; an
+  `only_local` ray cast along a direction that turns with the part; a Bevel normal of at least 64
+  samples; normals carried into the part's frame.
+- Reads that slide: a world position or facing, coordinates of an object left behind, scene
+  occlusion or rays, local occlusion or a local ray along a fixed world direction, and a Bevel
+  under 64 samples.
+
+Some looks must stay behind while the part moves, such as flowing liquid or the wet line on a
+wheel in water. Name the part in the build's adapter with the reason:
+
+```python
+FINISH_ALLOW = (
+    ("Soup", ("deforms", "topology"), "the liquid flows, so its pattern must not ride the mesh"),
+    ("WheelPaddle*", "not-baked", "the wet line stays at the water while the wheel turns"),
+)
+```
+
+Each entry is a part name pattern, the reason kinds it allows and one line of why. An entry that
+matches no refused part fails the check, so delete it when the part is fixed. The review lists
+every allowed part for the owner. Never use an entry to get past a part that should use the moving
+version.
 
 REUSABLE IMPL
 : `forge/bl/mat.py`: `worn_metal_group`, `worn_metal`, `GRIME_VERDIGRIS`,
   `GRIME_LEAD`, `weather_fields`, `grime_runs`, `grime_deposits`,
   `grime_ground` and `grime_check`.
-: `forge/bl/finish.py`: `bake_world_reads`, `certify`, `texture_swim` and
-  `wear_hold`, with their limits in `forge/finish.py`.
-: `forge/bl/materials/wear.py`: `local_coordinates`, `local_twin` and
-  `localize`.
+: `forge/bl/finish.py`: `bake_world_reads` and `certify`.
+: `forge/bl/materials/wear.py`: `localize`, `hold_rest`, `local_twin`
+  and `local_coordinates`.
 
 LOCAL EXEMPLAR
 : A contact chamber's weathering pass (`weather_group`) is
@@ -146,14 +164,6 @@ VERIFY
   size is lost to antialiasing, and runs on fewer than about a tenth of the
   pixels do not read. A lit debug mask is not linear in its value, so
   threshold it before judging coverage (`cc_weather.weather_group('runs>0.5')`).
-: Run `forge verify <build> --profile expert --set model` on moving parts only to settle a doubt
-  or for an owner decision. It runs `finish-swim` and `finish-wear`, which bake each moving part
-  at frames across the loop and compare each texel with rest, in 0 to 255 levels. A part that
-  reads a 64-sample Bevel is baked at 128 samples instead of 16. `finish-swim` fails a part past
-  0.4 mean or 8 at the 99th percentile, and `finish-wear` past 1.5 mean or 24. Passing results
-  from both let `forge review --accept-expert` record an owner decision that clears a refusal.
-  `--wear-picked` measures only the two frames with the most motion. It is a quick screen and
-  cannot support `--accept-expert`.
 
 PROMOTE
 : Already `canonical`. Move a technique here when a second build composes the

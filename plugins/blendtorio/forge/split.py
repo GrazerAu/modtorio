@@ -12,7 +12,8 @@ loads a `frame_sequence` frame once however often it is referenced (2.1.23
           unique frames, drawn over the static layer. A frame within `DEDUPE`
           levels of a kept one, as the engine draws them, replays the kept one.
           `tile_rects` cuts the tiles so that parts moving at different times
-          land in different tiles.
+          land in different tiles. A build that names its moving groups gets one
+          tile per group instead, which no cut runs through (`grouped`).
 
 A pixel moves when any frame differs from frame 0 by more than `strong` in any
 channel, or by more than `floor` within `near` pixels of such a change. A faint
@@ -34,11 +35,16 @@ import numpy as np
 STRONG, FLOOR, NEAR = 12, 2, 4      # channel levels and pixels, as above
 BAND = 2                            # normal-blend overlap in pixels
 GRID = 8                            # tile grid; every tile edge is a multiple
-TILE_COST = 32 * 32 * 64            # pixel-frames one extra layer is worth
+# Pixel-frames one extra layer is worth, about 0.4 MiB of colour. The engine draws every layer on
+# every frame, so a cut that saves less keeps its parts in one tile.
+TILE_COST = 64 * 64 * 64
 MAX_TILES = 32
 # A tile replays a kept frame for any frame within this many levels of it in every channel,
 # compared as the engine draws them: premultiplied for a normal-blend pass.
 DEDUPE = 4
+# Light an additive pass never lifts past this many levels on any frame is dropped. It cannot be
+# seen, and it spreads round a glow over many times the glow's own area.
+UNSEEN = 1
 
 
 def dilate(mask: np.ndarray, steps: int) -> np.ndarray:
@@ -227,31 +233,109 @@ def _premultiplied(px: np.ndarray) -> np.ndarray:
     return np.concatenate([px[..., :3] * px[..., 3:4] / 255, px[..., 3:4]], axis=-1)
 
 
+def grouped(core: np.ndarray, groups, *, band: int, grid: int = GRID):
+    """`(one mask per group, the moving pixels outside every box)`.
+
+    Each `grid` cell belongs to the first group whose box touches it, so groups never overlap and
+    a box edge never leaves a sliver. A mask is the group's moving pixels plus the `band` of still
+    pixels round them, never another layer's movement, which a short cycle would replay out of
+    step. An earlier group keeps a shared still pixel, since two layers of one translucent pixel
+    would darken it.
+    """
+    h, w = core.shape
+    owner = np.full((h, w), -1)
+    for i, (_, (x0, y0, x1, y1), _) in reversed(list(enumerate(groups))):
+        owner[max(0, y0 // grid * grid):max(0, -(-y1 // grid) * grid),
+              max(0, x0 // grid * grid):max(0, -(-x1 // grid) * grid)] = i
+    masks, drawn = [], np.zeros((h, w), bool)
+    for i in range(len(groups)):
+        mask = dilate(core & (owner == i), band) & ((owner == i) | ((owner < 0) & ~core)) & ~drawn
+        drawn |= mask
+        masks.append(mask)
+    return masks, core & (owner < 0)
+
+
+def cycle_errors(seen: np.ndarray, mask: np.ndarray, strong: int = STRONG) -> dict[int, dict]:
+    """For each shorter cycle that divides the loop, the pixels over `strong` levels and the
+    largest change on the worst frame when the group replays its first pictures."""
+    n = len(seen)
+    px = seen[:, mask]
+    found = {}
+    for cycle in (c for c in range(2, n) if n % c == 0):
+        change = np.abs(px - px[np.arange(n) % cycle]).max(axis=2)
+        found[cycle] = {"pixels": int((change > strong).sum(axis=1).max()),
+                        "peak": int(change.max(initial=0))}
+    return found
+
+
 def split(frames: list[np.ndarray] | np.ndarray, *, additive: bool,
-          strong: int = STRONG, floor: int = FLOOR, near: int = NEAR) -> dict:
-    """The static frame, the tiles and the reconstruction error of one pass."""
+          strong: int = STRONG, floor: int = FLOOR, near: int = NEAR,
+          groups=(), rest: str = "cut") -> dict:
+    """The static frame, the tiles and the reconstruction error of one pass.
+
+    `groups` is `(name, (x0, y0, x1, y1) in pixels, cycle or None)` rows, each shipped as one
+    tile. A group with a `cycle` stores that many pictures and replays them. `rest` says what the
+    moving pixels outside every box do: `cut` tiles them as an ungrouped pass is, `hold` keeps
+    them at frame 0.
+    """
     frames = np.asarray(frames)
+    if rest not in ("cut", "hold"):
+        raise ValueError(f"rest is 'cut' or 'hold', not {rest!r}")
+    for name, _, cycle in groups:
+        if cycle is not None and (cycle < 2 or len(frames) % cycle):
+            raise ValueError(f"group {name!r}: a cycle of {cycle} does not divide "
+                             f"{len(frames)} frames")
+    if additive:
+        light = frames[..., :3].max(axis=3).astype(np.float32) * frames[..., 3] / 255
+        frames = np.where((light.max(axis=0) > UNSEEN)[None, ..., None], frames, 0).astype(np.uint8)
     n, h, w, _ = frames.shape
     # Even dimensions keep every tile edge on a whole screen pixel at scale 0.5.
     H, W = h + h % 2, w + w % 2
     if (H, W) != (h, w):
         frames = np.pad(frames, ((0, 0), (0, H - h), (0, W - w), (0, 0)))
     core, delta = moving_mask(frames, strong=strong, floor=floor, near=near)
-    own = core if additive else dilate(core, BAND)
+    band = 0 if additive else BAND
+    tiles, seen = [], _comparable(frames, additive)
+
+    def add(own, rect, cycle=None, extra={}):
+        x0, y0, x1, y1 = rect
+        mask = own[y0:y1, x0:x1]
+        crops = np.where(mask[None, ..., None], frames[:, y0:y1, x0:x1], 0)
+        drawn = np.where(mask[None, ..., None], seen[:, y0:y1, x0:x1], 0)
+        keep, sequence = _unique(drawn[:cycle], DEDUPE)
+        tiles.append({"rect": rect, "frames": [crops[k] for k in keep],
+                      "sequence": sequence * (n // (cycle or n)), **extra})
+
+    masks, outside = grouped(core, groups, band=band)
+    loose = dilate(outside, band)
+    for mask in masks:
+        loose &= ~mask
+    if rest == "hold":
+        loose[:] = False
+    if loose.any():
+        for x0, y0, x1, y1 in tile_rects(loose, cell_distances(seen, loose)):
+            add(loose, (x0, y0, min(x1, W), min(y1, H)))
+    for (name, _, cycle), mask in zip(groups, masks):
+        if not mask.any():
+            continue
+        ys, xs = np.nonzero(mask)
+        rect = (int(xs.min()) // 2 * 2, int(ys.min()) // 2 * 2,
+                (int(xs.max()) + 2) // 2 * 2, (int(ys.max()) + 2) // 2 * 2)
+        add(mask, rect, cycle, {"name": name, "cycle": cycle or n,
+                                "errors": cycle_errors(seen, mask, strong)})
+    own = np.logical_or.reduce([loose, *masks])
     static = frames[0].copy()
-    cleared = core if additive else core | (own & (static[..., 3] < 255))
+    cleared = core & own
+    if not additive:
+        cleared |= own & (static[..., 3] < 255)
+        if groups:
+            # Movement that carries on past a layer's edge leaves no still pixels for the band, so
+            # the held frame shows through there in place of a gap.
+            edge = np.zeros_like(core)
+            for mask in (*masks, loose):
+                edge |= mask & dilate(core & ~mask, BAND)
+            cleared &= ~(edge & (frames[..., 3] == 255).all(axis=0))
     static[cleared] = 0
-    tiles = []
-    seen = _comparable(frames, additive)
-    for x0, y0, x1, y1 in tile_rects(own, cell_distances(seen, own)):
-        x1, y1 = min(x1, W), min(y1, H)
-        crops = frames[:, y0:y1, x0:x1].copy()
-        crops[:, ~own[y0:y1, x0:x1]] = 0
-        drawn = seen[:, y0:y1, x0:x1].copy()
-        drawn[:, ~own[y0:y1, x0:x1]] = 0
-        keep, sequence = _unique(drawn, DEDUPE)
-        tiles.append({"rect": (x0, y0, x1, y1), "frames": [crops[k] for k in keep],
-                      "sequence": sequence})
     # An overlay whose every drawn pixel moves, such as steam, holds nothing, so it ships no
     # static layer: the engine would draw nothing from it.
     drawn = static.any(axis=2) if additive else static[..., 3] > 0
@@ -273,7 +357,10 @@ def split(frames: list[np.ndarray] | np.ndarray, *, additive: bool,
             diff = np.abs(_premultiplied(recon) - _premultiplied(frames[k]))
         np.maximum(error, diff.max(axis=2), out=error)
     shipped = (0 if static is None else H * W) + sum(_area(t["rect"]) * len(t["frames"]) for t in tiles)
+    held = core & ~own
     return {
+        "held": held,
+        "empty": [name for (name, _, _), mask in zip(groups, masks) if not mask.any()],
         "size": (W, H),
         "static": static,
         "tiles": tiles,
@@ -281,6 +368,8 @@ def split(frames: list[np.ndarray] | np.ndarray, *, additive: bool,
             "moving_share": round(float(core.mean()), 4),
             "held_share": round(float(((delta > floor) & ~core).mean()), 4),
             "held_max": int(delta[~core].max()) if (~core).any() else 0,
+            "held_moving": {"pixels": int((held & (delta > strong)).sum()),
+                            "peak": int(delta[held].max(initial=0))},
             "error_max": round(float(error.max()), 2),
             "error_over_floor_share": round(float((error > floor + 0.5).mean()), 5),
             "pixel_frames": int(shipped),

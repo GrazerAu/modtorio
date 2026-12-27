@@ -13,9 +13,10 @@ sys.path.insert(0, str(ROOT))
 
 from forge import entities, paths  # noqa: E402
 from forge.budget import (  # noqa: E402
-    absent as _absent, cropped_estimate, estimate, inspect_sheet, load_calibration,
+    absent as _absent, cropped_estimate, estimate, inspect_sheet, load_calibration, notice,
     read_sheet_metadata as _sheet_metadata, shipped,
 )
+from forge.contract import drawn_views  # noqa: E402
 from forge.sheet import filename_for  # noqa: E402
 from forge.views import output_names  # noqa: E402
 
@@ -50,8 +51,9 @@ def main() -> int:
                     continue
                 sheets[key] = inspect_sheet(path, spec, pass_name)
         result["sheets"] = sheets
+        drawn = {name or "" for name in drawn_views(spec)}
         result["alpha_cropped_estimate"] = cropped_estimate(
-            spec, sheets, calibration
+            spec, {k: v for k, v in sheets.items() if k.rpartition("/")[0] in drawn}, calibration
         )
         # The packed sheets decide; the full-canvas forecast's warnings stay in the record.
         verdict = shipped(spec, read, calibration, result, root)
@@ -67,7 +69,8 @@ def main() -> int:
     else:
         label = "PROVISIONAL" if result["status"] == "provisional" else "ENFORCED"
         print(f"[budget] {label}: {spec.id} {result['estimated_mib']:.2f} MiB HQ "
-              f"estimate; {result['decoded_mib']:.2f} MiB decoded RGBA")
+              f"estimate; {result['decoded_mib']:.2f} MiB decoded RGBA; "
+              f"{result['renders']} images to render")
         for row in result["passes"]:
             print(f"[budget] {row['name']}: {row['frames']} frame(s) x "
                   f"{row['directions']} direction(s), "
@@ -97,6 +100,8 @@ def main() -> int:
             print(f"[budget] WARN: {message}")
         for message in result["errors"]:
             print(f"[budget] ERROR: {message}")
+        if text := notice(a.build, result.get("shipped")):
+            print(text)
     return 2 if result["errors"] else 0
 
 

@@ -31,8 +31,18 @@ DO NOT APPLY
 2. Key the turn with `bm.spin_driver(ob, turns=steps / symmetry, frames=n, axis=...)`. It keys
    frame 0 and frame n, so the end key is one frame past the loop, and sets both keys linear.
    Render frames 0 to n - 1.
-3. In the prototype, choose `animation_speed` so that each frame shows for a whole number of
-   ticks. A crafting machine draws `animation_speed` times `animation_progress` (default 0.5)
+3. Set the poses per turn from game ticks, before rendering. First set how many ticks one turn
+   takes: a machine on a line shaft matches the shaft, 64. Then hold each pose for a whole number
+   of ticks, 2 for fast machinery, 3 or 4 for slow or small movement. The poses are the turn's
+   ticks divided by the ticks per pose: 64 ticks at 2 gives 32.
+4. Check the count two ways. Teeth, spokes or arms must move less than half their spacing per
+   pose, or they seem to stand still or run backward; change the tooth count before adding poses.
+   Then compare half as many poses side by side at game zoom, and keep the lower count unless the
+   difference shows.
+5. A slow part, such as a gauge that takes three turns, sets how many turns the loop holds, not
+   the poses per turn. A master with more frames than the output keeps `source_frame_range` on the
+   whole loop and lowers `frames`; Forge samples between source frames, so every step stays equal.
+6. In the prototype, `animation_speed` follows from the ticks per pose. A crafting machine draws `animation_speed` times `animation_progress` (default 0.5)
    times its crafting speed frames a tick
    ([loop length](../../forge/references/model-mechanisms.md#loop-length)); other entity types
    draw `animation_speed` frames a tick. That rate must be 1 divided by a whole number.
@@ -60,7 +70,7 @@ VERIFY
   turn between them is a whole number of symmetry steps.
 : `scripts/loop_seam.py` finds no change between frame 0 and the frame after the last.
 : On the rendered sheet and in game, the change between consecutive frames is the same on every
-  frame. `scripts/ingame/loop_shot.py` measures a crafting machine's loop in game.
+  frame. Time a full cycle at the machine's base speed.
 
 PROMOTE
 : `candidate`. Propose `canonical` when a second build keys its turn this way and passes the

@@ -169,7 +169,7 @@ def run_blender(op: str, job: dict, *, log: Path | None = None,
         argv = [blender(), "-b", "--python-exit-code", "1", "--python-expr",
                 BOOT.format(root=str(ROOT)), "--", op, str(job_path), str(result_path)]
         try:
-            done = workers.run(argv, stage="convert", cwd=ROOT, capture_output=True, text=True,
+            done = workers.run(argv, stage="convert-render" if op == "render" else "convert", cwd=ROOT, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=timeout)
         except workers.AdmissionTimeout:
             raise

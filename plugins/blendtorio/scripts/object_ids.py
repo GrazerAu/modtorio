@@ -69,7 +69,7 @@ def main() -> None:
         # Raw only once the pass has checked the scene's surfaces against its own view.
         view = sc.view_settings
         view.view_transform, view.look, view.exposure, view.gamma = "Raw", "None", 0.0, 1.0
-        sc.frame_set(record["source_frame"])
+        sc.frame_set(int(record["source_frame"]), subframe=record["source_frame"] % 1)
         bpy.ops.render.render(write_still=True)
     (args.out / "ids.json").write_text(json.dumps({**record, "ids": names}, indent=0), encoding="utf-8")
     print("OBJECT_IDS", len(names))

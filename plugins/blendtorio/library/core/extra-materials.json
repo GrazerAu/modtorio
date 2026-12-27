@@ -1,0 +1,540 @@
+{
+  "classes": {
+    "concrete": {
+      "variants": {
+        "cast": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "masonry",
+            "base": [0.1776, 0.1554, 0.1258],
+            "pale": [0.3108, 0.2886, 0.2442],
+            "cavity_color": [0.051, 0.041, 0.034],
+            "cell_scale": 8,
+            "variation": 0.29,
+            "block_variation": 0.065,
+            "relief": 0.21,
+            "grit": 0.34,
+            "cavity": 0.36,
+            "edge_wear": 0.12
+          }
+        },
+        "reinforced": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "masonry",
+            "base": [0.135, 0.144, 0.14],
+            "pale": [0.27, 0.265, 0.24],
+            "cavity_color": [0.051, 0.041, 0.034],
+            "cell_scale": 12,
+            "variation": 0.29,
+            "block_variation": 0.065,
+            "relief": 0.36,
+            "grit": 0.48,
+            "cavity": 0.51,
+            "edge_wear": 0.23
+          }
+        },
+        "weathered": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "masonry",
+            "base": [0.146, 0.119, 0.083],
+            "pale": [0.41, 0.37, 0.26],
+            "cavity_color": [0.051, 0.041, 0.034],
+            "cell_scale": 4,
+            "variation": 0.29,
+            "block_variation": 0.065,
+            "relief": 0.72,
+            "grit": 0.95,
+            "cavity": 0.77,
+            "edge_wear": 0.54
+          }
+        }
+      },
+      "default": "cast"
+    },
+    "ceramic": {
+      "variants": {
+        "clay": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "ceramic",
+            "body": [0.28, 0.088, 0.038],
+            "rim": [0.47, 0.208, 0.086],
+            "raw": [0.33, 0.129, 0.041],
+            "dark": [0.134, 0.04, 0.021],
+            "craze": 0.16,
+            "chip": 0.41,
+            "grit": 0.004,
+            "form": 0.026,
+            "roughness_min": 0.74,
+            "roughness_max": 0.95,
+            "specular": 0.11
+          }
+        },
+        "fired": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "ceramic",
+            "body": [0.2156, 0.1822, 0.1333],
+            "rim": [0.286, 0.2482, 0.1993],
+            "raw": [0.1144, 0.0691, 0.0409],
+            "dark": [0.1452, 0.11, 0.0792],
+            "craze": 0.21,
+            "chip": 0.23,
+            "grit": 0.002,
+            "form": 0.018,
+            "roughness_min": 0.6,
+            "roughness_max": 0.86,
+            "specular": 0.17
+          }
+        },
+        "porcelain": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "ceramic",
+            "body": [0.26, 0.248, 0.212],
+            "rim": [0.324, 0.318, 0.2816],
+            "raw": [0.164, 0.128, 0.096],
+            "dark": [0.172, 0.176, 0.1608],
+            "craze": 0.14,
+            "chip": 0.07,
+            "grit": 0.00015,
+            "form": 0.003,
+            "roughness_min": 0.105,
+            "roughness_max": 0.24,
+            "specular": 0.49
+          }
+        },
+        "stoneware": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "ceramic",
+            "body": [0.047, 0.025, 0.016],
+            "rim": [0.115, 0.058, 0.03],
+            "raw": [0.23, 0.13, 0.054],
+            "dark": [0.018, 0.01, 0.008],
+            "craze": 0.45,
+            "chip": 0.23,
+            "grit": 0.0006,
+            "form": 0.008,
+            "roughness_min": 0.14,
+            "roughness_max": 0.3,
+            "specular": 0.5
+          }
+        },
+        "refractory": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "ceramic",
+            "body": [0.2654, 0.1722, 0.0924],
+            "rim": [0.4187, 0.3089, 0.1635],
+            "raw": [0.2212, 0.1067, 0.0545],
+            "dark": [0.0909, 0.0529, 0.0261],
+            "craze": 0.63,
+            "chip": 0.66,
+            "grit": 0.013,
+            "form": 0.045,
+            "roughness_min": 0.8,
+            "roughness_max": 0.99,
+            "specular": 0.08
+          }
+        }
+      },
+      "default": "clay"
+    },
+    "zinc": {
+      "variants": {
+        "bare": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "metal",
+            "bare": [0.2765, 0.3792, 0.4582],
+            "edge": [0.4582, 0.5451, 0.5925],
+            "roughness": 0.48,
+            "tarnish_color": [0.29, 0.335, 0.35],
+            "tarnish_dark_color": [0.129, 0.17, 0.19],
+            "tarnish": 0.74,
+            "heat_color": [0.15, 0.114, 0.087],
+            "runs": "none",
+            "patina": 0,
+            "dirt": 0.3,
+            "dust": 0.12,
+            "drip": 0.07,
+            "tarnish_metallic": 0
+          }
+        }
+      },
+      "default": "bare"
+    },
+    "steel": {
+      "variants": {
+        "galvanised": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "metal",
+            "bare": [0.3078, 0.3443, 0.3888],
+            "edge": [0.4212, 0.4325, 0.4293],
+            "roughness": 0.41,
+            "tarnish_color": [0.17, 0.193, 0.202],
+            "tarnish_dark_color": [0.09, 0.117, 0.135],
+            "tarnish": 0.36,
+            "heat_color": [0.21, 0.14, 0.091],
+            "runs": "none",
+            "patina": 0,
+            "dirt": 0.3,
+            "dust": 0.12,
+            "drip": 0.07,
+            "spangle": 11
+          }
+        },
+        "stainless": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "metal",
+            "bare": [0.3528, 0.3694, 0.3859],
+            "edge": [0.4752, 0.4896, 0.5184],
+            "roughness": 0.22,
+            "tarnish_color": [0.24, 0.254, 0.275],
+            "tarnish_dark_color": [0.12, 0.13, 0.145],
+            "tarnish": 0.145,
+            "heat_color": [0.152, 0.093, 0.05],
+            "runs": "none",
+            "patina": 0,
+            "dirt": 0.3,
+            "dust": 0.12,
+            "drip": 0.07,
+            "tarnish_roughness": 0.35
+          }
+        },
+        "spring": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "metal",
+            "bare": [0.073, 0.081, 0.097],
+            "edge": [0.223, 0.229, 0.233],
+            "roughness": 0.36,
+            "tarnish_color": [0.038, 0.042, 0.052],
+            "tarnish_dark_color": [0.016, 0.018, 0.025],
+            "tarnish": 0.46,
+            "heat_color": [0.068, 0.049, 0.033],
+            "runs": "none",
+            "patina": 0,
+            "dirt": 0.3,
+            "dust": 0.12,
+            "drip": 0.07,
+            "oil": 0.58,
+            "edge_polish": 0.93
+          }
+        },
+        "heat_tinted": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "metal",
+            "bare": [0.312, 0.175, 0.071],
+            "edge": [0.415, 0.38, 0.304],
+            "roughness": 0.35,
+            "tarnish_color": [0.14, 0.074, 0.16],
+            "tarnish_dark_color": [0.035, 0.051, 0.11],
+            "tarnish": 1.01,
+            "heat_color": [0.04, 0.08, 0.177],
+            "runs": "none",
+            "patina": 0,
+            "dirt": 0.3,
+            "dust": 0.12,
+            "drip": 0.07,
+            "heat": 1.65,
+            "tarnish_roughness": 0.41
+          }
+        }
+      }
+    },
+    "glass": {
+      "variants": {
+        "clear": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "glass",
+            "opaque": 0.045,
+            "tint": [0.914, 0.967, 0.95],
+            "roughness": 0.045,
+            "ior": 1.51,
+            "smudge": 0.15
+          }
+        },
+        "lead": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "glass",
+            "opaque": 0.11,
+            "tint": [0.625, 0.734, 0.524],
+            "roughness": 0.08,
+            "ior": 1.76,
+            "smudge": 0.18
+          }
+        },
+        "optical": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "glass",
+            "opaque": 0.025,
+            "tint": [0.891, 0.953, 0.995],
+            "roughness": 0.017,
+            "ior": 1.54,
+            "smudge": 0.038
+          }
+        },
+        "vacuum": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "glass",
+            "opaque": 0.075,
+            "tint": [0.803, 0.694, 0.518],
+            "roughness": 0.052,
+            "ior": 1.47,
+            "smudge": 0.1
+          }
+        }
+      }
+    },
+    "insulation": {
+      "variants": {
+        "lagging": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "fibre",
+            "base": [0.2338, 0.1892, 0.1293],
+            "lay": 13,
+            "fuzz": 0.59,
+            "roughness": 0.92,
+            "weave": 8
+          }
+        },
+        "mineral": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "fibre",
+            "base": [0.217, 0.184, 0.082],
+            "lay": 9,
+            "fuzz": 1.28,
+            "roughness": 0.96,
+            "fibre": 0.21
+          }
+        },
+        "ceramic": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "fibre",
+            "base": [0.2419, 0.23, 0.1911],
+            "lay": 15,
+            "fuzz": 0.71,
+            "roughness": 0.87,
+            "fibre": 0.42
+          }
+        }
+      },
+      "default": "lagging"
+    },
+    "fibre": {
+      "variants": {
+        "rope": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "fibre",
+            "base": [0.212, 0.118, 0.046],
+            "lay": 12,
+            "fuzz": 0.84,
+            "roughness": 0.91
+          }
+        },
+        "canvas": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "fibre",
+            "base": [0.212, 0.163, 0.091],
+            "lay": 16,
+            "fuzz": 0.46,
+            "roughness": 0.86,
+            "weave": 14
+          }
+        },
+        "gasket": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "fibre",
+            "base": [0.092, 0.058, 0.044],
+            "lay": 15,
+            "fuzz": 0.22,
+            "roughness": 0.68,
+            "variation": 0.05
+          }
+        }
+      },
+      "default": "rope"
+    },
+    "polymer": {
+      "variants": {
+        "ptfe": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "solid",
+            "base": [0.2638, 0.2692, 0.2554],
+            "shade": [0.1781, 0.1856, 0.1756],
+            "roughness": 0.42,
+            "relief": 0.001,
+            "specular": 0.24
+          }
+        },
+        "rubber": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "solid",
+            "base": [0.022, 0.02, 0.017],
+            "shade": [0.006, 0.005, 0.005],
+            "roughness": 0.73,
+            "relief": 0.007,
+            "specular": 0.12
+          }
+        },
+        "bakelite": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "solid",
+            "base": [0.091, 0.026, 0.009],
+            "shade": [0.019, 0.009, 0.006],
+            "roughness": 0.25,
+            "relief": 0.002,
+            "specular": 0.41,
+            "coat": 0.32
+          }
+        }
+      },
+      "default": "ptfe"
+    },
+    "carbon": {
+      "variants": {
+        "charcoal": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "solid",
+            "base": [0.037, 0.032, 0.026],
+            "shade": [0.004, 0.003, 0.003],
+            "roughness": 0.97,
+            "relief": 0.065,
+            "specular": 0.07,
+            "fracture": 6
+          }
+        },
+        "graphite": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "solid",
+            "base": [0.085, 0.093, 0.11],
+            "shade": [0.024, 0.026, 0.032],
+            "roughness": 0.42,
+            "relief": 0.009,
+            "specular": 0.31,
+            "anisotropy": 0.61
+          }
+        }
+      },
+      "default": "charcoal"
+    },
+    "paint": {
+      "variants": {
+        "safety_yellow": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "paint",
+            "coat": [0.3926, 0.2206, 0.0084],
+            "roughness": 0.42,
+            "dark": [0.2512, 0.1412, 0.0054],
+            "reach": 0.016,
+            "stretch": 3.7,
+            "fray_scale": 12.0,
+            "fray": 0.29,
+            "flake_scale": 7.5,
+            "flake_lo": 0.71,
+            "flake_hi": 0.81,
+            "flake_amount": 0.31,
+            "spared": 0.81,
+            "worn": 0.3,
+            "soft": 0.09
+          }
+        },
+        "industrial_cream": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "paint",
+            "coat": [0.267, 0.2209, 0.1485],
+            "roughness": 0.42,
+            "dark": [0.1709, 0.1414, 0.0951],
+            "reach": 0.016,
+            "stretch": 3.7,
+            "fray_scale": 12.0,
+            "fray": 0.29,
+            "flake_scale": 7.5,
+            "flake_lo": 0.71,
+            "flake_hi": 0.81,
+            "flake_amount": 0.31,
+            "spared": 0.81,
+            "worn": 0.3,
+            "soft": 0.09
+          }
+        },
+        "warning_red": {
+          "method": "extra",
+          "palette": "",
+          "args": {
+            "family": "paint",
+            "coat": [0.3466, 0.035, 0.0144],
+            "roughness": 0.42,
+            "dark": [0.2218, 0.0224, 0.0092],
+            "reach": 0.016,
+            "stretch": 3.7,
+            "fray_scale": 12.0,
+            "fray": 0.29,
+            "flake_scale": 7.5,
+            "flake_lo": 0.71,
+            "flake_hi": 0.81,
+            "flake_amount": 0.31,
+            "spared": 0.81,
+            "worn": 0.3,
+            "soft": 0.09
+          }
+        }
+      },
+      "default": "safety_yellow"
+    }
+  }
+}

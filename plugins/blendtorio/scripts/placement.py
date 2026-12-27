@@ -12,7 +12,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from forge import entities, paths  # noqa: E402
+from forge import entities, loop_gif, paths  # noqa: E402
 from forge.composite import _frame_with_origin, on_game_grid, outline_footprint  # noqa: E402
 from forge.contract import yaw_for  # noqa: E402
 from forge.views import effective_footprint, output_names  # noqa: E402
@@ -43,13 +43,11 @@ def main() -> int:
     placement.save(dest / "placement.png")
     print(f"[placement] -> {dest / 'placement.png'}")
     if args.loop and spec.max_frames > 1:
-        frames = [placed(spec, out, i).convert("RGB").quantize(colors=192)
-                  for i in range(spec.max_frames)]
-        ms = round(1000.0 / (60.0 * spec.animation_speed))
-        frames[0].save(dest / "loop.gif", save_all=True,
-                       append_images=frames[1:], duration=ms, loop=0,
-                       disposal=1, optimize=True)
-        print(f"[placement] -> {dest / 'loop.gif'}")
+        frames = [placed(spec, out, i).convert("RGB") for i in range(spec.max_frames)]
+        target = dest / loop_gif.NAME
+        delays = loop_gif.delays_ms(spec, len(frames), gif=target.suffix == ".gif")
+        loop_gif.encode(frames, target, delays)
+        print(f"[placement] -> {target}")
     return 0
 
 
