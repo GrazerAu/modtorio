@@ -10,16 +10,17 @@ pictures alone. Nothing here starts the game. `capture_preview` writes
 the manifest, candidate and picture digests and each preview's digest. Once the building is
 installed, `forge ingame loop run --live` films it working in the live mod.
 
-Reviews accepted before this kept a game capture (mode `consumer` or `preview-mod`). Status,
-promotion and rollback still read those.
+Reviews accepted before this kept a game capture (mode `consumer` or `preview-mod`). Status and
+promotion still read those.
 
-`accept_owner` and a passing `capture_review` make the preview when the packet has none that
-matches (`capture_preview`).
+`_commit_current` puts the master, or the accepted review, in Git before anything replaces it. Git
+is the only way back to an old model.
+
+`accept_owner` makes the preview when the packet has none that matches (`capture_preview`).
 `_install_acceptance` copies only `ACCEPTED_FILES`, the acceptance record and the capture into
 `review/accepted/`, and `_promote_pin` moves the previews beside the master, removes the accepted
-`source.blend`, the orphaned `.review-*.blend` snapshots and records again what the master reads
-(`<stem>.deps.json`). Those steps run after the promotion is committed, so one that fails is
-reported in the result and never raised.
+`source.blend` and records again what the master reads (`<stem>.deps.json`). Those steps run after
+the promotion is committed, so one that fails is reported in the result and never raised.
 """
 
 from __future__ import annotations
@@ -35,15 +36,17 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
+import subprocess
 import sys
+import zlib
 
-from . import entities, paths
+from . import entities, inputs, paths
 from .review_gate import (ROOT, digest, read_state, reset_critique_rounds, save_state,
                           target_identity, upgrade_state)
 from .sources import blend_sources, master as source_master, sha256
 from .review_packet import (_config, _expected_native_request, _item_build, _latest_packet,
-                            _reviewer_selection, _validate_packet_checks, _validate_packet_images,
-                            _validate_visual_gate)
+                            _validate_packet_checks, _validate_packet_images)
 from .review_critique import _critique_status
 
 
@@ -94,25 +97,14 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
     accepted_dir = paths.accepted_dir(build)
     if digest(accepted_dir / "manifest.json") != accepted["manifest_sha256"]:
         raise ValueError("accepted packet changed")
-    from . import rollback
-    if old != accepted["source_sha256"] or any((master.parent / name).is_file() for name in PREVIEWS):
-        # A first promotion may have a master without an earlier acceptance record.
-        images = [(master.parent / name, digest(master.parent / name))
-                  for name in PREVIEWS if (master.parent / name).is_file()]
-        rollback.save(build, master, old, images, bound=False)
     preview_note = _accepted_preview(build, accepted_dir, accepted)
-    # Shared masters can overwrite a sibling's preview name. Save the bound pair first.
-    bundle = paths.bundle_dir(build)
-    if bundle:
-        siblings = [item for item in entities.index().values() if item.bundle == bundle]
-        if len(siblings) > 1:
-            for sibling in siblings:
-                prior = read_state(sibling.id)
-                if prior.get("accepted"):
-                    name = prior["accepted"]["build"]
-                    if paths.accepted_dir(name) != paths.accepted_dir(sibling.id):
-                        raise ValueError("shared bundle review belongs to another build")
-                    _require_rollback(name, prior, paths.accepted_dir(name))
+    beside = [inputs.deps_path(master), *(master.parent / name for name in PREVIEWS)]
+    kept = _commit_current(build, [master, *filter(Path.is_file, beside)])
+    if not kept and old != accepted["source_sha256"]:
+        previous = master.with_suffix(".previous.blend")
+        shutil.copyfile(master, previous)
+        if sha256(previous) != old:
+            raise ValueError(f"could not keep a copy of the master at {previous}")
     match = matches[0]
     new_text = text[:match.start(2)] + accepted["source_sha256"] + text[match.end(2):]
     temporary = master.with_suffix(".blend.review-tmp")
@@ -151,12 +143,12 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
     result = {"master": str(master), "sha256": accepted["source_sha256"], "accepted_by": accepted_by}
     errors: list[str] = []
 
-    def step(name: str, action, default=None):
+    def step(name: str, action):
         try:
             return action()
         except Exception as exc:  # noqa: BLE001 -- reported; the promotion already happened
             errors.append(f"{name}: {type(exc).__name__}: {exc}")
-            return default
+            return None
 
     step("remove accepted source.blend", lambda: (accepted_dir / "source.blend").unlink(missing_ok=True))
     result["preview"] = step("install previews",
@@ -164,9 +156,6 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
     stale = step("refresh deps", lambda: _refresh_deps(build, master, accepted_dir))
     if stale:
         result["deps_stale"] = stale
-    removed = step("remove orphan snapshots",
-                   lambda: _orphan_snapshots(build, entities.source_root(build), errors), [])
-    result["removed"] = [paths.display(p) for p in removed]
     if errors:
         result["cleanup_errors"] = errors
     return result
@@ -180,7 +169,6 @@ def _refresh_deps(build: str, master: Path, accepted_dir: Path) -> str | None:
     copied: promotion copies bytes without remapping, so a `//` relative image read from
     `candidate/` resolves elsewhere beside the master, and only Blender says where. A refresh that
     fails leaves the old record, which `forge.inputs.blend_deps` refuses until `forge validate`."""
-    from . import inputs
     candidate = None
     try:
         manifest = json.loads((accepted_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -199,77 +187,6 @@ def _refresh_deps(build: str, master: Path, accepted_dir: Path) -> str | None:
     return None
 
 
-def capture_review(build: str, capture_path: Path) -> dict:
-    """Ingest the operational agent's captured native terminal result."""
-    if _item_build(build):
-        from . import item_review
-        raise item_review.refuse("a native G1-G9 capture")
-    spec = entities.load(build).SPEC
-    capture = json.loads(capture_path.read_text(encoding="utf-8"))
-    packet = Path(capture["packet"]).resolve()
-    packet.relative_to((paths.out_dir(spec.id) / "review").resolve())
-    manifest = json.loads((packet / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("stage") == "form":
-        raise ValueError("a form packet is only for independent critique")
-    request = capture.get("spawn_request", {})
-    prepared = json.loads((packet / "native-review-request.json").read_text(encoding="utf-8"))
-    config = _config(build)
-    selected = _reviewer_selection(config)
-    if prepared["manifest_sha256"] != digest(packet / "manifest.json"):
-        raise ValueError("prepared review manifest changed")
-    if prepared != _expected_native_request(packet, config, manifest):
-        raise ValueError("prepared native request differs from canonical review packet")
-    if (not isinstance(request, dict) or set(request) != set(selected)
-            or any(request.get(key) != value for key, value in selected.items())
-            or not isinstance(capture.get("task_name"), str) or not capture["task_name"].strip()):
-        raise ValueError("fresh native launch evidence must match the prepared reviewer selection")
-    result = capture.get("result", {})
-    key = manifest["key"]
-    if capture.get("review_key") != key or result.get("review_key") != key:
-        raise ValueError("native result belongs to another packet")
-    if manifest["build"] != build or manifest["target"] != target_identity(build, spec) or sha256(packet / "source.blend") != manifest["source_sha256"]:
-        raise ValueError("review source or target changed")
-    _validate_packet_images(packet, manifest)
-    _validate_packet_checks(spec, config, manifest)
-    gates = result.get("gates", {})
-    blockers = result.get("blockers", [])
-    if set(result) != {"review_key", "verdict", "gates", "blockers"} or set(gates) != {f"G{i}" for i in range(1, 10)} or not isinstance(blockers, list):
-        raise ValueError("native result requires complete G1-G9 and a list of blockers")
-    for name, gate in gates.items():
-        _validate_visual_gate(name, gate, packet, manifest, prepared)
-    if (manifest["conditional"]["motion"] and gates["G6"]["status"] == "N/A") or (manifest["conditional"]["connections"] and gates["G4"]["status"] == "N/A"):
-        raise ValueError("required connection or motion gate cannot be N/A")
-    passed = all(g["status"] != "FAIL" for g in gates.values())
-    if result["verdict"] != ("PASS" if passed else "FAIL") or (passed and blockers) or (not passed and not blockers):
-        raise ValueError("native verdict contradicts gates or blockers")
-    for blocker in blockers:
-        if set(blocker) != {"gate", "evidence", "observed", "required"} or blocker["gate"] not in gates or gates[blocker["gate"]]["status"] != "FAIL" or not all(isinstance(value, str) and value.strip() for value in blocker.values()):
-            raise ValueError("invalid native blocker")
-    state = upgrade_state(read_state(build))
-    if state.get("failures", 0) and state.get("brief_sha256") != manifest["brief_sha256"]:
-        raise ValueError("design brief changed after failure")
-    if state.get("failures", 0) >= 6 or state.get("last_failed") == {"source": manifest["source_sha256"], "target": manifest["target"]}:
-        raise ValueError("review retry is capped or unchanged")
-    destination = paths.accepted_dir(build)
-    state.update(target=manifest["target"], brief_sha256=manifest["brief_sha256"])
-    if passed:
-        if state.get("accepted", {}).get("review_key") == key:
-            raise ValueError("native result already captured")
-        preview = capture_preview(build, packet)
-        _install_acceptance(build, packet, state, manifest, "native-capture.json", capture,
-                            preview=preview)
-    else:
-        failed = destination.parent / "failed" / f"{key}.json"
-        failed.parent.mkdir(parents=True, exist_ok=True)
-        if failed.exists():
-            raise ValueError("native result already captured")
-        failed.write_text(json.dumps(capture, indent=2) + "\n", encoding="utf-8")
-        state["failures"] = state.get("failures", 0) + 1
-        state["last_failed"] = {"source": manifest["source_sha256"], "target": manifest["target"]}
-        save_state(build, state)
-    return {"verdict": result["verdict"], "failures": state["failures"]}
-
-
 ACCEPTED_BY = ("native", "owner")
 
 
@@ -282,11 +199,62 @@ review and the owner read. Raw frames, part close-ups and logs stay in the regen
 REQUIRED_ACCEPTED = ("manifest.json", "source.blend")
 
 
-def _require_rollback(build, state, accepted):
-    from . import rollback
-    # An unbound archive preserves unmatched files for inspection only.
-    if rollback.previous(build, state, accepted) is not None:
-        raise ValueError("unbound recovery cannot replace a verified acceptance rollback")
+def _commit_current(build: str, files: list[Path]) -> bool:
+    """Commit `files` as they stand, and nothing else, so Git can bring them back. Another session's
+    staged and edited files stay as they are. False when no Git repository keeps them. Raises when
+    Git refuses, so the caller replaces nothing."""
+    files = [str(path.resolve()) for path in files]
+    folder = Path(files[0]).parent
+    if not any((parent / ".git").exists() for parent in (folder, *folder.parents)):
+        return False
+
+    def git(*args, ok=(0,)):
+        try:
+            result = subprocess.run(["git", "-C", str(folder), *args],
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise ValueError(f"nothing was replaced, because Git did not run: {exc}") from exc
+        if result.returncode not in ok:
+            raise ValueError(f"nothing was replaced, because Git could not commit the current {build}: "
+                             f"{(result.stderr or result.stdout).strip()}")
+        return result
+
+    if git("check-ignore", "-q", "--", files[0], ok=(0, 1)).returncode == 0:
+        return False
+    literal = "--literal-pathspecs"
+    folder = Path(git("rev-parse", "--show-toplevel").stdout.strip())  # `status` names files from it
+
+    def changed():
+        rows = git(literal, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--",
+                   *files).stdout.split("\0")
+        return {row[3:]: row[:2] for row in rows if row}
+
+    if found := changed():
+        new = [name for name, state in found.items() if state == "??"]
+        try:
+            if new:
+                git(literal, "add", "--intent-to-add", "--", *new)
+            git(literal, "commit", "--quiet", "--only", "-m",
+                f"Keep the current {build} before Forge replaces it", "--", *found)
+        except ValueError:
+            if new:
+                git(literal, "reset", "--quiet", "--", *new, ok=range(256))
+            raise
+        if changed():
+            raise ValueError(f"nothing was replaced, because the current {build} changed while Git saved it")
+        print(f"[forge] committed the current {build} before replacing it", file=sys.stderr, flush=True)
+    # `status` can miss a file (ignore rules, skip-worktree), so check each model really is in Git.
+    models = [model for path in map(Path, files)
+              for model in (path.rglob("*.blend") if path.is_dir() else [path]) if model.suffix == ".blend"]
+    for model in models:
+        name = model.relative_to(folder.resolve()).as_posix()
+        kept = git("rev-parse", "--quiet", "--verify", f"HEAD:{name}", ok=(0, 1, 128))
+        if kept.returncode:
+            return False
+        if kept.stdout.strip() != git("hash-object", "--", str(model)).stdout.strip():
+            raise ValueError(f"nothing was replaced, because Git holds an older copy of {name} and does "
+                             "not see the change (is it marked skip-worktree?)")
+    return True
 
 
 def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, record_name: str,
@@ -294,8 +262,7 @@ def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, r
                         preview: dict | None = None) -> None:
     """Copy an accepted packet's `ACCEPTED_FILES` into the build's accepted dir with the record that
     accepted it and the packet's capture (`preview`: `ingame.json` and its previews), and bind the
-    build's review state to it. Both routes write the same binding; an owner acceptance adds `by`
-    and `at` (`extra`)."""
+    build's review state to it. `extra` adds who accepted it and when (`by`, `at`)."""
     destination = paths.accepted_dir(build)
     temporary = destination.with_name("accepted.next")
     backup = destination.with_name("accepted.old")
@@ -304,7 +271,8 @@ def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, r
     missing = [name for name in REQUIRED_ACCEPTED if not (packet / name).is_file()]
     if missing:
         raise ValueError(f"the accepted packet has no {', '.join(missing)}")
-    _require_rollback(build, state, destination)
+    if destination.exists():
+        _commit_current(build, [destination])
     temporary.mkdir(parents=True)
     try:
         for name in ACCEPTED_FILES:
@@ -353,8 +321,8 @@ def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, r
 def accept_owner(build: str, packet: Path | None = None, when: str | None = None) -> dict:
     """Record the owner's acceptance of a prepared review packet, the latest by default.
 
-    The owner looks at the packet's board and accepts the candidate. This binds the same state a
-    native capture does, with `by: owner` and a timestamp, and records no G1-G9 verdict
+    The owner looks at the packet's board and accepts the candidate. This binds the build's
+    review state with `by: owner` and a timestamp, and records no G1-G9 verdict
     (review-gate.md). It refuses a packet whose candidate bytes or review target changed
     after it was prepared. The packet's preview is captured first when it has none
     (`capture_preview`)."""
@@ -368,7 +336,7 @@ def accept_owner(build: str, packet: Path | None = None, when: str | None = None
     if not paths.within(packet, review_root):
         raise ValueError(f"review packet must be inside {review_root}")
     if not (packet / "manifest.json").is_file() or not (packet / "native-review-request.json").is_file():
-        raise ValueError(f"no prepared review packet at {packet}")
+        raise ValueError(f"no prepared review packet at {packet}; run forge review again")
     manifest = json.loads((packet / "manifest.json").read_text(encoding="utf-8"))
     prepared = json.loads((packet / "native-review-request.json").read_text(encoding="utf-8"))
     if manifest.get("build") != build:
@@ -557,7 +525,7 @@ def _capture_packet(build: str, spec, packet: Path | None) -> tuple[Path, dict]:
     try:
         manifest = json.loads((packet / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise ValueError(f"no review packet manifest at {packet}") from exc
+        raise ValueError(f"no review packet manifest at {packet}; run forge review again") from exc
     if manifest.get("build") != build:
         raise ValueError("review packet belongs to another build")
     if manifest.get("stage", "full") == "form":
@@ -739,31 +707,57 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _remove(path: Path, removed: list[Path], errors: list[str] | None) -> None:
-    """Remove `path` into `removed`; a file that will not go (open on Windows) goes in `errors`."""
-    try:
-        path.unlink(missing_ok=True)
-    except OSError as exc:
-        if errors is None:
-            raise
-        errors.append(f"remove {paths.display(path)}: {type(exc).__name__}: {exc}")
-        return
-    removed.append(path)
-
-
-def _orphan_snapshots(build: str, root: Path, errors: list[str] | None = None) -> list[Path]:
-    """Remove the review snapshots (`review_packet._snapshot`) under `root` whose process has
-    ended, which a review that was stopped left behind; return them. A running review's stays."""
-    removed: list[Path] = []
-    for path in root.rglob(".*.review-*.blend"):
+def remove_stale_snapshots(build: str) -> None:
+    """Remove the hidden review snapshots (`review_packet._snapshot`) that stopped reviews left
+    anywhere in the content root. A running review's stays."""
+    for path in (paths.content_root() or entities.source_root(build)).rglob(".*.review-*.blend"):
         found = _SNAPSHOT.match(path.name)
-        if not found or int(found["pid"]) == os.getpid() or _alive(int(found["pid"])):
-            continue
-        from . import rollback
-        # A stopped review may have left the only copy of these bytes.
-        rollback.save(build, path, sha256(path), [], bound=False)
-        _remove(path, removed, errors)
-    return removed
+        if found and not _alive(int(found["pid"])):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"[forge] could not remove {path}: {exc}", file=sys.stderr, flush=True)
+
+
+MARK = b"Made by forge review"
+"""In every picture `save_pictures` writes, so a later review replaces only its own."""
+
+
+def _marked(data: bytes, suffix: str) -> bytes:
+    """A PNG or WebP with `MARK` added in a chunk that viewers skip. The picture is unchanged."""
+    if suffix == ".png":
+        chunk = b"tEXtSoftware\0" + MARK
+        chunk = struct.pack(">I", len(chunk) - 4) + chunk + struct.pack(">I", zlib.crc32(chunk))
+        return data[:-12] + chunk + data[-12:]  # before the closing IEND chunk
+    body = data[8:] + b"FRGE" + struct.pack("<I", len(MARK)) + MARK
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def save_pictures(build: str, blend: Path, packet: Path) -> list[str]:
+    """Copy a finished review's still and loop beside the reviewed `blend` as `<name>.png` and
+    `<name>.webp`, over those of an earlier review, and return their paths. A file that Forge did
+    not write, or that the build or model reads, is left alone and named on stderr."""
+    used = "".join(path.read_text(encoding="utf-8") for path in
+                   (paths.review_config(build), inputs.deps_path(blend)) if path.is_file())
+    saved = []
+    for suffix, names in ((".png", ("game.png", "board.png")), (".webp", ("loop.webp",))):
+        source = next((packet / name for name in names if (packet / name).is_file()), None)
+        target = blend.with_suffix(suffix)
+        try:
+            if target.name in used or (target.exists() and MARK not in target.read_bytes()[-64:]):
+                if source:
+                    print(f"[forge] left {target} alone, because it is not a review picture. "
+                          f"The new one is {source}", file=sys.stderr, flush=True)
+            elif source is None:
+                target.unlink(missing_ok=True)  # this version has no loop
+            else:
+                temporary = target.with_suffix(suffix + ".tmp")
+                temporary.write_bytes(_marked(source.read_bytes(), suffix))
+                temporary.replace(target)
+                saved.append(str(target))
+        except OSError as exc:
+            print(f"[forge] could not save {target}: {exc}", file=sys.stderr, flush=True)
+    return saved
 
 
 def preview_status(build: str) -> dict:

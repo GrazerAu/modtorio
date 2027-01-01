@@ -27,7 +27,7 @@ DO NOT APPLY
 
 ## PREFERRED METHOD
 
-1. Bake in a copy of the master under `_workspace/evidence/<experiment>/` in the store. Parent the
+1. Bake in a copy of the master in the scratch folder. Parent the
    colliders to the master's own moving part, so the liquid and the blades share one clock.
    Hidden box paddles on that part, sized to its sweep, are what throw the liquid: thin real blades
    alone only swirl it. Turn the domain's obstacle fractions off (`use_fractions`): in the contact

@@ -480,7 +480,7 @@ def overhang_span(opaque: np.ndarray, north: float, width_px: float, ppt: float,
 def footprint_placement(path: Path) -> dict | None:
     """Where a measured frame's footprint lies, from the wiring.lua the render wrote beside it.
 
-    The header names the spec's footprint, turned for a direction's frame
+    `footprint.json` names the spec's footprint, turned for a direction's frame
     (`<direction>/base/0000.png`, or `<direction>/resting/0000.png`); the body layer drawn from
     a frame of this size gives the scale and shift. A direction's layers are those in its own
     `<direction> = { ... }` table, whose files another direction can own (`view_pictures`); wiring
@@ -490,6 +490,7 @@ def footprint_placement(path: Path) -> dict | None:
     """
     import re
     from forge.contract import DIRECTION_YAW, TILE_PX, yaw_for
+    from forge.lua import pack_footprint
     from forge.views import effective_footprint
 
     with Image.open(path) as frame:
@@ -503,10 +504,9 @@ def footprint_placement(path: Path) -> dict | None:
     else:
         return None
     text = wiring.read_text(encoding="utf-8")
-    header = re.search(r"^--\s+(\d+)x(\d+) tiles", text, re.M)
-    if not header:
+    spec_tiles = pack_footprint(folder)
+    if not spec_tiles:
         return None
-    spec_tiles = (int(header.group(1)), int(header.group(2)))
     tiles = effective_footprint(spec_tiles, yaw_for(direction)) if direction else spec_tiles
     own = "".join(m.group(2) for m in re.finditer(
         rf"^([ \t]*){direction}\s*=\s*\{{[ \t]*\n(.*?)^\1\}}", text, re.M | re.S)) if direction else ""

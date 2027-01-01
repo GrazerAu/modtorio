@@ -14,7 +14,7 @@ decisions and accept the result.
 
 | Component | Supported |
 |---|---|
-| Forge engine | 0.6.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
+| Forge engine | 0.7.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
 | Operating system | Windows 10 or 11 |
 | Blender | 5.2 LTS |
 | Python | 3.12 or later, with `numpy` and `Pillow` |
@@ -143,7 +143,7 @@ A content root is a folder holding `forge-content.toml`, which states the engine
 supports:
 
 ```toml
-engine = ">=0.6.0, <0.7.0"
+engine = ">=0.7.0, <0.8.0"
 ```
 
 Setup reports two kinds of readiness:
@@ -168,69 +168,27 @@ commands ask for `FORGE_MCP_PORT`, which the session's `session_port` tool repor
 cannot tell which session's Blender is theirs. That happens when one Codex process, which runs
 every thread, runs several servers, or when Forge cannot find a command's session process.
 
-## Check output size before retiring old renders
+## What Forge keeps
 
-Run `forge storage` for totals or `forge storage --csv` for individual rows. Both are read-only.
-Sizes count logical bytes under the configured output directory. Work, live scenes and workspace
-scratch are separate. A partial scan reports skipped paths and exits with status 1.
-
-Each review or preview row covers one folder and all its numbered attempts. Keep them together.
-The report flags possible references in output metadata and separates older rows after 30 days.
-Age alone cannot prove a folder is unused. Before retiring a group, check active sessions, handoffs,
-accepted evidence and any explicit packet or render reuse paths outside the output folder.
-Preserve anything uncertain and rerun the inventory after changes.
-
-For a retirement dry run, use `forge storage --retirement-plan <handoff-folder> --csv`.
-Repeat `--retirement-plan` for additional handoff folders and `--records <folder>` for
-other documents. Handoffs protect named assets and builds. Both kinds of folders and the
-configured content root protect explicit identifiers in text records.
-
-A `check` row is a candidate for inspection. For a review, Forge checks the accepted manifest
-against review state, verifies the saved master and compares the packet's last change with
-the accepted manifest's modification time. File times can change on checkout. Confirm the
-order and check any active work outside the scanned folders. Keep failed reviews and partial
-runs separate. A partial scan puts every candidate on hold until the missing paths can be checked.
-No storage command deletes files.
-
-### Keep a version you can restore
-
-When a new acceptance replaces an old one, Forge keeps the old `source.blend` and
-matching WebP, GIF or PNG under `<store>/rollback/<build>/<source digest>/`. It checks the
-recorded hashes before replacing the old acceptance, and never draws the old model again.
-A new copy says `"dependencies": "unverified"` until `--save-rollback` checks it. Without a
-dependency record the copy may lack files the model reads. With one, it holds those files as
-they were when it was saved, which may differ from the approved ones. A first promotion also saves a
-previous master without an acceptance under a digest ending in `-legacy`. Any picture
-beside that master is unverified. Promotion keeps older candidate saves and backups.
-
-If an older build has already lost its preview or master to a sibling, try restoring
-the exact pair from its review packet first. If that is impossible, run
-`forge storage --archive-unbound <build>` for the affected build. This explicitly allows
-replacement after copying the surviving acceptance and current files to an
-`unbound-*` folder. Check `unbound.json` for the mismatch and absent files. Retry while
-the files are unchanged. This exception cannot qualify a packet for retirement.
-
-For a trusted review packet you want to retire, run
-`forge storage --save-rollback <attempt-folder>`. This writes a compact copy if needed
-and reopens it in headless Blender. The command leaves the packet untouched. A successful
-check writes `reopen.json`. External paths, missing dependencies and broken pairs keep a
-review out of the retirement list. Run the retirement dry run again after verification.
-Keep the original assets and packet whenever Blender needs external files.
-
-To recover a version, find its preview, check `rollback.json` and copy the saved source
-to a fresh candidate. For a version with external dependencies preserve the original
-relative layout and recover the dependencies first. Open it in Blender, check the model
-against the archived visual and use the normal review and promotion process. Do not
-overwrite the master directly. Reopening a scene does not guarantee an identical render
-with another engine or changed scripts.
+- **A build's own folder** holds its model, and `<name>.png` and `<name>.webp` beside each `.blend`
+  that finished a review. The WebP is there when the version moves. Reviewing that file again
+  replaces them. Forge never replaces a picture it did not write.
+- **Git** is the way back to an old model. Before `--accept-owner` or `forge promote` replaces a
+  model or an accepted review, Forge commits those files and nothing else. If the commit fails it
+  replaces nothing. When Git does not hold the content folder, promotion keeps one copy of the
+  previous master, `<master>.previous.blend`.
+- **The output and work folders** hold nothing you cannot make again, so delete old run folders
+  (`<output>/<build>/<kind>/<run>/`) whenever you like. Keep the files directly in
+  `<output>/<build>/`, which later checks read. An accepted model still promotes after its packet is
+  deleted. If the packet goes before you accept it, run `forge review` again.
 
 ### Review animations
 
 Blender review loops and clay previews use lossless animated WebP. The original RGB
 frames go directly to the encoder. Older GIFs stay readable. Use
 `FACTORIO_CAPTURE_FORMAT=gif` for a GIF-only viewer or to retry an encoding error.
-Pillow without WebP support uses GIF automatically. Keep the original file beside its
-source when restoring history. Converting a GIF cannot recover the original colours.
+Pillow without WebP support uses GIF automatically. Converting a GIF cannot recover the original
+colours.
 
 ### Checking a build in Factorio
 
@@ -323,9 +281,8 @@ forge review clay-kiln --accept-owner
 ```
 
 This accepts the latest packet, or the one `--packet <dir>` names. It refuses when the candidate
-was saved again or the review inputs changed after the packet was made; review again then. An
-independent native review is optional and runs only in Codex
-([review-gate.md](skills/forge/references/review-gate.md)).
+was saved again or the review inputs changed after the packet was made; review again then. See
+[review-gate.md](skills/forge/references/review-gate.md) for the critique loop and rubric.
 
 The modeller owns mechanical checks and resolves their failures before visual review. The
 independent reviewer judges Factorio art direction, proportions, features, material readability,
@@ -488,6 +445,10 @@ It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json
 export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
+
+0.7.0 keeps less. A review saves one picture and one loop beside the model, Git holds the old
+models, and a failed game run leaves only its logs. `forge storage` is gone; see
+[Migrating from 0.6 to 0.7](#migrating-from-06-to-07).
 
 0.6.0 stops baking finishes to textures. A moving part's material now reads the part itself:
 `forge.bl.materials.pin.pin_parts` pins a finish group no builder made, `wear.localize` and
@@ -666,6 +627,16 @@ To keep working while you migrate, keep the previous engine: install the earlier
 or point Claude Code at a checkout of that version. Updates never touch your content root, your
 store, your output or `%APPDATA%\Forge\config.toml`. An older content root with only
 `requires_engine = "X.Y.Z"` is read as `>=X.Y.Z` up to the next series.
+
+### Migrating from 0.6 to 0.7
+
+0.7 removes `forge storage`. Your builds need no change.
+
+- Admit 0.7 in `forge-content.toml`, for example `engine = ">=0.5.1, <0.8.0"`.
+- Keep the content folder in Git. Forge commits a model there before it replaces it, and no longer
+  writes copies to `<store>/rollback/`. Copies already there stay, as plain `.blend` files and
+  pictures. Save any you want in Git.
+- Delete old run folders in the output by hand, or with a scheduled job.
 
 ### Migrating from 0.5 to 0.6
 

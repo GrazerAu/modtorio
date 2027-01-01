@@ -610,25 +610,7 @@ def _animation(spec: StructureSpec, cell: Cell, indent: str) -> str:
     return f"{indent}{cell.direction} =\n{indent}{{\n{body}\n{indent}}},"
 
 
-def _header(spec: StructureSpec, note: str) -> list[str]:
-    g = geometry(spec)
-    out = [
-        "-- Rendered by the Factorio sprite forge. Do not hand-tune these",
-        "-- numbers: re-render instead, or the Lua and the camera disagree.",
-        f"--   {spec.kind}, {g.cells} cell(s), {spec.ppt} px/tile"
-        f" -> scale {g.scale}",
-        "--   no shift field: every frame is centred on the entity origin, so",
-        "--   the shift is 0 by construction (forge/structure.py).",
-    ]
-    if spec.kind == "sprite4way":
-        out.append(f"--   sheet {g.sheet_w}x{g.sheet_h}, cell {g.cell_w}x{g.cell_h},"
-                   f" rows {', '.join(spec.variants)}")
-    if note:
-        out.append(f"--   {note}")
-    return out
-
-
-def wiring(spec: StructureSpec, note: str = "") -> str:
+def wiring(spec: StructureSpec) -> str:
     """The `structure` (and `structure_patch`) block to paste into the mod.
 
     Lives here rather than in `forge.lua` for the same reason `forge.belt` keeps
@@ -640,14 +622,14 @@ def wiring(spec: StructureSpec, note: str = "") -> str:
         body = [f"local {var}_structure =", "{"]
         body += [_sprite4way(spec, v, "  ") for v in spec.variants]
         body.append("}")
-        return "\n".join(_header(spec, note)) + "\n\n" + "\n".join(body)
+        return "\n".join(body)
 
     body = [f"local {var}_structure =", "{"]
     body += [_animation(spec, Cell(SPLITTER_VARIANT, d), "  ")
              for d in spec.directions]
     body.append("}")
 
-    parts = ["\n".join(_header(spec, note)), "\n".join(body)]
+    parts = ["\n".join(body)]
     if spec.patch_tiles:
         patch = [f"local {var}_structure_patch =", "{"]
         for d in spec.directions:

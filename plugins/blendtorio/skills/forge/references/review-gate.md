@@ -1,28 +1,22 @@
 # Independent asset review
 
-Read when: preparing a candidate for the owner's approval, running or recording a critique,
-capturing the approval preview, or dispatching a native review.
+Read when: preparing a candidate for the owner's approval, or running or recording a critique.
 
 Use live screenshots and previews to guide edits. Run independent critique at entity form
 and before final approval of a finished entity or item. Apply the rubric each time.
-Critique grants no acceptance or promotion and never counts toward the native failure limit.
-Capture a native review only when requested. Production needs none. Once the owner approves
-the bound preview, `forge review <build> --accept-owner` records their acceptance
-without a gate verdict and permits promotion.
+A critique is advice and grants no acceptance or promotion. Only the owner's approval of the
+bound preview does. To run the review commands follow
+[Review and hand off](../../model/SKILL.md#4-review-and-hand-off).
 
 ## Approval preview
 
-Items use full review only. Ore uses labelled resource-stage evidence.
-Before approval use Blender pictures and the working loop only. Forge does not start the game.
-`forge capture <build>` makes the preview from the packet and writes it to
+The preview comes from the packet's Blender pictures and is written to
 `out/<id>/ingame/<review key[:20]>/`, outside the packet so its manifest stays hash-stable:
 `preview-day.webp`, a small copy of the packet's loop (`.gif` for a GIF loop, `.png` for a still
 building or an item), and `ingame.json`, which ties it to the review key, manifest and candidate.
-`--accept-owner` and native capture make a missing preview. Promotion moves it beside the master.
+Owner acceptance makes a missing preview. Promotion moves it beside the master.
 
-Show one daytime building loop at game speed or the item board. Inspect grids, board and lights.
-Show extras on request or to explain faults. Capture again after the candidate changes.
-
+Inspect grids, board and lights before showing it. Make it again after the candidate changes.
 After promotion and installation `blendtorio:render` films the building working in the live mod.
 
 ## Review rubric
@@ -30,9 +24,7 @@ After promotion and installation `blendtorio:render` films the building working 
 Use the requested gates. Item packets request G2 through G5 on their board, orbit and icons.
 For entity packets judge design fidelity (G1) and Factorio fit
 (G9) separately at actual game size, using `context.png` at game size, `peers.png` at 64 px a tile
-and `family.png` for accepted family builds. Full native acceptance needs every applicable visual
-gate to PASS and the modeller's measured checks to pass; a technical PASS cannot clear a visual
-FAIL.
+and `family.png` for accepted family builds. A passing measured check cannot clear a visual fault.
 
 References and the regression baseline must match the revisions the brief names; missing or
 mismatched evidence is an input failure (G8). The brief states each peer's role and what the
@@ -62,7 +54,7 @@ Keep hidden topology, measured engine behaviour and clearance with the technical
 
 ## Review input
 
-Every critique and native review receives only the packet's `native-review-request.json`, the
+Every critique receives only the packet's `native-review-request.json`, the
 files it names and this rubric: the brief with source tags and open owner objections, the design
 references, and the packet images, including `family.png`, `references.png` and exemplars when supplied.
 `references.png`, in every packet whose `design_references` holds an image, draws the
@@ -77,7 +69,7 @@ the previous findings as written.
 
 ## Critique loop
 
-The independent critic follows `blendtorio:critic`. A critique is separate from native capture.
+The independent critic follows `blendtorio:critic`.
 
 - Recheck a revised packet that answers findings. Group owner-directed changes into one
   recheck when the batch is ready for approval. Wait for a verdict before reporting a critique.
@@ -89,10 +81,10 @@ The independent critic follows `blendtorio:critic`. A critique is separate from 
   folder, and wait for its record. Where the host cannot start one, tell the owner the critique
   was not independent.
 - Binding: collect the critic's unchanged JSON or record path. For a read-only critic save the
-  returned object verbatim, without re-check commentary. The caller binds it with
-  `forge review <build> --critique <file.json> --packet <packet>`. Never edit a bound record.
-- Stop: `present` or `approve with fixes` ends the loop. Fix items needing no judgment, capture the
-  approval preview, then bring the owner the package with the remaining findings. Every message that
+  returned object verbatim, without re-check commentary. The caller binds it to the packet.
+  Never edit a bound record.
+- Stop: `present` or `approve with fixes` ends the loop. Fix items needing no judgment, then bring
+  the owner the package with the remaining findings. Every message that
   asks the owner to approve, at massing, form or full review, lists each open tier 1 and tier 2
   finding and each finding Forge printed, in plain words. If the owner delegated approval, put the
   same list in the message that reports it. A finding that
@@ -119,25 +111,3 @@ The independent critic follows `blendtorio:critic`. A critique is separate from 
   an `input failure` may omit some). Use only these fields. The binder checks reference verdicts.
   For `covers_by_eye`, return that field mapping each listed place to what you saw
   in `pipe-covers.png`. Give bad joints tier 1.
-
-## Native capture
-
-Confirm all references are present before dispatch. The active Codex agent dispatches the
-prepared packet with `collaboration.spawn_agent`, using the request's `model`, `reasoning_effort`
-and `fork_turns` (`forge/review_flow.py` `_reviewer_selection`; overrides in `review.json`
-`native_reviewer`), and supplies the review input with every sampled shipping state.
-
-The reviewer returns exactly `review_key`, `verdict`, `gates`, `blockers`. Each of G1 to G9 has
-`status` (PASS, FAIL or N/A), `evidence` and `observations`; each PASS or FAIL needs an observation
-with `image` (a supplied packet path), `region` (`[left, top, right, bottom]` pixels), `observed`
-and `comparison`. Forge checks the image and region exist, not that the observation is right.
-G4 needs a `pipe-covers.png` observation per `covers_by_eye` place to pass.
-Start `observed` with the key and colon, e.g. `W1: the arch fits the wall`.
-Only G4 and G6 may be N/A, with a brief-based reason. PASS needs no FAIL gate and no blockers;
-FAIL lists every blocker with `gate`, `evidence`, `observed` and `required`.
-
-Save a capture JSON with `packet`, `spawn_request`, `task_name`, `review_key` and the complete
-`result`, and run `forge review <build> --capture <capture.json>` only for that real terminal
-result. A builder-authored verdict approves nothing. Six FAIL results stop review; unchanged bytes
-cannot reroll; a new brief after failures needs an owner reset. Promotion preserves the accepted
-source bytes and updates one guarded adapter pin.

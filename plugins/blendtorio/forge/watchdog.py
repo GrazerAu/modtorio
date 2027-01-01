@@ -12,6 +12,7 @@ SAMPLE = 30
 WARN = 600
 LINE_LIMIT = 8192
 WAIT_TTL = 95  # Two 45 s refresh intervals plus scheduling slack.
+WORKER_WAIT_TTL = 605  # Two 300 s worker-admission wait intervals plus scheduling slack.
 STATE = "FORGE_WORKER_STATE"
 PREFIX = "[forge] watch:"
 # Progress tokens, never elapsed/remaining times or queue heartbeat counters.
@@ -95,8 +96,11 @@ class Watch:
                 emit(text)
             return
         if line.startswith("[forge] workers:"):
-            if "position " in line or line.startswith("[forge] workers: WARNING "):
-                self.nested = now + WAIT_TTL
+            if "position " in line or line.startswith("[forge] workers: WARNING FIFO"):
+                self.nested = max(self.nested, now + WORKER_WAIT_TTL)
+                emit(line)
+            elif line.startswith("[forge] workers: WARNING "):
+                self.nested = max(self.nested, now + WAIT_TTL)
                 emit(line)
             return
         if "waiting for pid " in line and "queue" in line:
@@ -112,6 +116,7 @@ class Watch:
 
     def progress(self, now, detail):
         self.last, self.detail = now, detail
+        self.nested = 0
         self.busy = self.unknown = float("-inf")
         self.warned = ""
 

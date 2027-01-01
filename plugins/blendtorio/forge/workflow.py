@@ -305,6 +305,8 @@ def shipped_paths(spec: EntitySpec, out: Path) -> list[Path]:
 
 def pack_artifact_paths(spec: EntitySpec, out: Path) -> list[Path]:
     paths = [out / spec.id / "sheet-metadata.json", out / spec.id / "wiring.lua"]
+    if (out / spec.id / "footprint.json").is_file():  # older packs name it in wiring.lua
+        paths.append(out / spec.id / "footprint.json")
     paths += [out / spec.id / name for name in split_files(_packed_metadata(spec, out))]
     if not output_names(spec.views, spec.directions) and "base" in spec.passes:
         paths.append(out / spec.id / "icon-source.png")

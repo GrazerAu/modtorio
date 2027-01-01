@@ -385,6 +385,7 @@ class EntitySpec:
     # The mod that ships the sheets, `__<mod-name>__`; every game path the wiring and the
     # handoff write starts with it (`shipping_mod`). Required wherever a game path is written.
     mod: str | None = None
+    # No longer read: the emitted Lua carries no comments. Kept so builds that pass it still load.
     lua_header_comments: bool = True
 
     # For builds that benefit in the game, give the body and its effects the same

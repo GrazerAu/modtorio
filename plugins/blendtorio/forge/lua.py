@@ -8,6 +8,10 @@ scale or shift to drift.
 
 from __future__ import annotations
 
+import json
+import os
+import re
+
 from . import rotated as rotmod
 from .contract import TILE_PX, EntitySpec, directional, entity_graphics, geometry, view_pictures
 from .lights import is_tint
@@ -396,36 +400,42 @@ def working_visualisations_block(spec: EntitySpec, var: str | None = None,
     return "\n".join(out)
 
 
-def wiring(spec: EntitySpec, note: str = "", packed: dict | None = None) -> str:
-    """The full graphics block under the spec's declared output policy."""
-    w, d = spec.tiles
-    directions = output_names(spec.views, spec.directions)
-    header = [
-        "-- Rendered by the Factorio sprite forge. Do not hand-tune these",
-        "-- numbers: re-render instead, or the Lua and the camera disagree.",
-        f"--   {w}x{d} tiles, model height {spec.model_height}, "
-        f"tilt {spec.projection.tilt_deg} deg, {spec.projection.ppt} px/tile",
-    ]
-    for pass_name in spec.passes:
-        gp = geometry(spec, pass_name)
-        layer = (_one_facing(packed, directions) or {}).get(pass_name, {})
-        header.append(
-            f"--   {pass_name}: {spec.frames_for(pass_name)} frame(s), "
-            f"frame {layer.get('width', gp.res_x)}x{layer.get('height', gp.res_y)} px"
-        )
-    if directions:
-        header.append(f"--   facings: {', '.join(directions)} -- the model "
-                      f"turns, the camera does not")
-    if note:
-        header.append(f"--   {note}")
-
+def wiring(spec: EntitySpec, packed: dict | None = None) -> str:
+    """The full graphics block to paste into a mod. It carries no comments."""
     parts = [animation_block(spec, packed=packed)]
-    if spec.lua_header_comments:
-        parts.insert(0, "\n".join(header))
     working = working_visualisations_block(spec, packed=packed)
     if working:
         parts.append(working)
     return "\n\n".join(parts)
+
+
+FOOTPRINT = "footprint.json"
+"""The spec's `tiles` beside a pack's `wiring.lua`, for the checks that place its frames."""
+
+
+def pack_footprint(folder) -> tuple[int, int] | None:
+    """The spec footprint a pack records, or None. Packs made before `footprint.json` name it in
+    the comment header of their `wiring.lua`."""
+    try:
+        with open(os.path.join(folder, FOOTPRINT), encoding="utf-8") as handle:
+            w, d = json.load(handle)["tiles"]
+        return int(w), int(d)
+    except FileNotFoundError:
+        pass
+    with open(os.path.join(folder, "wiring.lua"), encoding="utf-8") as handle:
+        header = re.search(r"^--\s+(\d+)x(\d+) tiles", handle.read(), re.M)
+    return (int(header.group(1)), int(header.group(2))) if header else None
+
+
+def write_wiring(folder, spec: EntitySpec, packed: dict | None = None) -> str:
+    """Write `wiring.lua` and the footprint beside it into `folder`; returns the Lua's path."""
+    path = os.path.join(folder, "wiring.lua")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(wiring(spec, packed=packed) + "\n")
+    with open(os.path.join(folder, FOOTPRINT), "w", encoding="utf-8") as handle:
+        json.dump({"tiles": list(spec.tiles)}, handle)
+        handle.write("\n")
+    return path
 # ---------------------------------------------------------------------------
 # The rotated class: two prototype shapes out of one render
 # ---------------------------------------------------------------------------
@@ -591,9 +601,6 @@ def rotated_sidecar(rspec: rotmod.RotatedSpec, pass_name: str) -> str:
     ppt = rspec.projection.ppt
     lay = f.layout
     return "\n".join([
-        "-- Emitted by the Factorio sprite forge from the derived frame.",
-        "-- Do not hand-tune: re-render instead, or the Lua and the camera",
-        "-- disagree. Same shape as the Cargo Ships graphics sidecars.",
         "return {",
         f'  ["file_count"]     = {lay.file_count},',
         f'  ["height"]         = {f.res_y},',
@@ -608,9 +615,9 @@ def rotated_sidecar(rspec: rotmod.RotatedSpec, pass_name: str) -> str:
     ])
 
 
-def rotated_wiring(rspec: rotmod.RotatedSpec, note: str = "",
+def rotated_wiring(rspec: rotmod.RotatedSpec,
                    motion: rotmod.Motion | None = None) -> str:
-    """Both prototype shapes, with the derivation in a comment.
+    """Both prototype shapes.
 
     One render, two emissions: the `car` form and the `cargo-wagon` form read
     the same frames, so the free-sailing hull and the rail-going one cannot
@@ -618,31 +625,8 @@ def rotated_wiring(rspec: rotmod.RotatedSpec, note: str = "",
     shapes instead (`animated_rotated_wiring`).
     """
     if rspec.is_animated():
-        return animated_rotated_wiring(rspec, motion, note)
-    w, d = rspec.hull_tiles
-    header = [
-        "-- Rendered by the Factorio sprite forge. Do not hand-tune these",
-        "-- numbers: re-render instead, or the Lua and the camera disagree.",
-        f"--   rotated: {rspec.directions} world yaws, "
-        f"{'counter' if rspec.counterclockwise else ''}clockwise from north",
-        f"--   hull {w}x{d} tiles, floor {rspec.model_floor}, height "
-        f"{rspec.model_height}, tilt {rspec.projection.tilt_deg} deg, "
-        f"{rspec.projection.ppt} px/tile",
-        "--   ONE frame and ONE shift serve every direction: the frame is the",
-        "--   envelope of the silhouette over all of them and the shift is that",
-        "--   envelope's centre. A yaw that clips is an envelope bug.",
-        "--   apply_projection is left at its default (true).",
-    ]
-    for name in rspec.passes:
-        f = rotmod.frame_for(rspec, name)
-        header.append(
-            f"--   {name}: {f.res_x}x{f.res_y} px, {f.layout.file_count} "
-            f"file(s), line_length {f.layout.line_length}, lines_per_file "
-            f"{f.layout.lines_per_file}")
-    if note:
-        header.append(f"--   {note}")
-    return "\n\n".join(["\n".join(header),
-                        rotated_animation_block(rspec),
+        return animated_rotated_wiring(rspec, motion)
+    return "\n\n".join([rotated_animation_block(rspec),
                         rotated_pictures_block(rspec)])
 
 
@@ -743,51 +727,12 @@ def rotated_car_animation_block(rspec: rotmod.RotatedSpec, travel: float,
 def animated_rotated_wiring(rspec: rotmod.RotatedSpec,
                             motion: rotmod.Motion | None = None,
                             note: str = "") -> str:
-    """The unit and car shapes of an animated spec, with the derivation."""
+    """The unit and car shapes of an animated spec."""
     travel = rotmod.travel_per_frame(rspec, motion)
     if travel is None or travel <= 0:
         raise ValueError(
             f"{rspec.id}: animated wiring needs the ground one loop covers -- "
             f"declare cycle_travel_tiles, or render so the planted feet are "
             f"measured ({rotmod.MOTION})")
-    w, d = rspec.hull_tiles
-    stem = rspec.id.replace("-", "_")
-    declared = rspec.cycle_travel_tiles is not None
-    header = [
-        "-- Rendered by the Factorio sprite forge. Do not hand-tune these",
-        "-- numbers: re-render instead, or the Lua and the camera disagree.",
-        f"--   rotated: {rspec.directions} world yaws, "
-        f"{'counter' if rspec.counterclockwise else ''}clockwise from north, "
-        f"{rspec.time_frames} frames each",
-        f"--   hull {w}x{d} tiles, floor {rspec.model_floor}, height "
-        f"{rspec.model_height}, tilt {rspec.projection.tilt_deg} deg, "
-        f"{rspec.projection.ppt} px/tile",
-        "--   ONE frame and ONE shift serve every direction and frame: the",
-        "--   envelope of the hull box, which holds every pose.",
-        f"--   ground per loop {travel * rspec.time_frames:.4f} tiles "
-        f"({'declared' if declared else 'measured off the planted feet'}), "
-        f"{travel:.4f} per frame",
-    ]
-    if declared and motion is not None and motion.cycle_travel is not None:
-        header.append(f"--   measured ground per loop "
-                      f"{motion.cycle_travel:.4f} tiles")
-    header += [
-        f"--   unit: run_animation = {stem}_run_animation and",
-        f"--     distance_per_frame = {stem}_distance_per_frame;",
-        f"--     one loop lasts {rspec.time_frames} * distance_per_frame / "
-        f"movement_speed ticks.",
-        f"--   car: animation = {stem}_animation; its animation_speed is",
-        "--     frames per tile, 1 / distance_per_frame.",
-        "--   apply_projection is left at its default (true). No RotatedSprite",
-        "--   form: it carries no frames.",
-    ]
-    for name in rspec.passes:
-        f = rotmod.frame_for(rspec, name)
-        header.append(
-            f"--   {name}: {f.res_x}x{f.res_y} px, {f.layout.file_count} "
-            f"file(s) of stripes, rows directions, columns frames")
-    if note:
-        header.append(f"--   {note}")
-    return "\n\n".join(["\n".join(header),
-                        rotated_run_animation_block(rspec, travel),
+    return "\n\n".join([rotated_run_animation_block(rspec, travel),
                         rotated_car_animation_block(rspec, travel)])

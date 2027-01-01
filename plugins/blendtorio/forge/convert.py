@@ -33,8 +33,8 @@ variant is one. The conversion:
 
 The merged file is written beside the master as a hidden review-style snapshot
 (`.<build>.review-<16 hex>-<pid>.blend`, `forge.review_packet._snapshot`), so its bundle-relative
-image paths resolve during the render, git ignores it, and `forge.promote._orphan_snapshots` or
-`forge migrate` removes one a killed run leaves. Nothing else is written into the bundle before
+image paths resolve during the render, git ignores it, and the next `forge review`
+removes one a killed run leaves. Nothing else is written into the bundle before
 parity. A bundle with uncommitted changes is refused unless `--allow-dirty`.
 
 `git_status` and `dirty` are the read-only git checks `scripts/migrate_v3.py` shares; the Blender

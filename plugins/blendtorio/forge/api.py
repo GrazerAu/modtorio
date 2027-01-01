@@ -214,7 +214,7 @@ BUILD_MODULE = ("SPEC", "build", "BELT", "build_belt", "STRUCTURE", "ROTATED",
 optional `CAMERA`, the camera profile that overrides its project's (`forge.cameras`), and `ITEM`
 with `build_item(ispec)` for an item's icon and pictures (`forge.item`) in a module of its own."""
 
-COMMANDS = ("storage", "setup", "new", "find", "scene", "inspect", "validate", "render", "run", "verify",
+COMMANDS = ("setup", "new", "find", "scene", "inspect", "validate", "render", "run", "verify",
             "diag", "review", "capture", "promote", "convert-to-blend", "migrate", "status",
             "camera", "next", "ingame", "library")
 

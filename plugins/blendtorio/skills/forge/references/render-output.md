@@ -131,7 +131,7 @@ texture memory.
   anything in `target_identity` changes, including `review.json`, the brief, references, helpers,
   adapter, game version, peer sprites, and the hashed pipeline files (`run.py`,
   `forge/contract.py`, `forge/bl/render.py`, `forge/bl/rig.py`, `forge/sun.py`,
-  `skills/forge/references/review-gate.md`, and others). Even an uncommitted edit to one of those
+  and others). Even an uncommitted edit to one of those
   files stales every open packet.
 - **Status check:** `forge status <build>` computes `handoff.current` from `source_current`,
   `from_accepted`, `outputs_intact`, and `states_current` for builds that export states. Adding

@@ -17,9 +17,9 @@ through `forge.promote`'s own transactions. Acceptance makes the packet's previe
 `review.json` for an item:
 
     {"class": "item", "brief": "brief.md", "design_references": [],
-     "native_reviewer": {...}, "local_materials": {...}}
+     "local_materials": {...}}
 
-`native_reviewer` and `local_materials` are optional and mean what they mean for an entity.
+`local_materials` is optional and means what it means for an entity.
 """
 
 from __future__ import annotations
@@ -40,15 +40,13 @@ from .review_gate import (ROOT, config_path, digest, evidence_input, read_state)
 from .sources import BlendSource, sha256
 
 CLASS = "item"
-CONFIG_KEYS = frozenset({"class", "brief", "design_references", "native_reviewer",
-                         "local_materials"})
+CONFIG_KEYS = frozenset({"class", "brief", "design_references", "local_materials"})
 PIPELINE = ("run.py", "forge/item.py", "forge/item_review.py", "forge/bl/item_render.py",
             "forge/bl/grade.py", "forge/bl/rig.py", "forge/bl/render.py", "forge/bl/sources.py", "forge/bl/richness.py",
             "forge/cameras.py", "forge/sun.py", "forge/lights.py", "forge/scene.py",
             "forge/sources.py", "forge/richness.py", "forge/review_gate.py",
-            "forge/review_flow.py", "forge/review_packet.py", "forge/review_critique.py",
-            "forge/promote.py", "scripts/pack_item.py",
-            "skills/forge/references/review-gate.md")
+            "forge/review_packet.py", "forge/review_critique.py",
+            "scripts/pack_item.py")
 """The engine files an item packet's pixels and checks depend on; a change to one makes the
 target stale."""
 CRITIC_GATES = ("G2", "G3", "G4", "G5")
@@ -73,8 +71,6 @@ def _text(value) -> bool:
 
 def config(build: str) -> dict:
     """The build's item `review.json`, checked. Raises ValueError naming what is wrong."""
-    from .review_packet import _reviewer_selection
-
     path = config_path(build)
     if not path.is_file():
         raise ValueError(f'missing {path}; an item review needs {{"class": "item", "brief": '
@@ -92,7 +88,6 @@ def config(build: str) -> dict:
     base = paths.record_base(build)
     for name in (data["brief"], *references):
         evidence_input(base, name)
-    _reviewer_selection(data)
     return data
 
 
@@ -140,6 +135,17 @@ def _scale_reference(spec: itemmod.ItemSpec) -> dict:
     return {"build": spec.scale_as, "px_per_m": px_per_m}
 
 
+def _check_target(build: str, spec: itemmod.ItemSpec, expected: str, message: str) -> None:
+    """Raise `message` when the review target changed, or say that only the `scale_as` item's
+    render is gone, since drawing that again brings the same target back."""
+    if target_identity(build, spec) == expected:
+        return
+    if spec.scale_as and _scale_reference(spec)["px_per_m"] is None:
+        raise ValueError(f"{build} takes its scale from {spec.scale_as}, whose render is gone; run "
+                         f"forge render {spec.scale_as} --stage item, then run this command again")
+    raise ValueError(message)
+
+
 def _brief_identity(data: dict, base: Path) -> str:
     inputs = {name: digest(paths.resolve(base, name))
               for name in (data["brief"], *data.get("design_references", []))}
@@ -181,13 +187,10 @@ def _reference_board(spec: itemmod.ItemSpec, data: dict, base: Path, packet: Pat
 
 def expected_request(packet: Path, data: dict, manifest: dict) -> dict:
     """The reviewer request rebuilt from the packet's canonical data."""
-    from .review_packet import _reviewer_selection
+    from .review_packet import REVIEWER
 
-    selected = _reviewer_selection(data)
-    if manifest.get("native_reviewer") != selected:
-        raise ValueError("review manifest reviewer selection differs from asset declaration")
     base = paths.record_base(manifest["build"])
-    return {"provider": "collaboration.spawn_agent", **selected,
+    return {"provider": "collaboration.spawn_agent", **REVIEWER,
             "review_key": manifest["key"],
             "manifest_sha256": digest(packet / "manifest.json"),
             "manifest": {key: manifest[key] for key in ("build", "key", "class", "checks",
@@ -238,7 +241,7 @@ def _require_self_contained(snapshot: Path) -> None:
     An approved item must not change when a texture is edited or moved."""
     from . import library_assets
 
-    reads = library_assets.run_blender("rollback", {"blends": [str(snapshot)]})[
+    reads = library_assets.run_blender("outside", {"blends": [str(snapshot)]})[
         str(snapshot)]["external_paths"]
     if reads:
         raise ValueError(
@@ -305,15 +308,7 @@ def review(build: str, source: Path) -> dict:
         try:
             target = target_identity(build, spec)
             base = paths.record_base(build)
-            state = read_state(build) or {"schema": 1, "failures": 0}
             brief_hash = _brief_identity(data, base)
-            if state.get("failures", 0) and state.get("brief_sha256") != brief_hash:
-                raise ValueError("design brief changed after failure; a user-approved reset is "
-                                 "required")
-            if state.get("failures", 0) >= 6:
-                raise ValueError("six failed reviews recorded; stop and revisit the design brief")
-            if state.get("last_failed") == {"source": source_hash, "target": target}:
-                raise ValueError("unchanged failed source and brief cannot trigger another review")
             packet = paths.out_dir(spec.id) / "review" / hashlib.sha256(
                 f"{source_hash}:{target}".encode()).hexdigest()[:20]
             if packet.exists():
@@ -325,7 +320,7 @@ def review(build: str, source: Path) -> dict:
                         raise ValueError("pending review request differs from canonical packet")
                     validate_images(packet, manifest)
                     return {"status": "NEEDS_NATIVE_REVIEW", "packet": str(packet),
-                            "native_request": native, "failures": state["failures"],
+                            "native_request_path": str(packet / "native-review-request.json"),
                             "advisories": manifest.get("advisories", [])}
                 if (packet / "manifest.json").is_file():
                     raise ValueError("review packet already exists for unchanged source and target")
@@ -383,14 +378,12 @@ def review(build: str, source: Path) -> dict:
             key = hashlib.sha256(json.dumps({"source": source_hash, "target": target,
                                              "images": contents, "technical": "PASS"},
                                             sort_keys=True).encode()).hexdigest()
-            from .review_packet import _reviewer_selection
             manifest = {
                 "schema": 1, "stage": "full", "class": CLASS, "build": build,
                 "asset_id": spec.id, "source_sha256": source_hash,
                 "candidate": paths.record(base, candidate), "target": target, "key": key,
                 "brief_sha256": brief_hash,
                 "brief_decisions": _brief_decisions(paths.resolve(base, data["brief"])),
-                "native_reviewer": _reviewer_selection(data),
                 "checks": {"item-strip": "PASS", "item-fit": (
                     "PASS" if checks["item-fit"].get("enforced") else "NOT-ENFORCED"),
                     "library": "PASS"},
@@ -411,7 +404,7 @@ def review(build: str, source: Path) -> dict:
                 json.dumps(native, sort_keys=True, indent=2) + "\n", encoding="utf-8",
                 newline="\n")
             return {"status": "NEEDS_NATIVE_REVIEW", "packet": str(packet),
-                    "native_request": native, "failures": state["failures"],
+                    "native_request_path": str(packet / "native-review-request.json"),
                     "advisories": advisories, "timings": clock.record()}
         finally:
             snapshot.unlink(missing_ok=True)
@@ -428,13 +421,13 @@ def _prepared(build: str, spec: itemmod.ItemSpec, packet: Path | None) -> tuple[
     if not paths.within(packet, review_root):
         raise ValueError(f"review packet must be inside {review_root}")
     if not (packet / "manifest.json").is_file() or not (packet / "native-review-request.json").is_file():
-        raise ValueError(f"no prepared review packet at {packet}")
+        raise ValueError(f"no prepared review packet at {packet}; run forge review again")
     manifest = json.loads((packet / "manifest.json").read_text(encoding="utf-8"))
     prepared = json.loads((packet / "native-review-request.json").read_text(encoding="utf-8"))
     if manifest.get("build") != build or manifest.get("class") != CLASS:
         raise ValueError("review packet belongs to another build or is not an item packet")
-    if manifest.get("target") != target_identity(build, spec):
-        raise ValueError("review target changed since the packet was prepared; run forge review again")
+    _check_target(build, spec, manifest.get("target"),
+                  "review target changed since the packet was prepared; run forge review again")
     if prepared.get("manifest_sha256") != digest(packet / "manifest.json"):
         raise ValueError("prepared review manifest changed")
     if prepared != expected_request(packet, data, manifest):
@@ -460,7 +453,7 @@ def accept_owner(build: str, packet: Path | None = None, when: str | None = None
     candidate = paths.resolve(paths.record_base(build), manifest["candidate"])
     if not candidate.is_file() or sha256(candidate) != manifest["source_sha256"]:
         raise ValueError("candidate bytes changed since the packet was prepared; run forge review again")
-    state = read_state(build) or {"schema": 1, "failures": 0}
+    state = read_state(build) or {"schema": 1}
     if state.get("accepted", {}).get("review_key") == manifest["key"]:
         raise ValueError("review packet already accepted")
     preview = capture_preview(build, packet)
@@ -506,8 +499,7 @@ def promote(build: str) -> dict:
     spec = _spec(build)
     state = read_state(build)
     accepted, _ = _accepted_review(build, state)
-    if target_identity(build, spec) != accepted["target"]:
-        raise ValueError("review target changed before promotion")
+    _check_target(build, spec, accepted["target"], "review target changed before promotion")
     return _promote_pin(build, spec.source, state, accepted)
 
 

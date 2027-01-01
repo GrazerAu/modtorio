@@ -30,7 +30,10 @@ from .bl import gpu_queue as queue
 
 MIB = 1 << 20
 OWNER = "FORGE_WORKER_REQUEST"
-NOTE_SECONDS = 45
+NOTE_SECONDS = 300
+"""How often a launch repeats its wait notice while its place and wait reason stay the same."""
+PEAK_HOLD_SECONDS = 45
+"""How long a launch waits for memory to reach its matched review peak before it goes ahead."""
 LANES = ("gpu", "cpu")
 ENV_LANE = "FORGE_WORKER_LANE"
 GPU_STAGES = queue.MULTI_FRAME_STAGES | {
@@ -474,6 +477,7 @@ def _fifo(argv, stage, cwd=None):
     pressure_since = None
     next_note = 0
     last_reason = ""
+    noted = None
     warned_unmanaged = False
     record = dict(request=uuid.uuid4().hex, parent=os.getpid(), parent_start=_stamp(-1),
                   build=_arg(argv, "--build"), stage=stage or "unknown", submitted=time.time())
@@ -545,7 +549,7 @@ def _fifo(argv, stage, cwd=None):
                                 record["prior_device_samples"] = profiles
                             if peaks:
                                 record["estimate_mib"] = list(map(max, peaks, record["estimate_mib"]))
-                                extra_until = elapsed + NOTE_SECONDS
+                                extra_until = elapsed + PEAK_HOLD_SECONDS
                         # A measured high-water mark is a hint, never an impossible request.
                         for resource, available, reserve, peak in zip(
                                 ("RAM", "commit"), free or (),
@@ -592,10 +596,13 @@ def _fifo(argv, stage, cwd=None):
                           "and resubmit later to defer it.")
                 message = f"{mine} lane, {reason}, position {len(ahead)+1}, waited {elapsed:.1f}s"
                 last_reason = reason
-                if elapsed >= next_note:
+                # Free memory changes at every look, so new figures alone are not a new reason.
+                waiting = (len(ahead), re.sub(r"\d+", "#", reason))
+                if waiting != noted or elapsed >= next_note:
                     _note(message)
                     _record(file, dict(record, reason=reason, position=len(ahead)+1,
                                        pressure_warning=warned_pressure))
+                    noted = waiting
                     next_note = elapsed + NOTE_SECONDS
                 time.sleep(min(1.0, 0.1 + elapsed / 30))
         finally:

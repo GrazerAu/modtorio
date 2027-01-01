@@ -43,7 +43,7 @@ import bpy  # noqa: E402
 from forge import entities, paths  # noqa: E402
 from forge.bl.sources import clean_scene  # noqa: E402
 from forge.contract import check_sheet, describe, geometry, shipping_mod  # noqa: E402
-from forge.lua import wiring  # noqa: E402
+from forge.lua import wiring, write_wiring  # noqa: E402
 from forge.sources import (  # noqa: E402
     BlendSource,
     ProceduralSource,
@@ -940,10 +940,7 @@ def main() -> None:
                               encoding="utf-8", newline="\n")
         if a.preview_facings or a.preview_passes:
             return
-        lua_path = os.path.join(a.out, spec.id, "wiring.lua")
-        text = wiring(replace(spec, **authored)) + "\n"
-        with open(lua_path, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        lua_path = write_wiring(os.path.join(a.out, spec.id), replace(spec, **authored))
         print(f"[forge] wiring -> {lua_path}")
 
 

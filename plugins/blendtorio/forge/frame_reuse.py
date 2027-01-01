@@ -64,6 +64,8 @@ def _finished(attempt: Path, spec, key: dict) -> dict[str, str]:
     files.update({name: row["file"] for name, row in _stills(raw, key).items()})
     files.update({name: digest(raw / name)
                   for name in ("render-setup.json", "review-checks.json", "wiring.lua")})
+    if (raw / "footprint.json").is_file():  # packs made before 2027 name it in wiring.lua
+        files["footprint.json"] = digest(raw / "footprint.json")
     return files
 
 

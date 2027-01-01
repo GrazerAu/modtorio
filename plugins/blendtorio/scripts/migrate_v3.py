@@ -1,5 +1,4 @@
-"""`forge migrate --wave 1`: metadata-only bundle migration (SPEC 6.3, updated under workspace
-`file-lifecycle` `LIFE-D04` on 2026-12-28). Dry run by default.
+"""`forge migrate --wave 1`: metadata-only bundle migration (SPEC 6.3). Dry run by default.
 
     python scripts/forge.py migrate --wave 1 [--apply] [--only <project/bundle> ...] [--json]
     python scripts/migrate_v3.py --wave 1 [--apply] [--content DIR] [--only ...] [--json]
@@ -27,9 +26,7 @@ In an eligible bundle (clean, every reviewed build promoted) Wave 1 updates `rev
    `D2: A` (`PLACEHOLDER_PARTS`), or exactly what `forge.construction.default_parts` declares for
    the master's scene, read in Blender, in a bundle of one build.
 
-Candidate deletion and `review/accepted/` trimming were removed under `LIFE-D04`: all historical
-candidate and review retirement goes through `forge/rollback.py` and the workspace's single frozen
-manifest. No files are deleted and git history is never read or rewritten. `--apply` re-checks
+No files are deleted and git history is never read or rewritten. `--apply` re-checks
 each precondition just before its action. A symbolic link or NTFS junction at or above `review.json`
 inside the bundle is never followed or replaced.
 """
@@ -396,7 +393,7 @@ def plan(content: Path, *, only: tuple[str, ...] = (), rows_for=None, alive=None
          status=None) -> tuple[list[Bundle], dict]:
     """The metadata-only Wave 1 plan for every bundle of `content`, and the git facts it used.
 
-    `alive` is accepted for call-site compatibility; no files are deleted under `LIFE-D04`.
+    `alive` is accepted for call-site compatibility; no files are deleted.
     """
     del alive
     rows_for = rows_for or (lambda build, master: convert.run_blender(
@@ -423,7 +420,7 @@ def _check(bundle: Bundle, action: dict, alive=None) -> str | None:
         return "outside the bundle or a link"
     kind = action["kind"]
     if kind != "review.json":
-        return "wave 1 is metadata-only under LIFE-D04; file deletions are disabled"
+        return "wave 1 is metadata-only; it deletes no files"
     if not path.is_file() or convert._sha256(path) != action["sha256"]:
         return "review.json changed since the plan"
     return None
@@ -434,7 +431,7 @@ def _apply_action(bundle: Bundle, action: dict) -> None:
     path = action["path"]
     kind = action["kind"]
     if kind != "review.json":
-        raise RuntimeError("wave 1 is metadata-only under LIFE-D04; file deletions are disabled")
+        raise RuntimeError("wave 1 is metadata-only; it deletes no files")
     data = json.loads(path.read_bytes().decode("utf-8"))
     for key, value in action["edits"].items():
         if value is None:

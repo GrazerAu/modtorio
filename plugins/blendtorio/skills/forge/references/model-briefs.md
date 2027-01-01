@@ -74,15 +74,15 @@ Write `## Technique plan` after the form references are settled and before model
 fails any brief missing this section or its `Finish` column, and flags visible objects with no row.
 
 Add one row per visible part group (using object names — `Door lintel` covers `Door lintel 0` to
-`2`) and one per material role. Parts hidden at game size need no row. If you cannot fill in
-`Finish`, that part is not designed yet.
+`2`) and one per material role. Parts hidden at game size need no row. Every visible part needs a
+`Finish` entry. A part without one is not designed yet.
 
 | Column | What to write |
 |---|---|
 | Element | The allow-list part this row builds |
 | Target | Exact reference file and region (concept, vanilla peer, or project exemplar) and what makes it read at game size (lit bevel, dark seam, bolt heads, cast shadow) |
-| Candidates | At least two build approaches (from `forge find`, library, recipes, or Blender tools). List only one when a `canonical` recipe binds |
-| Choice | Which candidate looks closest to the target at game size and what the cheaper option loses (effort alone is never a reason) |
+| Candidates | Two build approaches (from `forge find`, library, recipes, or Blender tools) for a proof element, a moving mechanism, or a part no `canonical` recipe covers. Any other part needs only the one you will use |
+| Choice | Which candidate looks closest to the target at game size and, when there are two, what the other loses (effort alone is never a reason) |
 | Finish | Cross-section or profile (never a plain box or cylinder), shared material, cause-driven wear, and game-size details. Any intentionally plain part needs a `plain_parts` waiver with the owner's words |
 | Proof | Close-up and game-size crop proving the choice works |
 

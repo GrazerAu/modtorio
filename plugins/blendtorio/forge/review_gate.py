@@ -1,4 +1,4 @@
-"""Review state and target identity for the optional native review.
+"""Review state and target identity.
 
 Production output does not depend on either.
 """
@@ -54,7 +54,6 @@ def upgrade_state(state: dict | None) -> dict:
     """A schema 2 copy of `state`, a stored state or an empty one, keeping every other field.
     Schema 1 had no stage or critique rounds: it starts at `form` with no rounds counted."""
     state = dict(state or {})
-    state.setdefault("failures", 0)
     if state.get("schema") != STATE_SCHEMA:
         state["stage"] = "form"
         state["critique_rounds"] = dict.fromkeys(CRITIQUE_ROUND_STAGES, 0)
@@ -230,8 +229,8 @@ def target_identity(build: str, spec, *, form: bool = False, render_only=False) 
     vanilla = vanilla_peers.identity(data["vanilla_peers"], paths.factorio_data())
     for name in ("run.py", "forge/contract.py", "forge/bl/render.py", "forge/bl/grade.py", "forge/bl/gen3.py", "forge/bl/line_shaft.py",
                  "forge/bl/rig.py", "forge/bl/sources.py", "forge/sheet.py", "forge/bl/building_fit.py",
-                 "forge/composite.py", "forge/review.py", "forge/review_gate.py", "forge/review_flow.py",
-                 "forge/review_packet.py", "forge/review_critique.py", "forge/promote.py",
+                 "forge/composite.py", "forge/review.py", "forge/review_gate.py",
+                 "forge/review_packet.py", "forge/review_critique.py",
                  "forge/construction.py", "forge/bl/construction.py", "forge/bl/evidence.py",
                  "forge/views.py", "forge/lights.py", "forge/sun.py", "scripts/context.py",
                  "forge/vanilla_peers.py", "forge/footprint_fill.py", "forge/loop_gif.py",
@@ -246,7 +245,6 @@ def target_identity(build: str, spec, *, form: bool = False, render_only=False) 
     if capture.is_file():
         files.append(capture)
     files.append(ROOT / "forge/review_layers.py")
-    files.append(ROOT / "skills/forge/references/review-gate.md")
     from .review_inputs import shared_input
     payload = {paths.display(p): shared_input(p, digest(p), fluid=fluid) for p in files
                if p != adapter_path}

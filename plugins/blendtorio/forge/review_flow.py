@@ -18,8 +18,7 @@ from . import promote as _promote, review_critique as _critique, review_packet a
 if False:  # static AST re-export for content import checks without shadowing _Facade.__getattr__
     from .review_packet import _render_frames  # noqa: F401
     from .promote import (  # noqa: F401
-        accept_owner, capture_preview, capture_review, cmd_capture, preview_current, promote,
-        status,
+        accept_owner, capture_preview, cmd_capture, preview_current, promote, status,
     )
 
 _PARTS = (_packet, _critique, _promote)

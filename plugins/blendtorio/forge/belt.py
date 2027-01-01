@@ -582,7 +582,7 @@ def describe(spec: BeltSpec) -> str:
     return "\n".join(lines)
 
 
-def wiring(spec: BeltSpec, note: str = "") -> str:
+def wiring(spec: BeltSpec) -> str:
     """The `belt_animation_set` block to paste into the mod.
 
     Lives here rather than in `forge.lua` because a belt shares none of that
@@ -591,16 +591,6 @@ def wiring(spec: BeltSpec, note: str = "") -> str:
     underground and a splitter take (`structure_spec`).
     """
     g = geometry(spec)
-    header = [
-        "-- Rendered by the Factorio sprite forge. Do not hand-tune these",
-        "-- numbers: re-render instead, or the Lua and the camera disagree.",
-        f"--   {g.columns} frames x {g.rows} directions, {spec.ppt} px/tile",
-        f"--   flow period {g.flow_period:.4f} tile"
-        f" -> {1.0 / spec.periods_per_tile:.2f}x belt speed",
-    ]
-    if note:
-        header.append(f"--   {note}")
-
     var = spec.id.replace("-", "_") + "_animation_set"
     body = [
         f"local {var} =",
@@ -643,4 +633,4 @@ def wiring(spec: BeltSpec, note: str = "") -> str:
             *(f"  {d}_index = {structure_start_index(d)}," for d in STRUCTURE_STARTS),
             "}",
         ]
-    return "\n".join(header) + "\n\n" + "\n".join(body)
+    return "\n".join(body)

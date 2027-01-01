@@ -61,8 +61,7 @@ EXCEPTIONS
 : A spout that is the building's working part and not a connection, such as a fountain's mouth,
   is modelled; it stands away from every connection's place.
 : A tank with one fluid box takes one connection per direction: the engine draws the box's
-  `pipe_picture` at each joined connection's target tile and nothing at a free one (2.1.25,
-  `store:_workspace/evidence/tank-pipe-picture-probe-2026-11-26/`).
+  `pipe_picture` at each joined connection's target tile and nothing at a free one (2.1.25).
 
 VERIFY
 : `forge review <build>`, `--form` included, refuses a `review.json` without `connections`, and its

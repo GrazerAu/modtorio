@@ -70,8 +70,9 @@ what stayed, changed, or was replaced. Split unrelated fused objects or explain 
 Set `connections` in `review.json` from the north-facing prototype. Use `[]` only after confirming
 the entity has no fluid or heat ports; otherwise
 [plan the fittings](../forge/references/model-connections.md) and declare ports, rotation, hosts,
-and any masonry. Check the next step at any point with `forge next <build>`. In the brief, list at
-least two build techniques per element, name the visual target, and explain the best-looking choice.
+and any masonry. Check the next step at any point with `forge next <build>`. Before modelling, write
+the brief's [technique plan](../forge/references/model-briefs.md#technique-plan). Every visible part
+needs a `Finish` entry, and only the parts its `Candidates` column names need two candidates.
 When making structural changes, account for every character prop from the master and every feature
 the owner praised in a candidate. Ask before dropping a praised one.
 
@@ -137,6 +138,9 @@ for turned solids. Assemblies must explain their joints in `joint_reason`.
 
 ### Owner-directed iteration
 
+Edit a single working `candidate/<variant>.blend`. Save a numbered copy only after the owner has
+seen a version or before a risky edit.
+
 When the owner only asks whether something was done or how it works, check and answer without
 editing. Treat a question that points out a fault as a request to fix that fault only. Change only
 the features the owner asked to change. After two failed revisions, or two rounds of outside
@@ -161,11 +165,16 @@ resource proofs at their checkpoints, and save full validation for approval.
      [moving-groups.md](../forge/references/moving-groups.md).
    Run `forge review <build> --source <candidate.blend>` for entities and items. Fix measured
    findings together, inspect the images against the brief, references, family, and vanilla peers,
-   and fix or explain richness outliers.
-2. Run an independent critique, then run `forge capture <build>`. Before approval, use Blender
-   pictures only. Show one daytime building loop at game speed or the item board; send extra views
-   only if asked.
-3. Once the owner approves, run `forge review <build> --accept-owner`, then `forge promote <build>`.
+   and fix or explain richness outliers. Review leaves `<candidate>.png` and, when it moves,
+   `<candidate>.webp` beside the candidate. Commit them with it.
+2. Get an independent critique. For who runs it, what they receive and when to stop, follow the
+   [critique loop](../forge/references/review-gate.md#critique-loop). Record its JSON with
+   `forge review <build> --critique <file.json> --packet <packet>`.
+3. Run `forge capture <build>`. Before approval, use Blender pictures only. Show one daytime
+   building loop at game speed or the item board; send extra views only if asked or to explain a
+   fault.
+4. Once the owner approves, run `forge review <build> --accept-owner`, then `forge promote <build>`.
+   Both commit the files they replace, so make no backup copies. Git holds the old model.
    Hand off to `blendtorio:render` for production rendering, installation checks, and receipts, then
    update records and commit.
 

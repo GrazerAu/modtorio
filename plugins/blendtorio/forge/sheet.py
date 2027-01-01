@@ -234,15 +234,13 @@ def pack(
         with open(metadata_path, "w", encoding="utf-8") as handle:
             json.dump(metadata, handle, indent=2, sort_keys=True)
             handle.write("\n")
-        from .lua import wiring
-        lua_path = os.path.join(stage_root, "wiring.lua")
-        with open(lua_path, "w", encoding="utf-8") as handle:
-            handle.write(wiring(spec, packed=metadata) + "\n")
+        from .lua import FOOTPRINT, write_wiring
+        write_wiring(stage_root, spec, packed=metadata)
 
         managed = {
             filename_for(spec, name, direction)
             for direction in (directions or (None,)) for name in spec.passes
-        } | {"sheet-metadata.json", "wiring.lua", ICON_SOURCE}
+        } | {"sheet-metadata.json", "wiring.lua", FOOTPRINT, ICON_SOURCE}
         # Split files ship by name from the metadata; a previous pack's tiles
         # beyond this pack's count retire with it.
         managed.update(split_files(metadata))

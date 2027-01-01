@@ -28,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -961,8 +962,8 @@ def cmd_diag(args: argparse.Namespace) -> int:
 # ------------------------------------------------------------------------------- accept
 
 def cmd_review(args: argparse.Namespace) -> int:
-    from forge.review_flow import (ReviewFindings, accept_owner, review,
-                                   capture_review, critique_review, preview)
+    from forge.review_flow import (ReviewFindings, accept_owner, critique_review, preview,
+                                   remove_stale_snapshots, review, save_pictures)
     fresh, reuse = getattr(args, "fresh", False), getattr(args, "reuse_render", None)
     if (fresh or reuse) and (not args.source or args.preview or args.form or args.packet):
         raise SystemExit("--fresh and --reuse-render require a full source review")
@@ -974,6 +975,11 @@ def cmd_review(args: argparse.Namespace) -> int:
              for key in ("facings", "frames", "passes") if getattr(args, "preview_" + key, None)}
     if scope and not args.preview:
         raise SystemExit("review selectors require --preview")
+    if (folder := args.packet or reuse) and not Path(folder).is_dir():
+        raise SystemExit(f"forge review: {folder} is gone. Review folders are deleted after 7 quiet days. "
+                         f"Run forge review {args.build} --source <candidate.blend> again")
+    if args.source:
+        remove_stale_snapshots(args.build)
     if args.preview:
         result = preview(args.build, Path(args.source), **scope)
         _supplied_table(result.get("supplied_geometry"))
@@ -994,16 +1000,15 @@ def cmd_review(args: argparse.Namespace) -> int:
                                      Path(args.packet) if args.packet else None)
             print(json.dumps(result, indent=2))
             return 0
+        if args.capture:
+            raise ValueError("--capture is retired: use --critique and --accept-owner instead")
         if args.accept_expert:
             raise ValueError("--accept-expert is retired with the slow finish checks: use the "
                              "moving version of the material, or name the part in the build's "
                              "FINISH_ALLOW with the reason")
-        if args.capture:
-            result = capture_review(args.build, Path(args.capture))
-        else:
-            result = review(args.build, Path(args.source), form=True) if args.form else review(
-                args.build, Path(args.source), **({"fresh": True} if fresh else {}),
-                **({"reuse_render": Path(reuse)} if reuse else {}))
+        result = review(args.build, Path(args.source), form=True) if args.form else review(
+            args.build, Path(args.source), **({"fresh": True} if fresh else {}),
+            **({"reuse_render": Path(reuse)} if reuse else {}))
     except ReviewFindings as exc:
         _richness_table(exc.packet)
         _fill_table(_fill_record(exc.packet))
@@ -1017,11 +1022,11 @@ def cmd_review(args: argparse.Namespace) -> int:
             failed["supplied_geometry"] = exc.supplied_geometry
         print(json.dumps(failed, indent=2))
         return 1
-    if not args.capture:
-        _richness_table(Path(result["packet"]))
-        _fill_table(_fill_record(Path(result["packet"])))
-        _tree_table(_tree_record(Path(result["packet"])))
-        _supplied_table(result.get("supplied_geometry"))
+    result["pictures"] = save_pictures(args.build, Path(args.source), Path(result["packet"]))
+    _richness_table(Path(result["packet"]))
+    _fill_table(_fill_record(Path(result["packet"])))
+    _tree_table(_tree_record(Path(result["packet"])))
+    _supplied_table(result.get("supplied_geometry"))
     print(json.dumps(result, indent=2))
     return 0
 
@@ -1084,8 +1089,7 @@ def _review_stage(build: str) -> dict:
     stored = read_state(build)
     state = upgrade_state(stored) if stored else {}
     return {"stage": state.get("stage", "new"), "critique_rounds": state.get("critique_rounds"),
-            "failures": state.get("failures", 0), "accepted": state.get("accepted"),
-            "last_failed": state.get("last_failed"), "cap": MAX_CRITIQUE_ROUNDS}
+            "accepted": state.get("accepted"), "cap": MAX_CRITIQUE_ROUNDS}
 
 
 def _stage_line(row: dict) -> str:
@@ -1212,7 +1216,7 @@ def next_step(build: str) -> dict:
     stage, rounds, cap = row["stage"], row["critique_rounds"] or {}, row["cap"]
     result = {"build": found.id, "bundle": paths.display(bundle) if bundle else None,
               "stage": stage, "critique_rounds": row["critique_rounds"], "cap": cap,
-              "failures": row["failures"], "candidate": None}
+              "candidate": None}
 
     def step(action: str, reason: str, command: str | None = None) -> dict:
         return {**result, "action": action, "reason": reason, "command": command}
@@ -1228,9 +1232,6 @@ def next_step(build: str) -> dict:
         candidate = _latest_candidate(bundle)
         result["candidate"] = paths.display(candidate) if candidate else None
         return step("resource", _resource_steps(build))
-    if row["failures"] >= 6:
-        return step("escalate", f"{row['failures']} failed reviews recorded; stop and revisit "
-                    "the brief with the owner")
     if rounds.get(stage, 0) >= cap:
         return step("escalate", f"{stage} critique cap reached ({rounds[stage]}/{cap}) without "
                     "present or approve with fixes; take the open findings to the owner, whose "
@@ -1268,9 +1269,6 @@ def next_step(build: str) -> dict:
             return step("declaration", f"Check review.json: {exc}")
     review = (f'forge review {build} --source "{candidate}"'
               + (" --form" if review_stage == "form" else ""))
-    if ((row["last_failed"] or {}).get("source") or "").upper() == source_sha:
-        return step("revise", "the last review of this candidate failed its checks; fix the "
-                    "findings, save the candidate and review it again", review)
     root = (paths.out_dir(build if item else spec.id) / "review").resolve()
     packet = _packet_for(root, build, review_stage, source_sha)
     if packet is None:
@@ -1366,21 +1364,6 @@ def parser() -> argparse.ArgumentParser:
         sub = commands.add_parser(name, help=help, description=help)
         sub.set_defaults(func=func, needs_content=content, extra=[])
         return sub
-
-    from forge import storage
-    report = verb("storage", storage.command, "inventory output by asset and attempt family or save a rollback copy without deleting files",
-                  content=False)
-    recovery = report.add_mutually_exclusive_group()
-    recovery.add_argument("--archive-unbound", metavar="BUILD",
-                          help="preserve an unmatched old acceptance and allow its replacement")
-    recovery.add_argument("--save-rollback", type=Path, metavar="PACKET",
-                        help="copy a trusted review source and visual, then reopen in Blender to check dependencies")
-    report.add_argument("--csv", action="store_true", help="print one row per family, with logical byte counts")
-
-    report.add_argument("--retirement-plan", type=Path, action="append", default=[], metavar="DIR",
-                        help="dry run only. Check handoffs in DIR and verify accepted masters. Repeat for more handoffs.")
-    report.add_argument("--records", type=Path, action="append", default=[], metavar="DIR",
-                        help="with --retirement-plan, check additional documents for explicit references")
 
     setup = verb("setup", cmd_setup, "find Blender, Python packages and the live-session "
                  "provider; report export and live-authoring readiness; write the user config",
@@ -1494,13 +1477,13 @@ def parser() -> argparse.ArgumentParser:
     diag.add_argument("tool", nargs="?")
     diag.add_argument("rest", nargs=argparse.REMAINDER)
 
-    review = verb("review", cmd_review, "render a saved candidate's review packet and record "
-                  "the reviewer's verdict")
+    review = verb("review", cmd_review, "render a saved candidate's review packet, and record "
+                  "a critique or the owner's acceptance")
     review.add_argument("build")
     mode = review.add_mutually_exclusive_group(required=True)
     mode.add_argument("--source")
+    # Retired; they only say what replaced them, and go in the next engine series.
     mode.add_argument("--capture", help=argparse.SUPPRESS)
-    # Retired; it only says what replaced it, and goes in the next engine series.
     mode.add_argument("--accept-expert", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--accept-owner", action="store_true",
                       help="record the owner's acceptance of the latest prepared review packet, "
@@ -1612,6 +1595,12 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except workers.AdmissionTimeout as exc:
         return exc.report()
+    except ValueError as exc:
+        if args.command not in ("review", "capture", "promote"):
+            raise
+        traceback.print_exc()
+        print(f"forge {args.command}: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

@@ -413,7 +413,9 @@ def capture(wanted: list[dict], data: Path, index: dict) -> dict[tuple[str, str]
             for row in rows:
                 results[(row["entity"], row["direction"])] = store(row, version)
         except (Exception, SystemExit) as exc:  # a refused or failed launch leaves the peers partial
-            reason = f"the capture failed: {exc}" + (f" (kept {scratch})" if scratch.exists() else "")
+            for name in ("game", "frames"):
+                shutil.rmtree(scratch / name, ignore_errors=True)
+            reason = f"the capture failed: {exc} (logs in {scratch})"
             for job in jobs:
                 results.setdefault((job["entity"], job["direction"]), reason)
             continue

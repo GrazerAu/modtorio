@@ -1194,14 +1194,14 @@ def _inspect_all(job: dict) -> dict:
     return {item["key"]: _inspect(item) for item in job["assets"]}
 
 
-def _rollback(job: dict) -> dict:
-    """Open a saved copy in isolation and reject unresolved as well as live file references."""
+def _outside(job: dict) -> dict:
+    """The files each saved model reads from outside itself, missing ones included."""
     import bpy
 
     out = {}
     for blend in job["blends"]:
         if "FINISHED" not in bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False, use_scripts=False):
-            raise LibraryError("Blender did not open the rollback source")
+            raise LibraryError(f"Blender did not open {blend}")
         # `bpy.utils.blend_paths` also lists the file each appended part came from, which Blender
         # never opens again. A linked block's own paths start from its library's folder.
         external = {str(Path(bpy.path.abspath(p, library=block.library)).resolve())
@@ -1212,7 +1212,7 @@ def _rollback(job: dict) -> dict:
     return out
 
 
-BLENDER_OPS = {"rollback": _rollback, "inspect": _inspect_all, "deps": _deps, "append": _append,
+BLENDER_OPS = {"outside": _outside, "inspect": _inspect_all, "deps": _deps, "append": _append,
                "materials": _materials, "core_materials": _core_materials}
 
 

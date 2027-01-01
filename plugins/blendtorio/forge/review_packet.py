@@ -72,7 +72,6 @@ def _config(build: str, *, form: bool = False) -> dict:
     base = paths.record_base(build)
     for name in (data["brief"], *data.get("design_references", [])):
         evidence_input(base, name)
-    _reviewer_selection(data)
     _blockout_collections(data)
     _reference_scales(data)
     if form:
@@ -2040,16 +2039,8 @@ def _outputs(spec, packet: Path, indices: list[int], started_ns: int,
     return record
 
 
-def _reviewer_selection(config: dict) -> dict:
-    """Select the default reviewer or an allowed asset-local effort override."""
-    default = {"model": "gpt-6.1-sol", "reasoning_effort": "high", "fork_turns": "none"}
-    selected = config.get("native_reviewer", default)
-    allowed = {("gpt-6.1-sol", effort, "none") for effort in ("medium", "high")}
-    if (not isinstance(selected, dict) or set(selected) != set(default)
-            or any(not isinstance(selected[key], str) for key in default)
-            or tuple(selected[key] for key in default) not in allowed):
-        raise ValueError("native_reviewer must select gpt-6.1-sol at medium or high with fork_turns=none")
-    return dict(selected)
+REVIEWER = {"model": "gpt-6.1-sol", "reasoning_effort": "high", "fork_turns": "none"}
+"""The reviewer launch fields every `native-review-request.json` carries."""
 
 
 def _covers_by_eye(checks) -> list[str]:
@@ -2061,11 +2052,8 @@ def _covers_by_eye(checks) -> list[str]:
 
 def _expected_native_request(packet: Path, config: dict, manifest: dict) -> dict:
     """Reconstruct every operational reviewer field from canonical packet data."""
-    selected = _reviewer_selection(config)
-    if manifest.get("native_reviewer") != selected:
-        raise ValueError("review manifest reviewer selection differs from asset declaration")
     base = paths.record_base(manifest["build"])
-    request = {"provider": "collaboration.spawn_agent", **selected,
+    request = {"provider": "collaboration.spawn_agent", **REVIEWER,
                "review_key": manifest["key"],
                "manifest_sha256": digest(packet / "manifest.json"),
                "manifest": {key: manifest[key] for key in
@@ -2125,7 +2113,7 @@ def _validate_packet_images(packet: Path, manifest: dict) -> None:
 
 
 def _native_request(packet: Path, config: dict, manifest: dict) -> dict:
-    """The active Codex agent dispatches this exact packet to a fresh reviewer."""
+    """Write the packet's `native-review-request.json`, the critic's whole input, and return it."""
     request = _expected_native_request(packet, config, manifest)
     path = packet / "native-review-request.json"
     path.write_text(json.dumps(request, sort_keys=True, indent=2) + "\n",
@@ -2386,49 +2374,6 @@ def _validate_packet_checks(spec, config: dict, manifest: dict) -> None:
         raise ReviewFindings(findings)
 
 
-def _validate_visual_gate(name: str, gate: dict, packet: Path, manifest: dict,
-                          request: dict) -> None:
-    """Require observations of current supplied pixels, rather than a bare PASS."""
-    if (not isinstance(gate, dict) or set(gate) != {"status", "evidence", "observations"}
-            or gate["status"] not in ("PASS", "FAIL", "N/A")
-            or not isinstance(gate["evidence"], str) or not gate["evidence"].strip()
-            or not isinstance(gate["observations"], list)):
-        raise ValueError(f"invalid native gate {name}")
-    if gate["status"] == "N/A":
-        if name not in ("G4", "G6") or gate["observations"]:
-            raise ValueError(f"invalid native gate {name}")
-        return
-    if not gate["observations"]:
-        raise ValueError(f"native gate {name} needs visual observations")
-    supplied = {Path(path).resolve() for path in request["images"]}
-    for row in gate["observations"]:
-        if (not isinstance(row, dict) or set(row) != {"image", "region", "observed", "comparison"}
-                or any(not isinstance(row[key], str) or not row[key].strip()
-                       for key in ("image", "observed", "comparison"))):
-            raise ValueError(f"invalid visual observation for {name}")
-        image = (packet / row["image"]).resolve()
-        if (Path(row["image"]).is_absolute() or not paths.within(image, packet)
-                or image not in supplied or row["image"] not in manifest["content_sha256"]
-                or not image.is_file() or digest(image) != manifest["content_sha256"][row["image"]]):
-            raise ValueError(f"visual observation for {name} must name a current supplied image")
-        region = row["region"]
-        with Image.open(image) as pixels:
-            width, height = pixels.size
-        if (not isinstance(region, list) or len(region) != 4
-                or any(type(value) is not int for value in region)
-                or not (0 <= region[0] < region[2] <= width
-                        and 0 <= region[1] < region[3] <= height)):
-            raise ValueError(f"visual observation for {name} has an invalid pixel region")
-    if name == "G4" and gate["status"] == "PASS" and request.get("covers_by_eye"):
-        picture = f"raw/{manifest['asset_id']}/{COVER_PICTURE}"
-        seen = {row["observed"].partition(":")[0].strip() for row in gate["observations"]
-                if row["image"] == picture and row["observed"].partition(":")[2].strip()}
-        missing = sorted(set(request["covers_by_eye"]) - seen)
-        if missing:
-            raise ValueError(f"G4 needs a {COVER_PICTURE} observation for each of {', '.join(missing)}. "
-                             "Start each observation with the place key and a colon.")
-
-
 # A queue ticket is process-owned. Keep the wait log environment local to one
 # review at a time even when a caller uses several threads in one interpreter.
 _review_thread = threading.RLock()
@@ -2518,12 +2463,6 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
     family_sources = _family_sources(config)
     state = upgrade_state(read_state(build))
     brief_hash = _brief_identity(config, paths.record_base(build))
-    if state.get("failures", 0) and state.get("brief_sha256") != brief_hash:
-        raise ValueError("design brief changed after failure; a user-approved reset is required")
-    if state.get("failures", 0) >= 6:
-        raise ValueError("six failed reviews recorded; stop and revisit the design brief")
-    if state.get("last_failed") == {"source": source_hash, "target": target}:
-        raise ValueError("unchanged failed source and brief cannot trigger another review")
     packet = paths.out_dir(spec.id) / "review" / hashlib.sha256(
         f"{source_hash}:{target}".encode()).hexdigest()[:20]
     request = _request_identity(build, spec, candidate)
@@ -2546,7 +2485,7 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
             if target_identity(build, spec) != target:
                 raise ValueError("review inputs changed while the cached packet was loading")
             return {"status": "NEEDS_NATIVE_REVIEW", "packet": str(packet),
-                    "native_request": native, "failures": state["failures"],
+                    "native_request_path": str(packet / "native-review-request.json"),
                     "advisories": manifest.get("advisories", []),
                     "critiques": _critiques(packet)}
         if (packet / "manifest.json").is_file():
@@ -2722,7 +2661,6 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
                 "brief_sha256": brief_hash,
                 "brief_decisions": _brief_decisions(
                     paths.resolve(paths.record_base(build), config["brief"])),
-                "native_reviewer": _reviewer_selection(config),
                 "conditional": {"motion": motion, "connections": bool(_connections(config, spec))},
                 "checks": checks,
                 "production_pixels": pixel_records(spec, packet / "raw", indices),
@@ -2741,9 +2679,9 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
         manifest["supplied_geometry"] = supplied
     (packet / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                                            encoding="utf-8", newline="\n")
-    native = _native_request(packet, config, manifest)
+    _native_request(packet, config, manifest)
     result = {"status": "NEEDS_NATIVE_REVIEW", "packet": str(packet),
-              "native_request": native, "failures": state["failures"],
+              "native_request_path": str(packet / "native-review-request.json"),
               "advisories": advisories, "critiques": _critiques(packet),
               "timings": clock.record()}
     if supplied is not None:
@@ -2772,8 +2710,14 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
         if target_identity(build, spec, form=True) != target:
             raise ValueError("form review inputs changed while the cached packet was loading")
     else:
-        packet.mkdir(parents=True)
         base = paths.record_base(build)
+        brief = evidence_input(base, config["brief"])
+        quoted, unchecked = _owner_quote_check(
+            brief, base / OWNER_LOG,
+            _accepted_owner_items(build, brief, _brief_identity(config, base)))
+        if quoted:
+            raise ReviewFindings(quoted, unchecked, timings=clock.record())
+        packet.mkdir(parents=True)
         started_ns = time.time_ns()
         try:
             with clock.stage("render"):
@@ -2806,11 +2750,6 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
             findings, _ = _fill_findings(build, spec, packet)
         with clock.stage("tree"):
             findings += _tree_findings(build, spec, packet)[0]
-        brief = evidence_input(base, config["brief"])
-        quoted, unchecked = _owner_quote_check(
-            brief, base / OWNER_LOG,
-            _accepted_owner_items(build, brief, _brief_identity(config, base)))
-        findings += quoted
         advisories += unchecked + _reference_advisories(config)
         with clock.stage("parts"):
             parts = _part_closeups(build, snapshot, packet, {
@@ -2842,7 +2781,6 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
                     "target": target, "key": key, "samples": samples, "peers": peers,
                     "family": family, "brief_decisions": _brief_decisions(
                         evidence_input(base, config["brief"])),
-                    "native_reviewer": _reviewer_selection(config),
                     "conditional": {"motion": False, "connections": bool(_connections(config, spec))},
                     "advisories": advisories, "exemplars": exemplars, "parts": parts,
                     "form_images": form_images,
@@ -2858,8 +2796,9 @@ def _review_form(build: str, spec, config: dict, candidate: Path, snapshot: Path
             manifest["reference_board"] = references
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                                  encoding="utf-8", newline="\n")
-        request = _native_request(packet, config, manifest)
-    return {"status": "NEEDS_FORM_CRITIQUE", "packet": str(packet), "native_request": request,
+        _native_request(packet, config, manifest)
+    return {"status": "NEEDS_FORM_CRITIQUE", "packet": str(packet),
+            "native_request_path": str(packet / "native-review-request.json"),
             "advisories": manifest["advisories"], "critiques": _critiques(packet),
             "timings": clock.record()}
 

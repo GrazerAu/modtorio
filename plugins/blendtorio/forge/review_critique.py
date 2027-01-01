@@ -245,7 +245,7 @@ def critique_review(build: str, critique_path: Path, packet: Path | None = None,
     """Bind an independent critique to a prepared review packet, the latest by default, and
     store it there as `critique-<stage>.json`. The critique is advice: it grants no acceptance
     and blocks none. It refuses a packet whose manifest, candidate bytes or evidence changed
-    after it was prepared, as a native capture does."""
+    after it was prepared."""
     import datetime
     if _item_build(build):
         from . import item_review

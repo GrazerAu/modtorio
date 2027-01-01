@@ -9,6 +9,9 @@ nothing a reviewer looks at, so every review keeps the key these exact versions 
 `_RESUME`: an interrupted review continues from its finished frames. The frames, checks and
 pictures a reviewer judges stay the same, so open reviews keep their key.
 
+`_MESSAGES`: a missing render says what to run again, and a failed capture of vanilla peers deletes
+its game. No picture or check changes.
+
 `_SHARED`: keep unrelated review targets unchanged when the pipe check lands.
 
 Seven shared files changed only to connect the check to full fluid reviews.
@@ -19,6 +22,16 @@ checks still use the digest of the actual bytes.
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
+_MESSAGES = {
+    "forge/item_review.py": (
+        "d5eefa630a661f0f3eb5147d6e8492caafeceab38c870fe8dcffd04634cb983b",
+        "67da4592c9eefb8c5a4b857375c31a78e2095529ec9132485915c41989b140e3",
+    ),
+    "forge/vanilla_peers.py": (
+        "789ed2e69b9e5b22e24d1fe373055a2d8c3dac9af46984f2d08485decaba177c",
+        "c14d6d868f235027894273bcd5a39e6643cbcecb2f65a29638c3b70d2d94730b",
+    ),
+}
 _PACKED = {
     "forge/item_review.py": (
         "93a90bca2ec11855cc1d3e51281e6ad326748ff3fdce511b1a7871405c77ac06",
@@ -89,7 +102,7 @@ def shared_input(path: Path, current: str, *, fluid: bool = False) -> str:
     if path.is_relative_to(_ROOT):
         name = path.relative_to(_ROOT).as_posix()
         # The pipe check does change what a fluid building's review covers.
-        for table in (_PACKED, _RESUME, _PREVIEW, *(() if fluid else (_SHARED,))):
+        for table in (_MESSAGES, _PACKED, _RESUME, _PREVIEW, *(() if fluid else (_SHARED,))):
             pair = table.get(name)
             if pair and current == pair[0]:
                 current = pair[1]
