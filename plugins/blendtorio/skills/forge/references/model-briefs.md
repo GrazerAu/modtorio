@@ -1,136 +1,138 @@
-# Briefs
+# Writing a build brief
 
-Read when: writing or revising a bundle's `brief.md`, its technique plan, its working cycle or
-its source tags.
+Read when: writing or updating a bundle's `brief.md`, its technique plan, its working cycle, its
+owner tags, or a part-reuse decision.
 
-Keep one current `brief.md` in the bundle. Resolve routine choices yourself; ask only when a
-choice changes the intended result, source authority or external effects. Do not add an approval
-step to an already authorized brief.
+Keep one current `brief.md` per bundle. Settle routine modelling choices yourself; ask the owner
+only when a choice changes the intended result, source authority, or external behaviour. Do not
+add an extra approval step to an already authorized brief.
 
 ## Required design decisions
 
-Research real references for the building's period and function before writing design options.
-Start from the owner's references. Search images for the structural details still missing, with
-two or three targeted queries, and inspect two to five clear photographs or drawings. Record each
-URL or attachment path in the brief, and take three to seven structural anchors from them:
-silhouette, proportions, openings, supports, joints and the feature that identifies the object.
-References are evidence; do not trace them or carry their marks into the asset.
+Research real-world references for the building's era and job before pitching design options.
+Start from the owner's references. Search images for any missing structural details using two or
+three targeted queries, and inspect two to five clear photographs or drawings. Record each URL or
+attachment path in the brief, and note three to seven structural anchors from them: silhouette,
+proportions, openings, supports, joints, and the key feature that identifies the object. Treat
+references as evidence — do not trace them or copy logos and marks into the asset.
 
-- For a machine, two sentences first: what enters, what acts and what leaves, and which one body
-  takes the force (`model-form.md`).
-- Purpose and how it works, from the real prototype and locale when a consumer project exists.
-  A standalone asset uses the supplied brief without inventing a recipe.
-- The three dominant visual reads, ranked. Two to five vanilla peers, each for a named comparison:
-  massing, dominant surface, and each liquid or pipe surface. `peers.png` sets them beside the
-  candidate at 64 px a tile.
-- Massing before parts: footprint in tiles, the primary form and why it is not a box, the one tall
-  element and its off-centre side, and the plan outline with its curved or oblique runs
-  (`model-buildings.md`). Size the footprint from what the building holds and from its family,
-  not from the prototype it replaces.
-- Connections: whether it rotates, whether the body is one view or per facing, and the body face
-  behind each connection's place in every facing, drawn from `forge.connections.declare` on the
-  massing board. A place with no face moves before the owner approves the massing. The body
-  carries no fitting there; the kit draws it (`model-connections.md`).
-- Routes: walk the building as its workers do. Every door, stair, ramp, ladder, gate and pier
-  names what it joins at both ends. A route ending in a wall, water or a drop is a fault.
-- A concept blockout of plain masses in the shipping projection, its silhouette beside the
-  nearest family member's. Check each allow-list row in the game-camera image against the rubric
-  (`review-gate.md`) before the owner sees it. The request lists each row's job, where the
-  blockout shows it, and each state the prototype shows the player with its part or "not shown".
-  Get the massing approved before the technique plan. For a new machine the request is the
-  three clay bodies in `model-form.md`. A draft being refined needs no blockout: show it beside
-  its refined version.
-- Family: the project's accepted builds of similar structure, in `review.json` `family`, with the
-  parts and materials shared. A building without one says so.
-- References by exact file and what each establishes: form, palette or finish. An owner-supplied
-  image stays the reference for what they named unless they say otherwise.
+Cover each of these decisions in the brief:
+
+- **Two-sentence machine summary (machines only):** State what enters, what acts on it, what
+  leaves, and which single main body takes the force of that work (`model-form.md`).
+- **Role and gameplay purpose:** Take this from the real prototype and locale when working in a
+  consumer mod. For a standalone asset, follow the supplied brief without inventing a recipe.
+- **Top three reads and vanilla peers:** Rank the three things a player should notice first. Pick
+  two to five vanilla peers, naming what each peer checks (massing, main surface, liquid, or pipe
+  surface). `peers.png` places them beside your model at `64 px/tile`.
+- **Massing before details:** State the tile footprint, the main shape and why it is not a box,
+  the single tall off-centre feature, and any curves or angled walls in plan (`model-buildings.md`).
+  Size the footprint for what the building holds and its family — not just the prototype it replaces.
+- **Connections and views:** State which parts turn or flip and whether the body uses one view or
+  multiple views. Run `forge.connections.declare` so every facing shows on the massing board, and
+  mark the wall, kit vessel, or ground route at each fluid port. Fix unsupported joints before
+  massing approval; the kit draws the fluid fittings (`model-connections.md`).
+- **Worker routes (houses, yards and compounds only):** Every door, stair, ramp, ladder, gate and
+  pier must connect two real places. On a machine, leave out walkways, ladders and railings unless
+  the owner asks, and let its equipment form the outer edge, not a wall.
+- **Massing approval:** Show a plain-mass blockout under the shipping camera beside the nearest
+  family member's silhouette. Check every allow-list item in the game-camera image against
+  `review-gate.md` before showing the owner, listing each item's job, where it sits in the
+  blockout, and how each prototype state appears (or `"not shown"`). Get massing approved before
+  writing the technique plan. For a new machine, show the three clay bodies from `model-form.md`.
+  A draft being refined needs no blockout — show it beside your refined version.
+- **Building family:** List accepted builds of similar structure in `review.json` `family`, naming
+  the parts and materials shared (or state that the building has no family).
+- **Design references:** List every reference by exact file path and what it controls (shape,
+  palette, or finish). An owner-supplied image stays authoritative for what they named unless they
+  override it:
 
   ```markdown
   - `references/owner-tank.png`: finish and palette of copper and lead [owner 2026-10-18: "match this image"]
   ```
 
-- Resolve a colour or material word with more than one swatch (ochre, bronze) with the owner
-  before material work, and record the sRGB value beside their words.
-- Material roles and intended finish. Recipe-driven surface shares apply only when project
-  guidance requires them.
-- Ask whether the project uses vanilla's 45-degree camera. Record another camera and its source
-  scene; it puts the build outside the projection contract (`render-projection.md`).
-- Ground footprint, collision bounds, selection bounds, projected envelope and permitted overhang
-  per side, in tiles. Overhang past one tile sets `shadow_margins`. Say whether each restriction
-  applies to ground geometry or rendered pixels.
-- A detail allow-list: each major visible component with its function, what it connects or
-  supports, and its game-size read. For each accessory and plant, name the part or sprite it
-  reuses. Add a row when design justifies a component rather than explaining geometry afterwards.
-- For a machine: loop or stroke cycle, each mechanism with its job and opening, travel or strokes,
-  and the passes carrying its working state (`model-mechanisms.md`), plus a working cycle section.
-- Plan the game-size criteria per moving member, liquid and surface: size in pixels, load colour,
-  and the features and grime that break each surface, with their cause.
+- **Exact colour swatches:** If a colour or material name has multiple swatches (like ochre or
+  bronze), settle it with the owner before texturing and record the sRGB value beside their words.
+- **Materials and camera:** State material roles and target finishes (apply recipe-driven surface
+  shares only when project rules require them). Confirm whether the project uses vanilla's 45°
+  camera; record any other camera and its scene, noting it sits outside `render-projection.md`.
+- **Bounds and overhang:** State ground footprint, collision box, selection box, projected frame,
+  and allowed overhang per side in tiles (overhang past `1` tile requires `shadow_margins`), and
+  note whether each limit applies to ground geometry or rendered pixels.
+- **Detail allow-list:** List each major visible part with its purpose, what supports or joins it,
+  and how it reads at game size. Name the reused library part or sprite for every prop and plant.
+  Add rows to justify planned parts, not to excuse geometry after the fact.
+- **Machine motion and game-size checks:** For every machine with an animated or working layer,
+  name the loop or stroke cycle, each mechanism's job, opening, and travel, and which passes draw
+  the working state (`model-mechanisms.md`), plus a `## Working cycle` section. Record game-size
+  targets for every moving part, liquid, and surface (size in pixels, load colour, and the
+  features and grime that break up each surface along with their physical cause).
 
 ## Technique plan
 
-Write `## Technique plan` before modelling, after the form references are chosen. `forge review`
-fails a brief without it or without its `Finish` column, and lists visible parts no row names.
+Write `## Technique plan` after the form references are settled and before modelling. `forge review`
+fails any brief missing this section or its `Finish` column, and flags visible objects with no row.
 
-One row per visible part, named as its objects are (`Door lintel` covers `Door lintel 0` to `2`),
-and one per material role. Parts hidden at game size need no row. A row that cannot fill `Finish`
-is a part not yet designed.
+Add one row per visible part group (using object names — `Door lintel` covers `Door lintel 0` to
+`2`) and one per material role. Parts hidden at game size need no row. If you cannot fill in
+`Finish`, that part is not designed yet.
 
-| Column | Content |
+| Column | What to write |
 |---|---|
-| Element | The allow-list row it builds. |
-| Target | The feature to match, by file and region (concept, vanilla peer or project exemplar), and what it is made of at game size: a lit bevel, a dark seam, bolt heads, a cast shadow. |
-| Candidates | At least two ways to build it, from `forge find`, the library, the recipes and the Blender manual. One only when a `canonical` recipe binds. |
-| Choice | The candidate that reads closest to the target at game size, and what the cheaper one loses. Effort is not a reason. |
-| Finish | Section or profile (never a bare box or cylinder), shared material, wear by cause, and the detail that must read at game size. A plain part needs a `plain_parts` waiver with the owner's words. |
-| Proof | A close-up and the game-size crop showing the choice working. |
+| Element | The allow-list part this row builds |
+| Target | Exact reference file and region (concept, vanilla peer, or project exemplar) and what makes it read at game size (lit bevel, dark seam, bolt heads, cast shadow) |
+| Candidates | At least two build approaches (from `forge find`, library, recipes, or Blender tools). List only one when a `canonical` recipe binds |
+| Choice | Which candidate looks closest to the target at game size and what the cheaper option loses (effort alone is never a reason) |
+| Finish | Cross-section or profile (never a plain box or cylinder), shared material, cause-driven wear, and game-size details. Any intentionally plain part needs a `plain_parts` waiver with the owner's words |
+| Proof | Close-up and game-size crop proving the choice works |
 
-Study the target before listing candidates: enlarge the peer's crop and record how many pixels its
-bevel, seam, shadow and highlight take. Exemplars are listed in `<content>/<project>/style.json`
-`exemplars`; without them the vanilla peers are the bar. Propose an accepted build's frame as an
-exemplar.
+Before listing candidates, zoom in on the target peer and measure how many pixels its bevel, seam,
+shadow, and highlight take. Check `<content>/<project>/style.json` `exemplars` for project bars
+(otherwise use vanilla peers), and propose accepted frames as future exemplars.
 
-Once the body is agreed, build the hardest element first to finished quality (form checkpoint, the
-`blendtorio:model` skill). When its proof falls short, change the technique rather than polishing a weak one later.
+Once the body is agreed, build the hardest element first to final quality (the form checkpoint in
+`blendtorio:model`). If its proof looks weak, change techniques right away instead of polishing a weak
+one later.
 
 ## Working cycle
 
-A machine's brief has `## Working cycle`, written before modelling from `model-mechanisms.md`. A
-building with no animated or working layer needs none.
+Add `## Working cycle` to the brief of every machine with an animated or working layer before
+modelling (following `model-mechanisms.md`). Static buildings with no animated or working layer
+skip it.
 
-- Flow: where material enters, what happens, where it leaves, and which layer shows the middle
-  stage (workpiece, fluid, dust, glow, smoke or a mechanism).
-- Strategy: the "where the work shows" row the machine follows and the moving region's share.
-- Cycle: loop, stroke cycle or state chain; frames, `animation_speed`, loop length at base speed.
-  Each sub-loop played with `repeat_count` divides the cycle's frame count.
-- Mechanisms: how many times each repeats in the loop, a number that divides the frame count where
-  it can, such as 4 buckets in 64 frames and not 5, and the pictures it needs.
-- Beats: one row per span.
+- **Flow:** Where material enters, what happens to it, where it leaves, and which layer shows the
+  middle step (workpiece, liquid, dust, glow, smoke, or mechanism).
+- **Strategy:** Which "where the work shows" strategy the machine uses and the moving area's share.
+- **Cycle:** Continuous loop, stroke cycle, or state chain; frame count, `animation_speed`, and
+  cycle length at base speed. Any sub-loop using `repeat_count` must divide the cycle's frame count.
+- **Mechanisms:** How many times each mechanism repeats per loop (pick counts that divide the frame
+  count cleanly, like `4` buckets in `64` frames rather than `5`) and how many frames it needs.
+- **Beats:** One row per motion span:
 
   | Frames | Part | What happens | Sound accent | Restart hidden by |
   |---|---|---|---|---|
 
-  Every moving part's last column names its technique: pattern pitch, start pose, held pose,
-  occluder (an allow-list part) or light peak.
-- States: idle, stopping (`fadeout` or not), night, frozen and status signal; whether the shadow
-  animates and which part leaves the silhouette.
-- Tint: one row per recipe or resource channel, the part it colours, its share of the sprite, and
+  Fill the last column for every moving part with its exact seam technique: pattern pitch, start
+  pose, held pose, occluder (an allow-list part), or light peak.
+- **States:** Idle, stopping (`fadeout` or instant), night, frozen, and status signal, plus whether
+  the shadow animates and which part leaves the resting silhouette.
+- **Tint:** One row per recipe or resource channel, what part it colours, its sprite share, and
   `default_recipe_tint`.
 
 ## Current state and acceptance
 
-Keep the brief under 150 lines (`forge review` advises past that). Put superseded bounds,
-derivations and per-revision metrics in the bundle log. The brief states the current design and
-open decisions.
+Keep `brief.md` under `150` lines (`forge review` warns past that). Move old bounds, calculations,
+and per-revision numbers into `log.md` so the brief shows only the current design and open choices.
 
-End each decision item (a `-` or numbered list line) with its source tag:
+End every decision bullet (`-` or numbered line) with its source tag:
 
-- `[owner YYYY-MM-DD: "<short quote>"]` for a decision the owner made or approved;
-- `[project: <guidance file>]` for project guidance;
-- `[agent proposal]` or `[agent proposal: <note>]` for an agent's choice, including a subagent's.
+- `[owner YYYY-MM-DD: "<short quote>"]` — decided or approved by the owner;
+- `[project: <guidance file>]` — required by project rules;
+- `[agent proposal]` or `[agent proposal: <note>]` — proposed by an agent or subagent.
 
-Record the owner's words verbatim, typing errors included, as a `>` quote block in the bundle's
-`log.md` before you tag them, and put nothing but the owner's own words in a `>` block. Put each
-message in its own block directly under a dated heading, with only blank lines between:
+Before adding an `owner` tag, copy the owner's exact words (typos included) into a `>` quote block
+in `log.md`, putting each message in its own block directly under a dated heading with only blank
+lines between and nothing else inside the `>` block:
 
 ```markdown
 ## Owner (2026-12-19)
@@ -138,36 +140,38 @@ message in its own block directly under a dated heading, with only blank lines b
 > Rebuild as gp-f
 ```
 
-The tag's first quote must appear in one block as whole words, at least two words or eight
-characters around each `...` that stands for words left out; a shorter quote must be the whole
-of a block directly under a dated heading. Case, line wrapping and end punctuation do not
-matter. A quoted question the
-owner answered goes after the quote: `[owner YYYY-MM-DD: "Approve all", answering "..."]`.
-`forge review` makes a finding of each owner item that fails this, except an item unchanged
-since the last accepted review, which is one advisory until it changes. The check
-shows that a tag agrees with the log, not that the owner said the words.
-
-Change a tag to `owner` only when the owner approves that item. `forge review` lists every
-decision by source; an untagged item counts as unknown. Record each defect the owner raises as an
-open objection until the design is revised or the owner resolves it.
-
-When the owner says an element looks right, tag it `owner` with their words and add that frame to
-`review.json` `design_references` as the regression baseline. A critique finding that would change
-an `owner` item goes to the owner as a question; do not apply it.
+- The tag's first quote must appear verbatim as whole words inside one `log.md` block, with at
+  least two words or eight characters on each side of any `...` omission (a shorter quote must
+  match an entire block under a dated heading). Capitalisation, line wraps, and trailing
+  punctuation are ignored.
+- Add the question the owner answered after the quote when helpful:
+  `[owner YYYY-MM-DD: "Approve all", answering "..."]`.
+- `forge review` flags any owner tag that fails this check (except items unchanged since the last
+  accepted review, which stay a single advisory until edited). This verifies that the tag matches
+  `log.md`, not that the owner spoke the words.
+- Switch a tag to `owner` only after actual owner approval. `forge review` groups decisions by
+  source, treating untagged lines as unknown. Log every owner-raised defect as an open objection
+  until fixed or resolved by the owner.
+- When the owner approves an element's look, tag it `owner` with their words and add that frame to
+  `review.json` `design_references` as the regression baseline. A critique finding that would change
+  an `owner` item goes to the owner as a question; do not apply it.
 
 ## Reuse decision
 
-Name in the brief the reused asset, function or collection, the missing parameter for
-extension, or why nothing fits. Get approval before extending shared parts. Keep new parts
-local. Save a part the owner adopts in
-`<content>/[<project>/]_library/models/<cat>/<id>/` as `<id>.blend`,
-`preview.png` and `receipt.json` (sha256, donor, catalog, origin at plan centre Z=0, bounds_tiles,
-ground_contact, moving_safe, required UVs and attributes). Remove host coordinates, cameras,
-lights and unrelated data. Test placement, scale, materials and topology in a fresh scene.
+In the brief, name the shared asset, function, or collection you are reusing, which parameter it
+lacks if it needs extension, or why nothing fits. Get approval before extending shared parts; keep
+new parts local until adopted.
+
+Save an owner-adopted part under `<content>/[<project>/]_library/models/<cat>/<id>/` with
+`<id>.blend`, `preview.png`, and `receipt.json` (`sha256`, `donor`, `catalog`, origin at plan
+centre `Z = 0`, `bounds_tiles`, `ground_contact`, `moving_safe`, required UVs and attributes).
+Strip host positions, cameras, lights, and stray data, and verify placement, scale, materials, and
+topology in a fresh scene.
 
 ## Save a rule or finding
 
-Use a check for measurable defects, a docstring for one function, project style for its look
-and the brief or log for one build. For a class judgement quote owner approval in the commit.
-Search recipes before adding one for a component. Follow `RECIPE-FORMAT.md`, aim for 300 words,
-keep candidate status until adoption and run `forge find --recipes check`.
+Put every lesson in its single right home: an automated check for measurable defects, a docstring
+for one function, project style for that project's look, and `brief.md` or `log.md` for one build.
+Quote owner approval in the commit message for any class-wide judgement rule. Search recipes
+before writing a new one, follow `RECIPE-FORMAT.md` (aim for ~300 words), start at `candidate`
+status, and run `forge find --recipes check`.

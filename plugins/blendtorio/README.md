@@ -14,7 +14,7 @@ decisions and accept the result.
 
 | Component | Supported |
 |---|---|
-| Forge engine | 0.5.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
+| Forge engine | 0.6.x (`forge/__init__.py`; an installed plugin also records it in `engine.json`, and `forge setup` prints it first) |
 | Operating system | Windows 10 or 11 |
 | Blender | 5.2 LTS |
 | Python | 3.12 or later, with `numpy` and `Pillow` |
@@ -143,7 +143,7 @@ A content root is a folder holding `forge-content.toml`, which states the engine
 supports:
 
 ```toml
-engine = ">=0.5.12, <0.6.0"
+engine = ">=0.6.0, <0.7.0"
 ```
 
 Setup reports two kinds of readiness:
@@ -196,7 +196,10 @@ No storage command deletes files.
 
 When a new acceptance replaces an old one, Forge keeps the old `source.blend` and
 matching WebP, GIF or PNG under `<store>/rollback/<build>/<source digest>/`. It checks the
-recorded hashes before replacing the old acceptance. A first promotion also saves a
+recorded hashes before replacing the old acceptance, and never draws the old model again.
+A new copy says `"dependencies": "unverified"` until `--save-rollback` checks it. Without a
+dependency record the copy may lack files the model reads. With one, it holds those files as
+they were when it was saved, which may differ from the approved ones. A first promotion also saves a
 previous master without an acceptance under a digest ending in `-legacy`. Any picture
 beside that master is unverified. Promotion keeps older candidate saves and backups.
 
@@ -231,8 +234,8 @@ source when restoring history. Converting a GIF cannot recover the original colo
 
 ### Checking a build in Factorio
 
-The plugin uses `forge capture <build> --mode blender` to save a labelled preview from the
-review packet as `preview-day.png`. For animations, inspect the packet's loop as well.
+Before approval, `forge capture <build> --mode blender` saves a small preview of the review packet's loop or
+picture. Inspect the packet's full-size loop as well.
 The automated game capture tools need the Factorio workspace. To check the installed art,
 load the mod in Factorio and inspect each facing at game zoom by day and by night.
 
@@ -310,8 +313,9 @@ block lists the object as changed or replaced with a reason. Both print the kept
 replaced table for the handoff. The
 packet lands in `<output>/clay-kiln/review/<key>/` and review stops at `NEEDS_NATIVE_REVIEW`.
 
-After the independent critique, the AI runs `forge capture clay-kiln`. You review the board,
-the captured preview, `game.png`, `context.png` and, for an animated build, `loop.webp` (GIF fallback) in
+After the independent critique, the AI runs `forge capture clay-kiln`, which makes a small preview
+from the packet's Blender pictures without starting the game. You review the board, the preview,
+`game.png`, `context.png` and, for an animated build, `loop.webp` (GIF fallback) in
 the packet. When you accept the finished candidate, the AI records your acceptance.
 
 ```powershell
@@ -330,7 +334,8 @@ outside that review. Acceptance preserves both the measured checks and the separ
 decision. A passing export alone does not establish visual acceptance.
 
 After acceptance, `forge promote clay-kiln` copies the accepted candidate over the master and
-updates the pin. `forge status clay-kiln` shows the pins, the accepted review and who accepted it,
+updates the pin. It also says whether the first `forge run` can use the frames the review drew.
+`forge status clay-kiln` shows the pins, the accepted review and who accepted it,
 where the bundle is, and whether the receipt still matches the source and its outputs.
 
 ### First export: `forge run`
@@ -343,7 +348,10 @@ forge run clay-kiln
 packs the sheets within the sprite memory budget, writes the Lua and placement preview, writes
 the receipt and runs the production render checks. It stops at the first failure and names it.
 A rerun always repeats the checks. It reuses the render, pack and placement when their inputs
-have not changed; `--force` makes it redo them. A building with more than one facing needs
+have not changed; `--force` makes it redo them. The first run after a promotion uses the frames
+the accepted review drew. It draws them again, and says why, when the model, a setting, Forge,
+Blender or the machine has changed since, or when the build lets moving parts shade its body
+(`carried_shadow`). A building with more than one facing needs
 `--directions`.
 
 Output for a build lands in `<output>/<build>/`:
@@ -480,6 +488,11 @@ It needs no content root. The receipt is `<output>/calib-tank/build-receipt.json
 export shows that the installation works; it does not show that authoring works.
 
 ## Updates and compatibility
+
+0.6.0 stops baking finishes to textures. A moving part's material now reads the part itself:
+`forge.bl.materials.pin.pin_parts` pins a finish group no builder made, `wear.localize` and
+`wear.hold_rest` are published, and `forge.bl.unbake.unbake` takes an old bake off a model.
+`finish.bake_world_reads` is gone; see [Migrating from 0.5 to 0.6](#migrating-from-05-to-06).
 
 0.5.13 adds shared materials and construction parts, checks for pipe covers and moving
 finishes, and lossless WebP review loops. Use `forge diag motion <build>` before rendering
@@ -653,6 +666,24 @@ To keep working while you migrate, keep the previous engine: install the earlier
 or point Claude Code at a checkout of that version. Updates never touch your content root, your
 store, your output or `%APPDATA%\Forge\config.toml`. An older content root with only
 `requires_engine = "X.Y.Z"` is read as `>=X.Y.Z` up to the next series.
+
+### Migrating from 0.5 to 0.6
+
+0.6 removes `forge.bl.finish.bake_world_reads`, and the finish check no longer passes a baked part.
+
+- Admit 0.6 in `forge-content.toml`, for example `engine = ">=0.5.1, <0.7.0"`.
+- An approved model that carries a bake still renders, packs and ships as it did: `forge run` allows
+  the parts on its baked materials while the master matches the hash its build pins. Its next review
+  refuses them. Convert it then, on a candidate copy: call `unbake.unbake()`, then `pin.pin_parts`
+  on its moving parts, as "Moving parts" in
+  [technique-machine-grime.md](skills/model/recipes/technique-machine-grime.md) shows, and
+  approve the new look.
+- An authoring script that calls `bake_world_reads` or `strip_rest_bake` stops with an error that
+  names the replacement. Do not copy its bake step into a new script.
+- A bundle's own review check that reads `forge.finish.PROVENANCE`, or requires the bake record or
+  the `forge_rest` UV map, fails. Take those conditions out; the finish check covers the parts.
+- `FINISH_ALLOW` entries keep working. `not-baked` now means `not-pinned`, and the reasons only a
+  bake gave (`stale`, `animated-uv`, `atlas-hole` and the like) are ignored.
 
 ### Migrating from 0.4 to 0.5
 

@@ -3,10 +3,12 @@
     blender -b --python-exit-code 1 -P scripts/finish_check.py -- --build my_building
         [--source <candidate.blend>] [--groups A,B] [--json <out.json>]
 
-Bakes nothing. It opens the saved source as saved, not as the render prepares it, since the rest
-bake's provenance records the saved file, and runs `forge.bl.finish.certify`: each moving part is
-certified or refused with its reasons, one `uncertified: <part>, <reasons>; <fix>` line each. A
-procedural build is prepared as the render prepares it.
+Bakes and renders nothing. It opens the saved source as saved and runs `forge.bl.finish.certify`:
+each moving part is certified or refused with its reasons, one
+`uncertified: <part>, <reasons>; <fix>` line each. A procedural build is prepared as the render
+prepares it. A model approved before Forge 0.6 may carry a texture bake: parts on its baked
+materials are allowed while the master matches the build's pin, and refused in a review, which
+checks a candidate.
 
 A part whose look must stay behind while it moves, such as flowing liquid or the wet line on a
 wheel in water, is named in the build's adapter with the reason:
@@ -40,8 +42,19 @@ if ROOT not in sys.path:
 
 from forge import entities, gates, paths, tree_shape  # noqa: E402
 from forge import finish as ff  # noqa: E402
-from forge.bl import finish, sources  # noqa: E402
+from forge.bl import finish, sources, unbake  # noqa: E402
 from forge.sources import master as source_master  # noqa: E402
+
+
+OLD_BAKE = "approved with an old texture bake; pin it when the model is next edited"
+
+
+def approved(candidate, source, identity) -> bool:
+    """Whether the file checked is the build's own approved master, unchanged: its declared source,
+    not a `candidate`, whose hash is the one the build pins."""
+    pin = getattr(source_master(source), "expected_sha256", None)
+    return not candidate and bool(pin and identity) and (
+        pin.upper() == identity["source_sha256"].upper())
 
 
 def main() -> int:
@@ -84,6 +97,10 @@ def main() -> int:
     allowed, stale = ff.exceptions(entries, result["parts"])
     if names is not None:
         stale = []                  # entries for the groups left out match nothing here
+    baked = unbake.parts_on_baked_materials()
+    if baked and approved(a.source, spec.source, identity):
+        allowed.update({p: [OLD_BAKE] for p in result["parts"] if p in baked and p not in allowed})
+        stale = []                  # its entries were matched when the bake still passed
     refused = {p: why for p, why in result["parts"].items() if p not in allowed}
     result.update(build=a.build, source=str(source_path) if source_path else "procedural",
                   rest=rest, loop=loop, scan=list(ff.scan_frames(rest, loop)), identity=identity,

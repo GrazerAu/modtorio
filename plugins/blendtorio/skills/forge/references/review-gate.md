@@ -6,31 +6,24 @@ capturing the approval preview, or dispatching a native review.
 Use live screenshots and previews to guide edits. Run independent critique at entity form
 and before final approval of a finished entity or item. Apply the rubric each time.
 Critique grants no acceptance or promotion and never counts toward the native failure limit.
-Capture a native review only when requested. Production needs none. Once the owner reviews
-the board and bound preview, `forge review <build> --accept-owner` records their acceptance
+Capture a native review only when requested. Production needs none. Once the owner approves
+the bound preview, `forge review <build> --accept-owner` records their acceptance
 without a gate verdict and permits promotion.
 
 ## Approval preview
 
 Items use full review only. Ore uses labelled resource-stage evidence.
-Packet acceptance requires a bound preview.
-`forge capture <build> [--mode consumer|preview-mod|blender]` writes it to
+Before approval use Blender pictures and the working loop only. Forge does not start the game.
+`forge capture <build>` makes the preview from the packet and writes it to
 `out/<id>/ingame/<review key[:20]>/`, outside the packet so its manifest stays hash-stable:
-`preview-day.webp` and `preview-night.webp` (`.gif` fallback, `.png` for a still; night when the build has a glow
-pass or its prototype draws light) and `ingame.json`, recording the review key, manifest and
-candidate digests, each sheet's digest, the mode, the runtime commit, the engine version and each
-preview's digest.
+`preview-day.webp`, a small copy of the packet's loop (`.gif` for a GIF loop, `.png` for a still
+building or an item), and `ingame.json`, which ties it to the review key, manifest and candidate.
+`--accept-owner` and native capture make a missing preview. Promotion moves it beside the master.
 
-| Mode | Use for |
-|---|---|
-| `consumer` | the candidate's sheets over the consumer runtime that already defines the entity |
-| `preview-mod` | a building with no consumer prototype yet, wired into a generated mod |
-| `blender` | the packet's own game-size render, labelled so: an item or flora, a bundle outside a registered project, or the standalone plugin |
+Show one daytime building loop at game speed or the item board. Inspect grids, board and lights.
+Show extras on request or to explain faults. Capture again after the candidate changes.
 
-`--accept-owner` and native capture take a matching preview if missing. Show the board,
-available previews and building grids. Play loops at game speed. Flag seams, popping, bad
-night glow or jumps on restart. Sheet or candidate changes invalidate capture. Promotion
-moves previews beside the master.
+After promotion and installation `blendtorio:render` films the building working in the live mod.
 
 ## Review rubric
 

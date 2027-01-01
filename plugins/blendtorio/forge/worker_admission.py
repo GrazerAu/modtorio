@@ -46,6 +46,10 @@ CPU_WORKERS = 10
 SHARE_MIB = {"gpu": (3072, 4096), "cpu": (1024, 1536)}
 # What a running worker may still take, however much it holds.
 GROWTH_MIB = {"gpu": 1024, "cpu": 256}
+# RAM to leave free for the desktop. In three days at 4096, RAM was the last hold on 714 launches,
+# most of them under 1 GB short, and held the front of a lane for up to 11 hours. Judged one at a
+# time, 673 of them fit in 2048.
+RAM_RESERVE_MIB = 2048
 _RENDER_FLAGS = {"-a", "--render-anim", "-f", "--render-frame"}
 _spawn_lock = threading.Lock()
 
@@ -81,7 +85,7 @@ def _deadline(policy):
 @dataclass(frozen=True)
 class Policy:
     # The limit counts renders. Use the observed 3.9 GiB production peak rounded up as the
-    # most any worker sets aside, and keep the existing CPU fallback margin for the desktop.
+    # most any worker sets aside. `_reserves` says what is kept free for the desktop.
     # Local paired measurements are required before raising this limit.
     version: int = 1
     limit: int = 1
@@ -196,7 +200,7 @@ def _check_possible(policy, lane=None):
         return  # missing data is handled by the admission loop
     # A second worker can always wait for the first one to exit. Commit limit
     # may grow with the pagefile. Only a single-worker physical minimum is final.
-    need = policy.ram_reserve_mib + _share(policy, lane)[0]
+    need = _reserves(policy)[0] + _share(policy, lane)[0]
     if p.total and need * MIB > p.total * p.page:
         raise ImpossibleAdmission(f"requires {need} MiB physical RAM, "
                                   f"machine has only {p.total * p.page // MIB} MiB")
@@ -281,6 +285,14 @@ def _share(policy, lane):
     return tuple(map(min, most, SHARE_MIB[lane])) if lane in SHARE_MIB else most
 
 
+def _reserves(policy):
+    """RAM and commit to keep free. v1 wrote a RAM reserve of 4096 into every bootstrap file, and a
+    change to that file must wait for an empty queue, so 4096 there means `RAM_RESERVE_MIB`. Any
+    other value is an operator's and stands."""
+    ram = policy.ram_reserve_mib
+    return RAM_RESERVE_MIB if ram == 4096 else ram, policy.commit_reserve_mib
+
+
 def _busy(running, lane):
     """Workers that take a place in a lane. One that names no lane takes a place in both."""
     return sum(name in (None, lane) for name, _ in running)
@@ -293,7 +305,7 @@ def blocked(policy, lane, running, free):
         return "worker capacity"
     if free is None:
         return "memory telemetry unavailable"
-    reserves = (policy.ram_reserve_mib, policy.commit_reserve_mib)
+    reserves = _reserves(policy)
     for i, name in enumerate(("RAM", "commit")):
         need = reserves[i] + _share(policy, lane)[i]
         for other, held in running:
@@ -537,7 +549,7 @@ def _fifo(argv, stage, cwd=None):
                         # A measured high-water mark is a hint, never an impossible request.
                         for resource, available, reserve, peak in zip(
                                 ("RAM", "commit"), free or (),
-                                (policy.ram_reserve_mib, policy.commit_reserve_mib), record["estimate_mib"]):
+                                _reserves(policy), record["estimate_mib"]):
                             if not reason and available < reserve + peak:
                                 warning = f"{resource} below matched review peak plus reserve ({reserve+peak} MiB)"
                                 if elapsed < extra_until:

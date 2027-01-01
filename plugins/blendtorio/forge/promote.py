@@ -2,24 +2,19 @@
 
 `forge.review_flow` re-exports this module.
 
-The preview (forge-v3 SPEC 6.1, `D6: A`) is bound to one review packet. `capture_preview` writes
+The preview (forge-v3 SPEC 6.1, `D6`) is bound to one review packet and made from its Blender
+pictures alone. Nothing here starts the game. `capture_preview` writes
 `out/<id>/ingame/<review key[:20]>/` outside the packet, so its manifest stays hash-stable:
-`preview-day.webp`, `preview-night.webp` when the build has a glow pass or its prototype draws light
-(`preview-day.png` and `preview-night.png` for a still), and `ingame.json`, which records the
-review key, the manifest and candidate digests, each sheet's digest, the capture mode, the
-runtime commit and the engine version, and each preview's digest. Its modes:
+`preview-day.webp`, a small copy of the packet's working loop (`preview-day.gif` for a GIF loop,
+`preview-day.png` for a still build or an item), and `ingame.json`, which records the review key,
+the manifest, candidate and picture digests and each preview's digest. Once the building is
+installed, `forge ingame loop run --live` films it working in the live mod.
 
-- `consumer`: the candidate's sheets (`scripts/ingame/candidate_payload.py`) over the consumer
-  runtime that already defines the entity, captured by `loop_shot.py`, or for an entity that is
-  not a crafter by `batch_shot.py --loop-ticks`.
-- `preview-mod`: a building with no consumer prototype yet, wired from the candidate's pack into a
-  generated mod (`mod_load.py --loop`).
-- `blender`: the packet's own game-size render, labelled so, for an item, ore patch or flora, a
-  bundle outside a registered workspace project, or the standalone plugin, which has no in-game
-  tools.
+Reviews accepted before this kept a game capture (mode `consumer` or `preview-mod`). Status,
+promotion and rollback still read those.
 
-`forge review` stays fast and Blender-only. `accept_owner` and a passing `capture_review` require
-a capture matching the packet and capture one when there is none (`ensure_preview`).
+`accept_owner` and a passing `capture_review` make the preview when the packet has none that
+matches (`capture_preview`).
 `_install_acceptance` copies only `ACCEPTED_FILES`, the acceptance record and the capture into
 `review/accepted/`, and `_promote_pin` moves the previews beside the master, removes the accepted
 `source.blend`, the orphaned `.review-*.blend` snapshots and records again what the master reads
@@ -41,7 +36,6 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from types import SimpleNamespace
 
 from . import entities, paths
 from .review_gate import (ROOT, digest, read_state, reset_critique_rounds, save_state,
@@ -101,7 +95,7 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
     if digest(accepted_dir / "manifest.json") != accepted["manifest_sha256"]:
         raise ValueError("accepted packet changed")
     from . import rollback
-    if old != accepted["source_sha256"]:
+    if old != accepted["source_sha256"] or any((master.parent / name).is_file() for name in PREVIEWS):
         # A first promotion may have a master without an earlier acceptance record.
         images = [(master.parent / name, digest(master.parent / name))
                   for name in PREVIEWS if (master.parent / name).is_file()]
@@ -118,7 +112,7 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
                     name = prior["accepted"]["build"]
                     if paths.accepted_dir(name) != paths.accepted_dir(sibling.id):
                         raise ValueError("shared bundle review belongs to another build")
-                    rollback.previous(name, prior, paths.accepted_dir(name))
+                    _require_rollback(name, prior, paths.accepted_dir(name))
     match = matches[0]
     new_text = text[:match.start(2)] + accepted["source_sha256"] + text[match.end(2):]
     temporary = master.with_suffix(".blend.review-tmp")
@@ -171,7 +165,7 @@ def _promote_pin(build: str, source, state: dict, accepted: dict) -> dict:
     if stale:
         result["deps_stale"] = stale
     removed = step("remove orphan snapshots",
-                   lambda: _orphan_snapshots(entities.source_root(build), errors), [])
+                   lambda: _orphan_snapshots(build, entities.source_root(build), errors), [])
     result["removed"] = [paths.display(p) for p in removed]
     if errors:
         result["cleanup_errors"] = errors
@@ -261,7 +255,7 @@ def capture_review(build: str, capture_path: Path) -> dict:
     if passed:
         if state.get("accepted", {}).get("review_key") == key:
             raise ValueError("native result already captured")
-        preview = ensure_preview(build, packet, manifest, spec.id)
+        preview = capture_preview(build, packet)
         _install_acceptance(build, packet, state, manifest, "native-capture.json", capture,
                             preview=preview)
     else:
@@ -280,11 +274,19 @@ ACCEPTED_BY = ("native", "owner")
 
 
 ACCEPTED_FILES = ("manifest.json", "source.blend", "native-review-request.json", "game.png",
-                  "detail.png", "context.png")
+                  "detail.png", "context.png", "states.png", "board.png", "loop.webp", "loop.gif",
+                  "clay-loop.webp", "clay-loop.gif", "clay-strip.png")
 """The packet files an acceptance keeps (forge-v3 SPEC 6.2): the manifest byte for byte, so its
 digest still binds the state; the candidate until promotion; the request; and the images a family
 review and the owner read. Raw frames, part close-ups and logs stay in the regenerable packet."""
 REQUIRED_ACCEPTED = ("manifest.json", "source.blend")
+
+
+def _require_rollback(build, state, accepted):
+    from . import rollback
+    # An unbound archive preserves unmatched files for inspection only.
+    if rollback.previous(build, state, accepted) is not None:
+        raise ValueError("unbound recovery cannot replace a verified acceptance rollback")
 
 
 def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, record_name: str,
@@ -302,8 +304,7 @@ def _install_acceptance(build: str, packet: Path, state: dict, manifest: dict, r
     missing = [name for name in REQUIRED_ACCEPTED if not (packet / name).is_file()]
     if missing:
         raise ValueError(f"the accepted packet has no {', '.join(missing)}")
-    from . import rollback
-    rollback.previous(build, state, destination)
+    _require_rollback(build, state, destination)
     temporary.mkdir(parents=True)
     try:
         for name in ACCEPTED_FILES:
@@ -356,7 +357,7 @@ def accept_owner(build: str, packet: Path | None = None, when: str | None = None
     native capture does, with `by: owner` and a timestamp, and records no G1-G9 verdict
     (review-gate.md). It refuses a packet whose candidate bytes or review target changed
     after it was prepared. The packet's preview is captured first when it has none
-    (`ensure_preview`)."""
+    (`capture_preview`)."""
     if _item_build(build):
         from . import item_review
         return item_review.accept_owner(build, packet, when)
@@ -392,7 +393,7 @@ def accept_owner(build: str, packet: Path | None = None, when: str | None = None
     state = upgrade_state(read_state(build))
     if state.get("accepted", {}).get("review_key") == manifest["key"]:
         raise ValueError("review packet already accepted")
-    preview = ensure_preview(build, packet, manifest, spec.id)
+    preview = capture_preview(build, packet)
     when = when or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     record = {"by": "owner", "at": when, "packet": str(packet), "review_key": manifest["key"]}
     state.update(target=manifest["target"], brief_sha256=manifest["brief_sha256"])
@@ -463,13 +464,14 @@ def status(build: str, consumer: Path | None = None) -> dict:
 INGAME = "ingame.json"
 PREVIEWS = ("preview-day.webp", "preview-night.webp",
             "preview-day.gif", "preview-night.gif", "preview-day.png", "preview-night.png")
-CAPTURE_MODES = ("consumer", "preview-mod", "blender")
+CAPTURE_MODES = ("blender", "consumer", "preview-mod")
+"""The modes a saved capture may name. New ones are `blender`. The other two come from reviews
+accepted while Forge still filmed candidates in the game."""
 PREVIEW_SIDE = 384
-"""The longest side of a preview in pixels, as `loop_shot.PREVIEW_SIDE`."""
-LOOP_TICKS = 120
-"""The ticks a non-crafter's loop is shot for (`batch_shot.py --loop-ticks`)."""
-BLENDER_NOTE = ("mode blender: the packet's own render, not an in-game capture; no in-game "
-                "capturer covers this build here (D6: A)")
+"""The longest side of a preview in pixels."""
+PREVIEW_QUALITY = 85
+BLENDER_NOTE = "mode blender: made from the packet's own Blender pictures, not filmed in the game"
+INSTALLED_CAPTURE = "forge ingame loop run --live --project <id> --entity <name>"
 
 
 def capture_folder(spec_id: str, review_key: str) -> Path:
@@ -514,36 +516,15 @@ def _archive(folder):
         folder.rename(history / f"{folder.name}-{uuid.uuid4().hex[:12]}")
 
 
-def _runtime_inputs(build, mode, recipe):
-    tools = _ingame_tools()
-    project = _registered_project(build)
-    if not tools or (not project and mode == "consumer"):
-        raise ValueError(f"mode {mode} needs the workspace's in-game tools and project")
-    return tools.game.inputs(project, mode, recipe)
-
-
-def _inputs(build, packet, mode, recipe):
-    if _item_build(build):
-        from .item_review import target_identity
-    else:
-        from .review_gate import target_identity
-    if mode == "blender":
-        runtime = [(name, digest(packet / name)) for name in ("board.png", "game.png", "detail.png")
-                   if (packet / name).is_file()]
-    else:
-        runtime = _runtime_inputs(build, mode, recipe)
-    identity = [mode, recipe, runtime, target_identity(build, _spec(build)), digest(packet / "manifest.json")]
-    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-
-
 def _seal(record):
     content = {k: v for k, v in record.items() if k != "receipt_sha256"}
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
 def captured(spec_id: str, manifest: dict) -> dict | None:
-    """The capture whose `ingame.json` names this packet's review key and candidate digest and
-    whose previews still hold the bytes it records, with its `folder`; None when there is none."""
+    """The Blender preview whose `ingame.json` names this packet's review key and candidate digest
+    and whose files still hold the bytes it records, with its `folder`; None when there is none.
+    An older game capture of the packet does not count."""
     key = manifest.get("key")
     if not key:
         return None
@@ -556,31 +537,13 @@ def captured(spec_id: str, manifest: dict) -> dict | None:
         return None
     files = record.get("files")
     if (record.get("schema") != 2 or record.get("receipt_sha256") != _seal(record)
-            or record.get("mode") not in CAPTURE_MODES or not record.get("input_sha256")
+            or record.get("mode") != "blender" or not record.get("input_sha256")
             or record.get("review_key") != key or record.get("candidate_digest") != manifest.get("source_sha256")
             or not isinstance(files, dict) or not any(name.startswith("preview-day.") for name in files)
             or any(name not in PREVIEWS or not (folder / name).is_file()
                    or digest(folder / name) != sha for name, sha in files.items())):
         return None
-    if record["mode"] != "blender":
-        proof = record.get("proof")
-        if (not isinstance(proof, dict) or not proof.get("staged_sha256") or not proof.get("frame_digests")
-                or not record.get("sheet_digests") or not isinstance(record.get("night_required"), bool)
-                or (record["night_required"] and not any(n.startswith("preview-night.") for n in files))):
-            return None
     return {**record, "folder": str(folder)}
-
-
-def ensure_preview(build: str, packet: Path, manifest: dict, spec_id: str) -> dict:
-    """The packet's capture (`captured`), capturing it first in the mode the build takes
-    (`capture_preview`) when there is none."""
-    with _capture_lock(spec_id, "capture"):
-        found = captured(spec_id, manifest)
-        if found and found["manifest_digest"] == digest(packet / "manifest.json"):
-            if found.get("input_sha256") == _inputs(build, packet, found["mode"], found.get("recipe")):
-                return found
-            raise ValueError("preview inputs changed, capture and review the preview again")
-    return capture_preview(build, packet)
 
 
 def _capture_packet(build: str, spec, packet: Path | None) -> tuple[Path, dict]:
@@ -607,192 +570,85 @@ def _capture_packet(build: str, spec, packet: Path | None) -> tuple[Path, dict]:
     return packet, manifest
 
 
-def _ingame_tools():
-    """The workspace's in-game tools (`scripts/ingame`), or None where they do not ship, as in the
-    standalone plugin, or outside the Factorio workspace whose resolver selects the game."""
-    folder = ROOT / "scripts" / "ingame"
-    if paths.workspace_root() is None or not (folder / "loop_shot.py").is_file():
-        return None
-    if str(folder) not in sys.path:
-        sys.path.insert(0, str(folder))
-    import batch_shot
-    import candidate_payload
-    import loop_shot
-    import mod_load
-    import runtime_game
-    return SimpleNamespace(batch=batch_shot, payload=candidate_payload, loop=loop_shot,
-                           mod=mod_load, game=runtime_game)
-
-
-def _registered_project(build: str) -> str | None:
-    """The registered workspace project whose content folder holds `build`'s bundle; None for a
-    bundle elsewhere or a project the workspace does not register."""
-    try:
-        bundle, content = paths.bundle_dir(build), paths.content_root()
-    except (paths.NoBundle, LookupError, ValueError):
-        return None
-    workspace = paths.workspace_root()
-    if (bundle is None or content is None or workspace is None
-            or bundle.parent.parent.resolve() != Path(content).resolve()):
-        return None
-    try:
-        rows = json.loads((workspace / "WORKSPACE.json").read_text(encoding="utf-8"))["projects"]
-        ids = {row["id"] for row in rows}
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    return bundle.parent.name if bundle.parent.name in ids else None
-
-
-def _runtime_defines(tools, project: str, entity: str) -> bool:
-    """Whether the project's runtime prototypes name `entity`, so the consumer mode can show the
-    candidate's sheets over it."""
-    runtime, _ = tools.game.resolve(project)
-    named = re.compile(r"\bname\s*=\s*[\"']" + re.escape(entity) + r"[\"']")
-    files = [*runtime.glob("data*.lua"), *(runtime / "prototypes").rglob("*.lua")]
-    return any(named.search(path.read_text(encoding="utf-8", errors="replace")) for path in files)
-
-
-def capture_mode(build: str) -> str:
-    """The mode `capture_preview` takes by default: `blender` for an item, a build outside a
-    registered workspace project or where the in-game tools do not ship; else `consumer` when the
-    project's runtime defines the entity and `preview-mod` when it does not yet."""
-    if _item_build(build):
-        return "blender"
-    tools, project = _ingame_tools(), _registered_project(build)
-    if tools is None or project is None:
-        return "blender"
-    return ("consumer" if _runtime_defines(tools, project, entities.load(build).SPEC.entity_id)
-            else "preview-mod")
-
-
-def _lit(spec) -> bool:
-    """Whether the build draws light, so it takes a night preview: a glow pass or a glow light."""
-    return (any("glow" in name for name in getattr(spec, "passes", ()))
-            or getattr(spec, "glow_light", None) is not None)
-
-
-def _blender_preview(packet: Path, target: Path) -> dict:
-    """`preview-day.png` from the packet's own game-size render, or an item's board."""
-    from PIL import Image
-
-    source = next((packet / name for name in ("game.png", "board.png", "detail.png")
-                   if (packet / name).is_file()), None)
+def _picture(packet: Path, manifest: dict) -> tuple[Path, str]:
+    """The packet picture the preview is made from and its digest: the working loop, else the
+    game-size render or an item's board. It must still be the picture the manifest lists."""
+    listed = manifest.get("content_sha256", {})
+    source = next((packet / name for name in ("loop.webp", "loop.gif", "game.png", "board.png", "detail.png")
+                   if name in listed), None)
     if source is None:
-        raise ValueError(f"the packet {packet} holds no game.png, board.png or detail.png to preview")
-    with Image.open(source) as image:
-        image = image.convert("RGBA")
+        raise ValueError(f"the packet {packet} lists no loop, game.png, board.png or detail.png to preview")
+    found = digest(source) if source.is_file() else None
+    if listed[source.name] != found:
+        raise ValueError(f"{source.name} changed since the packet was prepared; run forge review again")
+    return source, found
+
+
+def _blender_preview(source: Path, target: Path) -> Path:
+    """`source` at `PREVIEW_SIDE` as `preview-day` in `target`: every frame of a loop at its own
+    delay, or a still. The full-size loop stays in the packet and the accepted review."""
+    from PIL import Image, ImageSequence
+
+    from .loop_gif import encode
+
+    def fit(image, mode):
+        image = image.convert(mode)
         image.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE), Image.Resampling.LANCZOS)
-        image.save(target / "preview-day.png", optimize=True)
-    return {"notes": [BLENDER_NOTE, f"from {source.name}"]}
+        return image
+
+    with Image.open(source) as image:
+        if getattr(image, "n_frames", 1) == 1:
+            path = target / "preview-day.png"
+            fit(image, "RGBA").save(path, optimize=True)
+            return path
+        frames, delays = [], []
+        for frame in ImageSequence.Iterator(image):
+            frame.load()  # a WebP frame's delay is known once it is decoded
+            delays.append(frame.info["duration"])
+            frames.append(fit(frame, "RGB"))
+    path = target / f"preview-day{source.suffix}"
+    if path.suffix == ".gif":
+        encode(frames, path, delays)
+    else:
+        frames[0].save(path, save_all=True, append_images=frames[1:], duration=delays, loop=0,
+                       quality=PREVIEW_QUALITY)
+    return path
 
 
-def _ingame_preview(build: str, spec, packet: Path, target: Path, work: Path, mode: str,
-                    recipe: str | None) -> dict:
-    """The candidate's sheets in game, by day and, when lit, by night, as previews in `target`."""
-    tools, project = _ingame_tools(), _registered_project(build)
-    if tools is None:
-        raise ValueError(f"mode {mode} needs the workspace's in-game tools (scripts/ingame); "
-                         "capture with --mode blender")
-    try:
-        payload = tools.payload.make(build, packet=packet, out=work / "payload")
-        night = _lit(spec)
-        if mode == "preview-mod":
-            made = tools.mod.loop_capture(Path(payload["pack"]), work / "mod-load", spec.entity_id,
-                                          project)
-            run, setup = Path(made["loop"]), made["setup"]
-            night = night or bool(setup.get("prototype", {}).get("lit"))
-            tools.loop.preview(run, target, night=night)
-        else:
-            if project is None:
-                raise ValueError("mode consumer needs the build's registered workspace project")
-            args = SimpleNamespace(project=project, entity=spec.entity_id,
-                                   recipe=[recipe] if recipe else [], temperature=None, ticks=None,
-                                   frame=None, wire=False, pipes=None, committed=False,
-                                   revision=None, payload=str(work / "payload"),
-                                   engine_project=None, out=str(work / "loop"))
-            try:
-                run = tools.loop.run(args)
-            except tools.loop.NotCrafter:
-                if recipe:
-                    raise ValueError("a non-crafter cannot verify the requested recipe")
-                daytimes = "0,0.5" if night else "0"
-                argv = [spec.entity_id, "--project", project, "--out", str(work / "batch"),
-                        "--payload", str(work / "payload"), "--states", "working",
-                        "--daytimes", daytimes, "--zoom", "2",
-                        "--loop-ticks", str(LOOP_TICKS), "--preview", str(target)]
-                tools.batch.run(tools.batch.parse(argv))
-                setup = json.loads((work / "batch" / "manifest.json").read_text(encoding="utf-8"))
-            else:
-                setup = json.loads((run / "setup.json").read_text(encoding="utf-8"))
-                night = night or bool(setup.get("prototype", {}).get("lit"))
-                tools.loop.preview(run, target, night=night)
-    except SystemExit as exc:  # the in-game tools stop with SystemExit; a capture is an error
-        raise RuntimeError(f"in-game capture ({mode}) failed: {exc}") from exc
-    return {"sheets": {row["path"]: row["sha256"] for row in payload["files"]},
-            "capture_proof": setup["capture_proof"], "night": night,
-            "runtime_commit": setup.get("revision"), "engine_version": setup.get("engine_version")}
-
-
-def capture_preview(build: str, packet: Path | None = None, *, mode: str | None = None,
-                    recipe: str | None = None, force: bool = False) -> dict:
-    """Capture the approval preview of a prepared review packet, the latest full packet by
-    default, into `capture_folder` (module docstring) and return its `ingame.json` record with its
-    `folder`. A capture already matching the packet is kept unless `force` or another `mode` is
-    asked for. `mode` defaults to `capture_mode`; `recipe` is the recipe a consumer crafter runs,
-    by default the first it can craft. The capture is written beside the folder and swapped in
-    whole, so a failed capture leaves the last one; its in-game work folder stays beside it for
-    diagnosis and is removed after a capture succeeds."""
+def capture_preview(build: str, packet: Path | None = None, *, force: bool = False) -> dict:
+    """Make the approval preview of a prepared review packet, the latest full packet by default,
+    in `capture_folder` (module docstring) and return its `ingame.json` record with its `folder`.
+    A preview already matching the packet is kept unless `force`. The new one is written beside
+    the folder and swapped in whole, so a failure leaves the last one in place. What it replaces
+    moves to `capture-history`."""
     spec = _spec(build)
     with _capture_lock(spec.id, "capture"):
-        return _capture(build, spec, packet, mode, recipe, force)
+        return _capture(build, spec, packet, force)
 
 
-def _capture(build, spec, packet, mode, recipe, force):
+def _capture(build, spec, packet, force):
     packet, manifest = _capture_packet(build, spec, packet)
     folder = capture_folder(spec.id, manifest["key"])
-    mode = mode or capture_mode(build)
-    if mode not in CAPTURE_MODES:
-        raise ValueError(f"capture mode must be one of {list(CAPTURE_MODES)}")
-    if mode != "blender" and _item_build(build):
-        raise ValueError("an item has no in-game capturer yet; it captures in mode blender (D6: A)")
     staged = folder.with_name(folder.name + ".next")
-    work = folder.with_name(folder.name + ".work")
     previous = folder.with_name(folder.name + ".prev")
     if previous.exists() and not folder.exists():
         previous.rename(folder)  # a swap stopped between its renames: the last capture is back
-    if recipe and mode != "consumer":
-        raise ValueError("only a consumer capture can select a recipe")
-    identity = _inputs(build, packet, mode, recipe)
+    source, identity = _picture(packet, manifest)
+    manifest_digest = digest(packet / "manifest.json")
     found = None if force else captured(spec.id, manifest)
-    if (found and found["manifest_digest"] == digest(packet / "manifest.json") and found["input_sha256"] == identity
-            and (found["mode"], found.get("recipe")) == (mode, recipe)):
+    if found and (found["manifest_digest"], found["input_sha256"]) == (manifest_digest, identity):
         return found
-    for stale in (staged, work, previous):
+    for stale in (staged, previous):
         _archive(stale)
     staged.mkdir(parents=True)
     try:
-        made = (_blender_preview(packet, staged) if mode == "blender"
-                else _ingame_preview(build, spec, packet, staged, work, mode, recipe))
-        files = {name: digest(staged / name) for name in PREVIEWS if (staged / name).is_file()}
-        if not any(name.startswith("preview-day.") for name in files):
-            raise RuntimeError(f"the {mode} capture wrote no preview-day")
-        if made.get("night") and not any(name.startswith("preview-night.") for name in files):
-            raise RuntimeError("missing night preview")
-        proof = made.get("capture_proof") or {}
-        if mode != "blender" and not (proof.get("frame_digests") and proof.get("staged_sha256") and made.get("sheets")):
-            raise RuntimeError("missing verified capture evidence")
-        if _inputs(build, packet, mode, recipe) != identity or sha256(packet / "source.blend") != manifest["source_sha256"]:
-            raise ValueError("capture inputs changed during capture")
+        made = _blender_preview(source, staged)
         record = {"schema": 2, "build": build, "review_key": manifest["key"],
-                  "input_sha256": identity, "recipe": recipe, "proof": made.get("capture_proof"),
-                  "manifest_digest": digest(packet / "manifest.json"),
-                  "candidate_digest": manifest["source_sha256"],
-                  "sheet_digests": made.get("sheets", {}), "mode": mode,
-                  "runtime_commit": made.get("runtime_commit"),
-                  "engine_version": made.get("engine_version"), "files": files,
+                  "input_sha256": identity, "manifest_digest": manifest_digest,
+                  "candidate_digest": manifest["source_sha256"], "mode": "blender",
+                  "files": {made.name: digest(made)},
                   "captured_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                  "notes": made.get("notes", [])}
-        record["night_required"] = bool(made.get("night"))
+                  "notes": [BLENDER_NOTE, f"from {source.name}"]}
         record["receipt_sha256"] = _seal(record)
         (staged / INGAME).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
                                      encoding="utf-8", newline="\n")
@@ -806,13 +662,10 @@ def _capture(build, spec, packet, mode, recipe, force):
             if aside:
                 previous.rename(folder)
             raise
-    except BaseException:
+    finally:
         if staged.exists():
-            # A failed swap may itself be a rename failure. Keep diagnostic work.
             shutil.rmtree(staged, ignore_errors=True)
-        raise
     _archive(previous)
-    shutil.rmtree(work, ignore_errors=True)
     return {**record, "folder": str(folder)}
 
 
@@ -898,7 +751,7 @@ def _remove(path: Path, removed: list[Path], errors: list[str] | None) -> None:
     removed.append(path)
 
 
-def _orphan_snapshots(root: Path, errors: list[str] | None = None) -> list[Path]:
+def _orphan_snapshots(build: str, root: Path, errors: list[str] | None = None) -> list[Path]:
     """Remove the review snapshots (`review_packet._snapshot`) under `root` whose process has
     ended, which a review that was stopped left behind; return them. A running review's stays."""
     removed: list[Path] = []
@@ -906,6 +759,9 @@ def _orphan_snapshots(root: Path, errors: list[str] | None = None) -> list[Path]
         found = _SNAPSHOT.match(path.name)
         if not found or int(found["pid"]) == os.getpid() or _alive(int(found["pid"])):
             continue
+        from . import rollback
+        # A stopped review may have left the only copy of these bytes.
+        rollback.save(build, path, sha256(path), [], bound=False)
         _remove(path, removed, errors)
     return removed
 
@@ -948,17 +804,18 @@ def capture_arguments(parser) -> None:
     parser.add_argument("build")
     parser.add_argument("--packet", help="a prepared review packet; default the latest full one")
     parser.add_argument("--mode", choices=CAPTURE_MODES,
-                        help="default: consumer when the project's runtime defines the entity, "
-                             "preview-mod when it does not yet, blender for an item or outside "
-                             "the workspace")
-    parser.add_argument("--recipe", help="the recipe a consumer crafter runs; default the first it "
-                                         "can craft")
+                        help="only blender, the default; the other two are retired")
+    parser.add_argument("--recipe", help="retired; choose the installed building's recipe with "
+                                         "forge ingame loop run --live")
     parser.add_argument("--force", action="store_true", help="capture again over a matching capture")
 
 
 def cmd_capture(args) -> int:
-    """`forge capture <build>`: capture the packet's approval preview and print its record."""
-    record = capture_preview(args.build, Path(args.packet) if args.packet else None,
-                             mode=args.mode, recipe=args.recipe, force=args.force)
+    """`forge capture <build>`: make the packet's approval preview and print its record. The retired
+    game options still parse, as the published commands promise, and say what replaced them."""
+    if args.mode not in (None, "blender") or args.recipe:
+        raise ValueError("forge capture no longer starts the game. It uses the packet's Blender "
+                         f"pictures. Once the building is installed, run {INSTALLED_CAPTURE}")
+    record = capture_preview(args.build, Path(args.packet) if args.packet else None, force=args.force)
     print(json.dumps(record, indent=2))
     return 0

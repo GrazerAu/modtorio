@@ -133,7 +133,7 @@ To check that a layer landed, in a disposable copy or a run that saves nothing:
 
 Thresholds in the effect recipes are these patch means. Never
 add `wear_<mask>` AOVs to a saved candidate: the finish check counts them as a
-world read the rest bake does not replace.
+world read on a moving part.
 
 REUSABLE IMPL
 : `forge/bl/look.py` (`chamber`); `forge review` and its review log.

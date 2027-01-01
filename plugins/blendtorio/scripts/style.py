@@ -83,6 +83,10 @@ def cmd_show(args: argparse.Namespace) -> int:
         print(f"    {entry['order']} {key:16s} +{', '.join(entry['adds'])}"
               f"{forbidden}")
         print(f"      {entry['character']}")
+        if entry.get("building_finish"):
+            finish = style.building_finish(args.consumer, key)
+            print("      " + ", ".join(f"{role}={colour['name']}"
+                                      for role, colour in finish.items()))
     for asset_class in style.asset_classes(args.consumer):
         _print_band(args.consumer, asset_class)
     return 0

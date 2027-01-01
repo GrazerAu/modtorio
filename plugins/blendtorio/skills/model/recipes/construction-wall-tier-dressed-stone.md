@@ -113,7 +113,7 @@ EXCEPTIONS
   here.
 
 VERIFY
-: Select affected tests through [verification](../../forge/references/render-output.md#checks).
+: Select affected tests through [verification](../../forge/references/engine-checks.md#checks).
   `tests/test_masonry.py` covers the coursing
   arithmetic without `bpy`.
 : `forge diag integrity <build>` for the bmesh half.

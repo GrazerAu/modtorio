@@ -49,9 +49,20 @@ def _external_input_scan_text(text: str) -> str:
         )
         if len(targets) != 1 or not isinstance(targets[0], ast.Name):
             continue
+        value = node.value
+        if targets[0].id == "STATE_EXPORT" and isinstance(value, ast.Dict):
+            sheets = [v for k, v in zip(value.keys, value.values)
+                      if isinstance(k, ast.Constant) and k.value == "sheets"]
+            if len(sheets) != 1 or not isinstance(sheets[0], (ast.Tuple, ast.List)):
+                continue
+            value = sheets[0]
+            if all(isinstance(item, ast.Constant) and isinstance(item.value, str)
+                   and re.fullmatch(r"[a-zA-Z0-9_-]+\.png", item.value) for item in value.elts):
+                ranges.append((position(value.lineno, value.col_offset),
+                               position(value.end_lineno, value.end_col_offset)))
+            continue
         if targets[0].id != "CONSUMER_ICON_PATHS":
             continue
-        value = node.value
         if not isinstance(value, (ast.Tuple, ast.List)):
             continue
         if not all(isinstance(item, ast.Constant) and isinstance(item.value, str)
@@ -331,7 +342,8 @@ def texture_inputs(modules: list[Path]) -> list[Path]:
 
 
 CORE = ("run.py", "forge/contract.py", "forge/sources.py", "forge/views.py", "forge/lights.py",
-        "forge/bl/render.py", "forge/bl/line_shaft.py", "forge/bl/rig.py", "forge/bl/sources.py", "forge/sun.py")
+        "forge/bl/look.py", "forge/scene.py", "forge/bl/building_fit.py",
+        "forge/bl/render.py", "forge/bl/grade.py", "forge/bl/gen3.py", "forge/bl/line_shaft.py", "forge/bl/rig.py", "forge/bl/sources.py", "forge/sun.py")
 
 
 def evidence_names(build: str) -> tuple[str, ...]:

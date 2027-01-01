@@ -108,6 +108,8 @@ def inventory(root: Path, now=None, days=30, *, handoffs=(), records=()):
                 if not row["blocked"]:
                     newest[row["asset"]] = max(newest[row["asset"]], row["modified"])
                 continue
+            if "findings.json" in files:
+                row["blocked"] = True
             if "manifest.json" not in files:
                 if ("findings.json" in files and not files.intersection({
                         "source.blend", "native-review-request.json", "verified-layers.json"})):
@@ -206,9 +208,14 @@ def command(args):
     if args.csv:
         writer = csv.DictWriter(sys.stdout, fieldnames=[
             "asset", "kind", "family", "folders", "build", "stage", "age_days",
-            "files", "bytes", "status"] + (["decision"] if args.retirement_plan else []))
+            "files", "bytes", "status"] + (["decision", "eligible", "source_sha256",
+                                            "bound_visuals", "dependencies_status",
+                                            "restore_verified", "hold_reasons"]
+                                           if args.retirement_plan else []))
         writer.writeheader()
-        writer.writerows(rows)
+        for row in rows:
+            writer.writerow({k: json.dumps(v, sort_keys=True) if isinstance(v, (dict, list)) else v
+                             for k, v in row.items()})
     else:
         print(f"{root} (logical sizes, read only, 30-day window)")
         totals = Counter()

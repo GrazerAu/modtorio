@@ -110,7 +110,7 @@ WEAR_SOURCE_KINDS = ("SOOT", "HEAT", "PATINA", "LEAK", "SWEAT")
 # normal), occlusion and rays of the part alone (`only_local`), and rays cast
 # along the part's own axes, carried to the world as the part stands. Those
 # reads hold still on the part, so the finish-certified gate certifies it
-# without a rest bake (`forge.finish.frame_kind`). It sees no neighbour: no
+# (`forge.finish.frame_kind`). It sees no neighbour: no
 # gap occlusion and no lip of another object. A Bevel takes at least
 # `forge.finish.BEVEL_ATTACHED_SAMPLES` samples, at which its normal holds
 # still on the part too (`forge.finish.attached_sampler`); the world group
@@ -126,7 +126,8 @@ WEAR_SOURCE_KINDS = ("SOOT", "HEAT", "PATINA", "LEAK", "SWEAT")
 # The local group is a twin, `<group> Local`, built by the same builder, so the
 # world group and every material on it stay node for node as they were.
 # `localize(material)` points one material at the twin; give a moving part a
-# material of its own first.
+# material of its own first. A group no builder made cannot have a twin built:
+# `forge.bl.materials.pin.pin_parts` rewires a copy of it.
 # --------------------------------------------------------------------------
 
 LOCAL_SUFFIX = " Local"
@@ -340,7 +341,8 @@ def local_twin(group, build=None):
     if build is None:
         family = group.get("forge_family")
         if family is None:
-            raise ValueError(f"{group.name}: no family tag; pass the builder that made it")
+            raise ValueError(f"{group.name}: no family tag; pass the builder that made it, or give "
+                             "its parts to forge.bl.materials.pin.pin_parts when none did")
         from . import _module
         build = _module(family).build
     with local_coordinates():

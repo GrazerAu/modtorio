@@ -132,6 +132,8 @@ def snapshot(spec: EntitySpec) -> dict:
         "holdouts": holdouts,
         "sun": _lamp(scene.objects.get(rig.SUN), depsgraph),
         "fill": _lamp(scene.objects.get(rig.FILL), depsgraph),
+        "front": _lamp(scene.objects.get(rig.FILL + "_Front"), depsgraph),
+        "visible_fills": sorted(ob.name for ob in rig.fills() if not ob.hide_render),
         "world": _world(scene),
         "ground": _ground(depsgraph),
         "grade": _grade(scene),

@@ -4,7 +4,7 @@ kind: finish
 status: candidate
 intents: tarnish, oxide film, oxidised metal, dull metal, aged copper, brown copper, darkened brass, grey lead oxide, metal looks too shiny, metal reads as plastic, metal reads as paint, mottled oxide
 impl: forge/bl/materials/metal.py
-last_verified: 2026-10-19 (against forge/bl/materials/metal.py tarnish term, schema metal.toml tarnish keys, the metal library table in model-materials.md, and the mixer's stage 11 docstring)
+last_verified: 2026-10-19 (against forge/bl/materials/metal.py tarnish term, schema metal.toml tarnish keys, forge/materials/*.toml metal entries, and the mixer's stage 11 docstring)
 summary: The oxide film over bare metal; thicker in cavities, thinner on rubbed edges; metallic on copper and brass, a deposit on iron, steel and lead.
 ---
 
@@ -45,14 +45,12 @@ for ob in old_patch_plates:
 
 - The mask is the amount over oxide and mottle noise, plus 0.35 of the cavity
   mask and 0.25 of the lower-edge rim band, minus 0.7 of the edge mask.
-- Pick the library material for the metal before tuning: the nine metal ids and
-  their tarnish are in
-  [model-materials.md](../../forge/references/model-materials.md), The metal
-  library.
+- Pick the library material for the metal before tuning: list the available
+  metal ids with `forge find --materials` (or check Core and project overrides
+  per [model-materials.md](../../forge/references/model-materials.md#pick-the-right-material-source)).
 - Step neighbouring parts apart in value with `forge_tarnish_offset` or
   `forge_tone_offset` before adding other wear, so the building does not read as
-  one casting ([model-materials.md](../../forge/references/model-materials.md),
-  Weather a machine by part and by cause).
+  one casting ([model-materials.md](../../forge/references/model-materials.md#liquids-and-grime)).
 
 REUSABLE IMPL
 : `forge/bl/materials/metal.py`; keys in `forge/materials/schema/metal.toml`.

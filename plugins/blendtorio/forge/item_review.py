@@ -11,9 +11,8 @@ The packet binds as an entity packet does. Its target (`target_identity`) hashes
 pin masked, and the item pipeline's files; its key adds the candidate's bytes and the packet's
 images. The owner's acceptance installs the packet and binds the build's review state to it, and
 promotion copies the accepted candidate over the master and rewrites the adapter's pin, both
-through `forge.promote`'s own transactions. Acceptance requires the packet's preview, which an item
-captures in mode `blender` (`forge.promote.capture_preview`, `D6: A`), and promotion moves it
-beside the master.
+through `forge.promote`'s own transactions. Acceptance makes the packet's preview from its board
+(`forge.promote.capture_preview`), and promotion moves it beside the master.
 
 `review.json` for an item:
 
@@ -106,6 +105,8 @@ def target_identity(build: str, spec: itemmod.ItemSpec) -> str:
     files += [evidence_input(base, name) for name in (data["brief"],
                                                        *data.get("design_references", ()))]
     files += [ROOT / name for name in PIPELINE]
+    if spec.finish:
+        files += [ROOT / "forge/bl/gen3.py", ROOT / "forge/bl/item_finish.py"]
     from .review_inputs import shared_input
     payload = {paths.display(p): shared_input(p, digest(p)) for p in files}
     adapter = re.sub(r"(expected_sha256\s*=\s*['\"])[0-9a-fA-F]{64}(['\"])",
@@ -232,6 +233,20 @@ def _library(build: str, record: dict, data: dict) -> tuple[dict, list[str], lis
     return library, findings, advisories
 
 
+def _require_self_contained(snapshot: Path) -> None:
+    """Refuse a candidate that reads any file outside itself, as `run.py` does for a building.
+    An approved item must not change when a texture is edited or moved."""
+    from . import library_assets
+
+    reads = library_assets.run_blender("rollback", {"blends": [str(snapshot)]})[
+        str(snapshot)]["external_paths"]
+    if reads:
+        raise ValueError(
+            f"the candidate reads files outside itself: {', '.join(reads)}. In Blender, choose "
+            "File > External Data > Pack Resources (bpy.ops.file.pack_all()), append anything "
+            "linked, make any text file internal, save the candidate and review it again")
+
+
 def _render(build: str, snapshot: Path, source_hash: str, raw: Path, packet: Path) -> None:
     """Render the candidate's stills and orbit (`_render_stills`), then pack them (`_pack`)."""
     _pack(build, raw, packet, _render_stills(build, snapshot, source_hash, raw, packet))
@@ -315,6 +330,8 @@ def review(build: str, source: Path) -> dict:
                 if (packet / "manifest.json").is_file():
                     raise ValueError("review packet already exists for unchanged source and target")
                 shutil.rmtree(packet)
+            with clock.stage("outside files"):
+                _require_self_contained(snapshot)
             packet.mkdir(parents=True)
             raw = packet / "raw"
             with clock.stage("render"):
@@ -434,9 +451,9 @@ def _prepared(build: str, spec: itemmod.ItemSpec, packet: Path | None) -> tuple[
 
 def accept_owner(build: str, packet: Path | None = None, when: str | None = None) -> dict:
     """Record the owner's acceptance of a prepared item packet, the latest by default, as
-    `forge.promote.accept_owner` does for an entity, its preview captured first when it has
-    none (`forge.promote.ensure_preview`)."""
-    from .promote import _install_acceptance, ensure_preview
+    `forge.promote.accept_owner` does for an entity, its preview made first when it has
+    none (`forge.promote.capture_preview`)."""
+    from .promote import _install_acceptance, capture_preview
 
     spec = _spec(build)
     packet, manifest, _, _ = _prepared(build, spec, packet)
@@ -446,7 +463,7 @@ def accept_owner(build: str, packet: Path | None = None, when: str | None = None
     state = read_state(build) or {"schema": 1, "failures": 0}
     if state.get("accepted", {}).get("review_key") == manifest["key"]:
         raise ValueError("review packet already accepted")
-    preview = ensure_preview(build, packet, manifest, spec.id)
+    preview = capture_preview(build, packet)
     when = when or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     record = {"by": "owner", "at": when, "packet": str(packet), "review_key": manifest["key"]}
     state.update(target=manifest["target"], brief_sha256=manifest["brief_sha256"])

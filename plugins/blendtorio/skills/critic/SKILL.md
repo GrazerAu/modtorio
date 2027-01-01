@@ -6,7 +6,7 @@ version: 1.0.1
 
 # Forge critic
 
-The engine is the plugin root: the folder that holds `engine.json` and the `skills` folder this skill is in. Claude Code shows it as `${CLAUDE_PLUGIN_ROOT}`; where that text appears unexpanded, use that folder. `forge <verb>` in this skill and the references it links runs as `python "${CLAUDE_PLUGIN_ROOT}/scripts/forge.py" <verb>`; links resolve relative to this file. Before the first forge command of a session, run `forge setup --check`. When it prints `export: not ready`, stop and give the user its `missing` lines; if the user chooses to continue without Forge, say in every delivery that no Forge check ran. `forge setup` also records the store, output and content folders (README.md). A `<content>/<project>/...` path in a recipe or reference names the author's own builds, which do not ship; the recipe's `impl` helper is the reusable part. A `docs/...`, `tests/...` or `store:` path, or the control workspace, named in a recipe, reference or code comment is a maintainer's record or test, which does not ship; the figure stated beside it is the result. Engine output naming forge-model, forge-render, forge-verify, forge-update, forge-critic means blendtorio:model, blendtorio:render, blendtorio:verify, blendtorio:update, blendtorio:critic.
+The engine is the plugin root: the folder that holds `engine.json` and the `skills` folder this skill is in. Claude Code shows it as `${CLAUDE_PLUGIN_ROOT}`; where that text appears unexpanded, use that folder. `forge <verb>` in this skill and the references it links runs as `python "${CLAUDE_PLUGIN_ROOT}/scripts/forge.py" <verb>`; links resolve relative to this file. Before the first forge command of a session, run `forge setup --check`. When it prints `export: not ready`, stop and give the user its `missing` lines; if the user chooses to continue without Forge, say in every delivery that no Forge check ran. `forge setup` also records the store, output and content folders (README.md). A `<content>/<project>/...` path in a recipe or reference names the author's own builds, which do not ship; the recipe's `impl` helper is the reusable part. A `docs/...`, `tests/...` or `store:` path, or the control workspace, named in a recipe, reference or code comment is a maintainer's record or test, which does not ship; the figure stated beside it is the result. Engine output naming forge-model, forge-building-icon, forge-render, forge-verify, forge-update, forge-critic means blendtorio:model, blendtorio:building-icon, blendtorio:render, blendtorio:verify, blendtorio:update, blendtorio:critic.
 
 
 
@@ -34,12 +34,15 @@ The engine is the plugin root: the folder that holds `engine.json` and the `skil
    - **Full entity**. Inspect every shipping view and state, including the footprint and north
      edge on the grid, overhang, runtime layers, flow, motion where present, peers and family.
      Check every applicable gate and technique-plan row. Use base renders and close-ups to diagnose.
-   - **Pipe covers**, entities with fluid connections at full review. Use `pipe-covers.png`. For each
-     cover name the part of the machine the pipe goes into, or say it goes into the ground. If you
-     can't name one, or it ends at a thin plate or lip, hangs past an edge, looks stuck on, or its end
-     shows in an open bay beside the wall, report a tier 1 finding. Look for warped pipes and
-     wedges of daylight up to about 7 px at 64 px per tile. For each place in `covers_by_eye`,
-     record where the pipe leads and whether it fits in the critique's `covers_by_eye` map.
+   - **Pipe covers**, entities with fluid connections at full review. Enlarge each joint in
+     `pipe-covers.png` and use the supplied alternate views for hidden connections. Compare each
+     distinct coupling with the technique plan. Do its shape, fasteners, material and wear suit
+     the part it joins? When a connected game view is supplied, check what shows beyond the flange.
+     Trace each pipe to its receiving part or the ground route in the brief. Report a tier 1
+     finding if the destination is unclear, the joint ends at a thin plate or lip, hangs past
+     an edge, looks stuck on or ends in an open bay beside the wall. Look for warped pipes and
+     wedges of daylight up to about 7 px at 64 px per tile. Report defects on any cover as
+     findings. In `covers_by_eye` record the destination and fit of only the requested places.
    - **Item**. Use the board, orbit sheet, icons and declared picture variants. Apply the
      requested item gates (G2–G5). Do not demand building grids, facings or animation.
      For processed ores, compare adjacent stages in greyscale at 32 and 16 px on both the

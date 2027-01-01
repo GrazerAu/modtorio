@@ -103,7 +103,7 @@ VERIFY
 : `forge render <build> --stage preview` — the crispness
   question is a GUI question first.
 : `forge verify <build> --set render --frame out/<entity>/preview.png`, its tone check.
-: Select affected tests through [verification](../../forge/references/render-output.md#checks).
+: Select affected tests through [verification](../../forge/references/engine-checks.md#checks).
 : `forge verify <build> --set model`.
 
 PROMOTE

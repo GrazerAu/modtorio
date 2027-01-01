@@ -3,6 +3,37 @@
 Read when: changing a pass's lights, the colour standard, the base-pass compositor or how layers
 combine into sheets, or diagnosing a tonal miss.
 
+## Gen 3 building finish
+
+Forge applies the material finish to the body and the matching body under a mechanism's
+shadow in previews and production. It reads each frame's material masks, occlusion and
+reflections in the same render. It keeps the saved shaders and writes no extra files.
+The role settings come from the five-building study. They stay fixed through the loop.
+
+Use the material property `forge_grade_role` to select a profile from
+`forge/bl/gen3.py` or `hold` to keep that material as drawn. Unknown materials and
+`forge_ungraded` writers keep their original finish. Only a compatible Forge compositor
+runs this pass. Set `FORGE_GEN3_DIAGNOSTICS=1` for the material assignments and settings.
+
+## Gen 3 item finish
+
+Fit new items and changes to shape, material or lighting before review. Start with
+the model. Fix a weak silhouette or a misleading material in Blender first.
+
+Run `python scripts/fit_item.py <build> --source <candidate.blend> --out <fresh-scratch-directory>`
+from the engine root. System Python needs SciPy for fitting. The tool measures the
+Gen 3 AOV response at 64 and 32 px. It targets 15% more contrast by default.
+Use `--contrast 1.0` for a neutral target. Use `--height-m <height>` for separate
+light and shade on piles resting at Z zero. Repeat `--material <name>` to fit a
+group together. Keep groups disjoint and leave protected materials out.
+
+Import `ItemFinish` from `forge.item` and put the suggested `finish` from
+`finish.txt` on the bundle's `ItemSpec`. Compare a fresh item board with the
+original at game size. Check hue, crushed shadows, clipped highlights and every
+belt pose. Adjust or drop a fit that makes the item harder to read. Review
+the chosen settings with the model. The compositor uses those same values for
+review and production. Existing items without a finish keep their original grade.
+
 ## Passes
 
 `forge/bl/render.py` renders each declared pass from the same scene, changing only what the pass

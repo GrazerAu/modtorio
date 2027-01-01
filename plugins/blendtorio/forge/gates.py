@@ -532,21 +532,17 @@ MODEL_GATES: tuple[Gate, ...] = (
         measures="Each moving or bending part that reads a Worn finish group or the "
                  "world, on the saved source. A part passes when every read its colour, "
                  "roughness and metal take holds still on the part, and on its surface "
-                 "where it bends, when the build's FINISH_ALLOW names it, or when a fresh rest "
-                 "bake (by provenance hash) replaces every world read. A rest bake passes "
-                 "only when the motion is rigid, the evaluated mesh, baked UVs and atlas "
-                 "selector hold still over the scan frames, every finish face reads the "
-                 "atlas, every bilinear filter footprint reads finished texels only, no "
-                 "texel deeper than 0.01 inside a face is unbaked or shared with another "
-                 "island's point over a texel away, and no shader path the bake does not "
-                 "replace reads the world.",
+                 "where it bends, and no other shader input reads the world, or when the "
+                 "build's FINISH_ALLOW names it. A baked texture does not pass, except on a "
+                 "master approved with one that still matches its pin.",
         argv=lambda ctx: [*_blender_script("finish_check.py")(ctx), "--check", "certify"],
         concurrent=True,
         classes=(BUILDING,),
         unenforced_marker="NO_MOVING_FINISH",
         note="Bakes nothing. A refused part prints its reasons (forge.finish.REASONS) and "
              "the fix: anything that moves or bends uses the moving version of its material "
-             "(moving=True or wear.localize), and a part that bends also gets "
+             "(moving=True, wear.localize, or pin.pin_parts for a group no builder made), "
+             "and a part that bends also gets "
              "wear.hold_rest (technique-machine-grime.md, Moving parts). Name a part whose "
              "look must stay behind, such as flowing liquid, in the build's FINISH_ALLOW "
              "with the reason.",

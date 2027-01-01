@@ -42,6 +42,8 @@ def _layer(
     direction: str | None = None,
 ) -> str:
     n = spec.frames_for(pass_name)
+    if spec.group_colour_sprites and pass_name != "shadow":
+        priority = "extra-high"
     # This pass's OWN frame (contract v3). A Factorio layer states its own
     # width, height and shift, which is exactly what lets the shadow ship in the
     # wide frame the sun needs while the body keeps its tight one -- and is what

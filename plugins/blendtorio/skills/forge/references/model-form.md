@@ -7,9 +7,12 @@ that one at step 4. A draft or model the owner says they like, or asks to take f
 
 Any new or revised machine that rotates follows [Rotating machines](#rotating-machines), even when it skips the steps.
 
-1. **Say the machine in two sentences.** What goes in, what acts on it, what leaves. Then which one casting,
-   vessel or frame takes the force of that work. That is the main body. If the first idea is a round table of parts or a
-   tidy row of stages, write down two other ways to do the job before choosing.
+1. **Agree the process in words.** Offer the owner two to four ways to do the job. For each say
+   what goes in, what acts on it, what leaves, what hides both ends, and which one casting, vessel
+   or frame takes the force. Name a real machine and a vanilla outline for each. Recommend one and
+   get their choice before opening Blender, unless they already chose the process or said to carry
+   on. A subagent without that choice returns the options to its parent. Not every step has to show;
+   small links and resets can sit inside the housing.
 2. **Look at vanilla.** Open the annotated plates the project's style guide names, or captures of three vanilla peers.
    Pick one building for its arrangement, not for its job. Note how its body meets the ground, what is sunk into it and
    what crosses in front.
@@ -26,7 +29,7 @@ Any new or revised machine that rotates follows [Rotating machines](#rotating-ma
    - Cut the opening where the work happens. Make it deep, with the mechanism inside touching what drives it and what it
      drives. Keep the work and its product large enough to see at game size.
    - Press the other masses into the body so each shares a wall or shoulder with it. Put some behind and some across the
-     front, so they overlap and leave deep dark gaps.
+     front, so they overlap and leave deep dark gaps. Let the material path set their angles.
    - Join two masses with a pipe, duct, guard or strut only where something must travel between them. Vary what does the
      joining. A bright copper loop is not a default.
    - Dress the body as something made: split lines, plates, ribs, flanges, feet, bolted covers. One face may stay calm.
@@ -60,12 +63,13 @@ Only with the owner's words, quoted in the brief. Make no new clay bodies unless
 
 ## Rotating machines
 
-Keep every placement and mirror state the prototype supports. For each, mark the footprint, shaft axis,
-inputs, outputs and item drop tile. Choose the fewest distinct body views that keep the machine working
-and looking as good in every state. State in the brief why each extra view is needed.
+Keep every placement and mirror state the prototype supports. For each, mark the footprint and any
+inputs, outputs and item drop tiles. Mark a shaft axis and check its fit only when the mod supports
+external shafts and the building calls for one. Choose the fewest distinct body views that keep the
+machine working and looking as good in every state. State in the brief why each extra view is needed.
 
 - **One view** for a fixed building or a square machine whose body can face the player throughout.
-  Keep its animation. Turn or mirror the pipe fittings and shaft covers separately.
+  Keep its animation. Turn or mirror any pipe fittings or shaft covers separately.
 - **Two views** when the footprint or exposed drive needs one per axis and opposite placements can share.
   A through-shaft engine turns as a unit. Never swing a shaft through a fixed gear or housing.
 - **More views** when reversing the machine swaps visibly different ends, moves an offset drive or hides
@@ -73,20 +77,25 @@ and looking as good in every state. State in the brief why each extra view is ne
 
 For a directional outlet, try turning just the discharge assembly. On a drill this can include the pan,
 chute, moving ore and their shadows. Keep the cutter and drive shared only where they still fit.
-Check the assembled loop at game size in each facing and flipped state. Follow the material to the
-actual drop tile and check shaft alignment, timing, overlaps and shadows. Keep the extra view if any
+Check the assembled loop at game size in each facing and flipped state. If the machine drops material,
+follow it to the drop tile. Check timing, overlaps, shadows and alignment at any ports. Keep the extra view if any
 join shows, the action becomes harder to read or the machine would need different gameplay.
 
 When opposite facings share a picture, keep their Factorio keys and give them the same source scene,
 source yaw and alignment. Forge reuses the render when the passes and framing also match.
-For the declaration use Views and frames in the render contract listed in the skill index.
+For the declaration, see `render-contract.md` § Views and frames.
 
 For a machine drawn in more than one direction, work in this order. Fit every view before detailing any.
 
-1. **Rough out every view together,** at true proportions, with a stand-in shaft or pipe joined at each port. Plan a long
-   machine's body for the long view now: a shaft end alone cannot fill the gap in the table. Show the owner every view.
-2. **Fit the shaft.** Shift the model up the screen until its axle meets its neighbour's, then lengthen the shaft neck to
-   the port edge. The table is for a port on the centre row and an axle as high as its neighbour's.
+1. **Rough out every view together** at true proportions. Fit a matching stand-in to each port the design uses.
+   Plan a long machine's body for the long view now. Show the owner every view.
+2. **Fit any ports.** Check side ports in every view.
+   In a deep view, move the vessel a pipe joins until it is level with the pipe.
+   Never set `source_plane_scale` to fill a footprint or reach a port.
+
+   **Only for an external shaft**, shift the model up the screen until its axle meets its neighbour's,
+   then lengthen the shaft neck to the port edge. The table assumes a port on the centre row and an axle
+   as high as its neighbour's.
 
    | Tiles deep on screen, `F` | Shift, `0.207 * (F - 1)` | Shaft end, `0.707 * F` | Body front, `F / 2` + shift |
    |---|---|---|---|
@@ -103,24 +112,22 @@ For a machine drawn in more than one direction, work in this order. Fit every vi
      and sign change with the view.
    - For a port `r` rows north of centre, add `1.414 * r`, or `0.414 * r` if the axle is already modelled on that row.
      Add the neighbour's axle height less this machine's.
-   - Check each side port in every view too. In a deep view, move the vessel a pipe joins until it is level with the pipe.
-   - Never set `source_plane_scale` to fill a footprint or reach a port.
-3. **Fit the body's front, then its back.** Run the machine's own body forward to the table's distance. Fill the north
+3. **Fit the body's front, then its back.** Bring the body to the south edge of the footprint.
+   If you used the shaft table, follow the distance in the **Body front** column. Fill the north
    edge with height or by running the body back (`render-projection.md`, Framing). Never add a plate or a loose part to
    reach an edge.
-4. **Hide the shaft and look again.** The body alone must still reach the south edge. The `footprint-fill` gate cannot tell
-   you, because a shaft end by itself closes its gap.
+4. **If an external shaft connection projects from the body, hide it for inspection.** Check that the body
+   still reaches the south edge. A shaft end alone can close the gap measured by `footprint-fill`.
 5. **Change the front only if the turn needs it.** If a view hides the work or leaves its front bare, give that view its
    own scene in the same `.blend`. Keep the machine the same, turn the working front to the player as part of the body,
    and keep the same things on its left and right as in the other view. Declare the scenes as `VariantSource` variants,
    picked by each `View.source_variant`, and set `source_yaw_deg` for a scene drawn already turned. Make the second scene
    as a linked copy. If it has a compositor, give it its own and point the Render Layers node at that scene, or it draws
    the other view.
-6. **Add detail** once every view passes steps 2 to 5.
-7. **Show every view joined up.** The approval request carries one game-size picture of each distinct view, joined at
-   every port to its real neighbour. `forge capture` places the machine facing north only, so it does not cover this.
-   Install the candidate's sheets in a test copy of the mod and take the picture in game. For a machine with no prototype
-   yet, place its views beside its neighbours' sprites at one scale and label the picture as a composite.
+6. **Add detail** once every view passes the applicable checks in steps 2 to 5.
+7. **Show every view.** Include one game-size picture of each distinct view for approval. If the machine has ports,
+   join each to its real neighbour. `forge capture` shows the machine on its own, so place its views beside its
+   neighbours' sprites at one scale and label the picture as a composite. Check the joins in game after installation.
 
 ## Exceptions
 

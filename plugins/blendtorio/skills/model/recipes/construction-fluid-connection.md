@@ -50,9 +50,8 @@ LOCAL EXEMPLAR
   not a reusable API.
 
 AVOID BY DEFAULT
-: A pipe stub, spout or flange baked into the body [owner 2026-11-26: "Stubs should are fucking
-  shit ... the pipes should only show as pipe covers when pipes are placed near an accepted fluid
-  box. this should be a known ... rule already"].
+: A pipe stub, spout or flange baked into the body [owner 2026-11-26: pipe fittings must show
+  only as pipe covers when a pipe connects to a fluid box, never baked into the body].
 : A cap or cover drawn on a building's free connection, through `pipe_covers` or the kit [owner
   2026-11-26: "For buildings, no cap . Cap only on pipes"].
 : A plain cylinder for the fitting. `fitting` gives it the vanilla pipe's bore and the vanilla end

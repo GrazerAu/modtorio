@@ -1,7 +1,7 @@
 # Moving groups
 
-Read when: a building's animation is ready for its first full review, a build has several
-mechanisms or cycles, or a loop needs shortening.
+Read before full review of an animated building, when planning several mechanisms or
+cycles, or when shortening a loop.
 
 ## Motion check
 
@@ -18,6 +18,17 @@ renders nothing. Settle these in the model, since each one changed later means a
   it casts on the body has to move.
 
 Record the result and each accepted exception in `log.md`.
+
+## Loop closure
+
+If edits change the end poses, turns or timing of a loop, check the saved candidate before
+approval. For `<count>` add two renders for each animated pass in each view that uses it.
+
+`python scripts/background.py --frames <count> -b --python-exit-code 1 -P scripts/loop_seam.py -- --build <build> --source <candidate.blend>`
+
+This compares the opening pose with the pose one frame past the last. If it fails, fix the
+mismatch and rerun the check. Watch the last frame lead into the first at game speed to judge
+the timing. Keep the production seam check.
 
 ## One layer per mechanism
 

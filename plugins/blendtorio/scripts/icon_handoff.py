@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from forge import entities, paths  # noqa: E402
-from forge.workflow import entity_art_hash, read_receipt, shipped_paths  # noqa: E402
+from forge.workflow import delivery_paths, entity_art_hash, read_receipt  # noqa: E402
 
 REQUIRED_KEYS = (
     "entity_art_hash",
@@ -37,7 +37,8 @@ REQUIRED_KEYS = (
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    spec = entities.load(args.build).SPEC
+    adapter = entities.load(args.build)
+    spec = adapter.SPEC
     out = Path(args.out)
     receipt = read_receipt(spec, out)
     if receipt is None:
@@ -45,6 +46,13 @@ def cmd_check(args: argparse.Namespace) -> int:
               f"run `forge run {args.build}` first")
         return 1
 
+    config = getattr(adapter, "STATE_EXPORT", None)
+    if config is not None or "state_export" in receipt:
+        from forge import state_export
+        if not config or not state_export.current(
+                args.build, spec, config, out / spec.id, receipt.get("state_export")):
+            print(f"[icon-handoff] {spec.id}: FAIL - missing or stale state export")
+            return 1
     handoff = receipt.get("icon_handoff")
     if not handoff:
         print(f"[icon-handoff] {spec.id}: FAIL - receipt has no icon_handoff "
@@ -59,7 +67,7 @@ def cmd_check(args: argparse.Namespace) -> int:
               f"{missing}")
         return 1
 
-    current = entity_art_hash(spec, shipped_paths(spec, out))
+    current = entity_art_hash(spec, delivery_paths(spec, out, receipt))
     recorded = handoff["entity_art_hash"]
     if recorded != current:
         print(f"[icon-handoff] {spec.id}: FAIL - recorded entity_art_hash "

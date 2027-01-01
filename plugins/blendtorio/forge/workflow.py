@@ -40,11 +40,11 @@ def _sha(path: Path) -> str:
     return file_sha256(path)
 
 
-def _without_exceptions(raw: bytes) -> bytes:
-    """A build module's bytes without its `FINISH_ALLOW` assignment and the blank lines above it.
+def _without_exceptions(raw: bytes, name: str = "FINISH_ALLOW") -> bytes:
+    """A build module's bytes without its `name` assignment and the blank lines above it.
     Which parts a check lets through draws nothing, so naming one leaves a finished render
     current. A module that does not parse, or shares a line with it, is returned as it is."""
-    if b"FINISH_ALLOW" not in raw:
+    if name.encode() not in raw:
         return raw
     try:
         body = ast.parse(raw).body
@@ -55,7 +55,7 @@ def _without_exceptions(raw: bytes) -> bytes:
     for i, node in enumerate(body):
         if not (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id == "FINISH_ALLOW"):
+                and node.targets[0].id == name):
             continue
         if any(n.end_lineno == node.lineno or n.lineno == node.end_lineno
                for n in body[max(0, i - 1):i] + body[i + 1:i + 2]):
@@ -240,8 +240,9 @@ def icon_handoff_entry(spec: EntitySpec, sheets: list[Path]) -> dict:
             "Forge packs entity sheets and, for a single view, "
             "icon-source.png: base frame 0 with mechanism frame 0 over it. "
             "It does not know whether a bespoke icon or tech companion "
-            "exists for this id. The consumer regenerates whichever of the "
-            "two paths above it ships, from icon-source.png, and records "
+            "exists for this id. Use the approved inventory study for the "
+            "item and its technology companion. The resting frame is a "
+            "reference or fallback. Save the study inputs separately. Record "
             "entity_art_hash on the manifest row that owns the icon."
         ),
     }
@@ -490,7 +491,7 @@ def _finish_certified(path: Path) -> dict | None:
 
 def write_receipt(build: str, spec: EntitySpec, out: Path,
                   shadow_opacity: float = 1.0, samples: int = 128,
-                  *, forced: bool = False) -> dict:
+                  *, forced: bool = False, states_pending: bool = False) -> dict:
     from .budget import cropped_estimate, inspect_sheet, read_sheet_metadata, shipped
 
     current = plan(build, spec, out, shadow_opacity, samples)
@@ -568,6 +569,13 @@ def write_receipt(build: str, spec: EntitySpec, out: Path,
         "finish_certified": _finish_certified(out / spec.id / "finish-certified.json"),
         "forced": forced,
     }
+    if states_pending:
+        receipt["state_export"] = None
+    save_receipt(spec, out, receipt)
+    return receipt
+
+
+def save_receipt(spec: EntitySpec, out: Path, receipt: dict) -> None:
     destination = out / spec.id / "build-receipt.json"
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=destination.name, suffix=".tmp",
@@ -580,13 +588,21 @@ def write_receipt(build: str, spec: EntitySpec, out: Path,
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    return receipt
+
+
+def delivery_paths(spec: EntitySpec, out: Path, receipt: dict) -> list[Path]:
+    """The consumer takes the state sheets when a build exported them."""
+    if state := receipt.get("state_export"):
+        return [Path(state["folder"]) / name for name in state["sheets"]]
+    return shipped_paths(spec, out)
 
 
 def receipt_outputs(receipt: dict) -> list[dict]:
     """Every output file a receipt lists, with the sha256 it recorded."""
     rows = [*receipt.get("raw_frames", []), *receipt.get("sheets", []),
             *receipt.get("pack_artifacts", [])]
+    if state := receipt.get("state_export"):
+        rows.extend(state["outputs"])
     evidence = receipt.get("evidence", {})
     rows += [{"path": evidence[key], "sha256": evidence.get(f"{key}_sha256")}
              for key in ("placement", "shipping_review") if evidence.get(key)]
@@ -626,14 +642,27 @@ def handoff(build: str, spec: EntitySpec, out: Path, accepted_source: str | None
               "outputs_intact": not changed, "changed_outputs": len(changed),
               "changed_examples": changed[:HANDOFF_EXAMPLES], "consumer": None}
     current = source_current and from_accepted is not False and not changed
+    config = getattr(entities.load(build), "STATE_EXPORT", None)
+    if "state_export" in receipt or config is not None:
+        from . import state_export
+        state = receipt.get("state_export")
+        result["state_export"] = (state or {}).get("folder")
+        result["states_current"] = bool(config and not receipt.get("state_checks_pending") and state_export.current(
+            build, spec, config, out / spec.id, state))
+        current = current and result["states_current"]
     if consumer is not None:
         consumer = Path(consumer)
         if not consumer.is_dir():
             raise ValueError(f"consumer destination is not a folder: {consumer}")
         recorded = {Path(row["path"]).name: row.get("sha256")
                     for row in [*receipt.get("sheets", []), *receipt.get("pack_artifacts", [])]}
-        stale = sorted(path.name for path in shipped_paths(spec, out)
-                       if _differs(consumer / path.name, recorded.get(path.name)))
+        if state := receipt.get("state_export"):
+            recorded = {Path(row["path"]).name: row["sha256"] for row in state["outputs"]}
+        if result.get("states_current") is False:
+            stale = sorted(config["sheets"]) if config else ["missing state export"]
+        else:
+            stale = sorted(path.name for path in delivery_paths(spec, out, receipt)
+                           if _differs(consumer / path.name, recorded.get(path.name)))
         result["consumer"] = {"destination": str(consumer.resolve()), "intact": not stale,
                               "stale_sheets": stale}
         current = current and not stale
@@ -653,6 +682,9 @@ def require_fresh_sheets(build: str, spec: EntitySpec, out: Path) -> dict:
         shadow_opacity=float(receipt.get("shadow_opacity", 1.0)),
         samples=int(receipt.get("samples", 128)),
     )
+    has_states = "state_export" in receipt or getattr(entities.load(build), "STATE_EXPORT", None) is not None
+    if has_states and not handoff(build, spec, out)["states_current"]:
+        raise SystemExit(f"[workflow] {spec.id} state export is missing or stale")
     if not current["reuse_pack"]:
         raise SystemExit(
             f"[workflow] {spec.id} sheets are stale; run `forge run {build}`"

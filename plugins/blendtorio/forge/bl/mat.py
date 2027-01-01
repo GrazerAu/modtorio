@@ -1715,7 +1715,7 @@ def mud_plaster(name: str, base_color, silt_color, *, scale: float = 3.4,
     offers the light two orientations — a +Z roof and a set of −Y walls — and
     the fill closes most of the gap between them, so the render alone gives one
     flat mass (42/104/118 measured on the culvert's first cut). So the range
-    that `skills/forge/references/model-buildings.md` § What the band teaches
+    that `skills/forge/references/model-buildings.md` § Tone and brightness
     asks for lives in the material: a bleached patch well above the body, a
     wet-silt cavity well below it, and relief coarse enough (`meso`, never
     `micro`) to survive the downsample.

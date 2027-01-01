@@ -566,9 +566,9 @@ def _preserved_lighting(spec: EntitySpec) -> None:
     preserved_world_strengths()
 
 
-def validate_preserved_sun(spec: EntitySpec, pass_name: str = "base") -> None:
+def validate_preserved_sun(spec: EntitySpec, pass_name: str = "base", *, yaw_deg=0.0) -> None:
     """Check evaluated light data and world pose, including parents and constraints."""
-    if spec.source_lighting != "preserve":
+    if spec.source_lighting != "preserve" and not getattr(spec, "chamber_lighting", False):
         return
     key = bpy.context.scene.objects.get(SUN)
     if key is None or key.type != "LIGHT" or key.data.type != "SUN":
@@ -578,7 +578,7 @@ def validate_preserved_sun(spec: EntitySpec, pass_name: str = "base") -> None:
     light = sunmod.of(spec)
     elevation = (sunmod.resolve_shadow_elevation(spec.shadow_sun_elevation_deg, sun=light)
                  if pass_name == "shadow" else sunmod.body_elevation(light))
-    expected = mathutils.Vector(sunmod.travel(elevation_deg=elevation))
+    expected = _yaw(mathutils.Vector(sunmod.travel(elevation_deg=elevation)), yaw_deg)
     if (direction - expected).length > 1e-5:
         raise ValueError("preserved source sun direction differs from the calibrated Forge sun")
     angle = sunmod.shadow_angle(light) if pass_name == "shadow" else sunmod.body_angle(light)
@@ -812,15 +812,20 @@ def apply(spec: EntitySpec, samples: int = 128, yaw_deg: float = 0.0,
         raise ValueError("invalid source render settings: " + "; ".join(problems))
     values = {} if defaults is None else {"values": defaults}
     saved_lights = None
-    if spec.source_lighting == "preserve":
+    chamber = getattr(spec, "chamber_lighting", False)
+    if spec.source_lighting == "preserve" and not chamber:
         _preserved_lighting(spec)
         saved_lights = _light_names()
     else:
         world(**values)
     camera(spec, yaw_deg=yaw_deg)
-    if spec.source_lighting == "forge":
-        sun(yaw_deg=yaw_deg, light=sunmod.of(spec), **values)
+    if chamber or spec.source_lighting == "forge":
+        key = sun(yaw_deg=yaw_deg, light=sunmod.of(spec), **values)
         fill(spec, yaw_deg=yaw_deg, **values)
+        if chamber:
+            from .look import chamber_lights
+            key.hide_render = False
+            chamber_lights(spec, yaw_deg)
     ground(spec)
     if saved_lights is not None and (added := _light_names() - saved_lights):
         # The camera and ground live in the file's one rig collection (`_collection`), so placing
@@ -902,7 +907,8 @@ def runtime_render_setup(spec: EntitySpec) -> dict:
         "samples": scene.cycles.samples, "use_denoising": scene.cycles.use_denoising,
         "filter_width": getattr(scene.cycles, "filter_width", None),
         "resolution": [r.resolution_x, r.resolution_y], "frame": scene.frame_current,
-        "source_lighting": spec.source_lighting, "sun": observed_sun(),
+        "source_lighting": "chamber" if spec.chamber_lighting else spec.source_lighting,
+        "sun": observed_sun(),
         "lights": lights, "world": world_record,
         "view_settings": {attr: getattr(scene.view_settings, attr)
                           for attr in ("view_transform", "look", "exposure", "gamma")},
@@ -911,6 +917,12 @@ def runtime_render_setup(spec: EntitySpec) -> dict:
 
 def _light_names() -> set[str]:
     return {ob.name for ob in bpy.context.scene.objects if ob.type == "LIGHT"}
+
+
+def presentation_lights():
+    """Lamps from the authoring scene outside the shared building rig."""
+    names = {SUN, FILL, FILL + "_Front"}
+    return [ob for ob in bpy.context.scene.objects if ob.type == "LIGHT" and ob.name not in names]
 
 
 def fills() -> list[bpy.types.Object]:

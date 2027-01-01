@@ -1,4 +1,5 @@
-"""`forge migrate --wave 1`: the forge-v3 bundle cleanup (SPEC 6.3, `D8: A`). Dry run by default.
+"""`forge migrate --wave 1`: metadata-only bundle migration (SPEC 6.3, updated under workspace
+`file-lifecycle` `LIFE-D04` on 2026-12-28). Dry run by default.
 
     python scripts/forge.py migrate --wave 1 [--apply] [--only <project/bundle> ...] [--json]
     python scripts/migrate_v3.py --wave 1 [--apply] [--content DIR] [--only ...] [--json]
@@ -18,28 +19,19 @@ A bundle is skipped, and reported, when any of these holds (the pre-flight guard
   that differ from the pin, an unreadable state, an interrupted acceptance);
 - no build of it is promoted.
 
-In an eligible bundle (clean, every reviewed build promoted) Wave 1:
+In an eligible bundle (clean, every reviewed build promoted) Wave 1 updates `review.json` only:
 
 1. backfills an unset `review.json` `asset_class` from the bundle's `packet.json` only (an item
    review.json takes none: `forge.item_review.CONFIG_KEYS`);
 2. strips `construction_parts` when it is exactly the placeholder `forge new` wrote before
    `D2: A` (`PLACEHOLDER_PARTS`), or exactly what `forge.construction.default_parts` declares for
-   the master's scene, read in Blender, in a bundle of one build;
-3. removes `candidate/*.blend` (and each one's `<stem>.deps.json`) and `*.blend1` / `*.blend2`
-   files last saved no later than the bundle's oldest pinned master. Every candidate saved after
-   it is work in progress and stays (the newest is reported), as does the candidate a promoted
-   review accepted, any file a review state names, and every review snapshot
-   (`.*.review-<hash>-<pid>.blend`) whose process still runs; one whose process ended goes.
-   When a build of the bundle has no pinned master on disk, its work in progress cannot be
-   dated, so no candidate or backup of that bundle goes;
-4. slims each promoted build's `review/accepted/`: `raw/`, `parts/` and `blender.log` go, and
-   `source.blend` goes once its bytes are the accepted and pinned digest, after the state's
-   `accepted_source` is pointed at the master. `manifest.json` is never written; its SHA-256 is
-   checked before and after. Every other file stays (unlisted ones are reported).
+   the master's scene, read in Blender, in a bundle of one build.
 
-Only working-tree files are touched; git history is never read or rewritten. `--apply` re-checks
-each precondition just before its action. A symbolic link or NTFS junction at, above (inside the
-bundle) or under an action's path is never followed or removed: the action is refused.
+Candidate deletion and `review/accepted/` trimming were removed under `LIFE-D04`: all historical
+candidate and review retirement goes through `forge/rollback.py` and the workspace's single frozen
+manifest. No files are deleted and git history is never read or rewritten. `--apply` re-checks
+each precondition just before its action. A symbolic link or NTFS junction at or above `review.json`
+inside the bundle is never followed or replaced.
 """
 
 from __future__ import annotations
@@ -50,7 +42,6 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
-import stat
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,18 +49,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from forge import convert, entities, paths  # noqa: E402
-from forge.hashing import file_sha256 as digest  # noqa: E402
 
 WAVES = (1,)
-KEEP_ACCEPTED = frozenset({"manifest.json", "native-review-request.json", "game.png",
-                           "detail.png", "context.png", "ingame.json", "owner-acceptance.json",
-                           "native-capture.json"})
-"""The accepted files the slim allowlist keeps (SPEC 6.2), with `KEEP_PATTERNS`."""
-KEEP_PATTERNS = ("preview-*.webp", "preview-*.gif", "preview-*.png", "*-acceptance.json")
-DROP_DIRS = ("raw", "parts")
-DROP_FILES = ("blender.log",)
-ACCEPTED_SOURCE = "source.blend"
-BACKUPS = ("*.blend1", "*.blend2")
 INTERRUPTED = ("accepted.next", "accepted.old")
 PLACEHOLDER_PARTS = [{"id": "body", "kind": "solid",
                       "manufacture": "replace with how this part is made", "objects": ["Body"]}]
@@ -298,30 +279,6 @@ def _links(path: Path, root: Path) -> list[Path]:
     return found
 
 
-def _size(path: Path) -> tuple[int, int]:
-    """`(files, bytes)` under `path`; a link or junction is skipped, never descended into."""
-    if _is_link(path):
-        return 0, 0
-    if path.is_file():
-        return 1, path.stat().st_size
-    files = total = 0
-    for entry, kind in _entries(path):
-        if kind == "file":
-            files += 1
-            total += entry.lstat().st_size
-    return files, total
-
-
-def _action(bundle: Bundle, kind: str, path: Path, **extra) -> None:
-    linked = _links(path, bundle.path)
-    if linked:
-        bundle.kept.append({"path": path, "why": f"a link or junction ({paths.display(linked[0])}) "
-                                                 "is never followed or removed"})
-        return
-    files, size = _size(path) if path.exists() else (0, 0)
-    bundle.actions.append({"kind": kind, "path": path, "files": files, "bytes": size, **extra})
-
-
 def _json_format(data: bytes):
     """`(ensure_ascii, crlf)` under which `json.dumps(indent=2)` writes `data` back byte for
     byte, or None: a review.json in another layout is edited by hand, not reformatted."""
@@ -423,6 +380,10 @@ def _plan_review_json(bundle: Bundle, rows_for) -> None:
                                                          f"not verified ({exc})"})
     if not edits:
         return
+    if _links(path, bundle.path):
+        bundle.kept.append({"path": path, "why": "review.json is reached through a link or junction; "
+                                                 "never followed or replaced"})
+        return
     if fmt is None:
         bundle.kept.append({"path": path, "why": "review.json layout is not json.dumps(indent=2); "
                                                  f"edit {sorted(edits)} by hand"})
@@ -431,130 +392,15 @@ def _plan_review_json(bundle: Bundle, rows_for) -> None:
                            "edits": edits, "sha256": convert._sha256(path), "format": fmt})
 
 
-def _plan_candidates(bundle: Bundle, alive) -> None:
-    from forge.promote import _SNAPSHOT
-
-    masters = {row.master for row in bundle.builds if row.master is not None and row.master.is_file()}
-    if not masters:
-        bundle.kept.append({"path": bundle.path, "why": "no pinned master to date candidates by"})
-        return
-    cutoff = min(m.stat().st_mtime_ns for m in masters)
-    # A build with no pinned master on disk has no date its work in progress can be told by, so
-    # nothing the cutoff would remove is safe to remove in its bundle.
-    unpinned = sorted(row.id for row in bundle.builds
-                      if row.master is None or not row.master.is_file())
-    unpinned_why = (f"unpinned sibling build {', '.join(unpinned)}: its work in progress cannot "
-                    "be dated by a master")
-    protected = set()
-    for row in bundle.builds:
-        state = row.state or {}
-        if state.get("accepted_source"):
-            protected.add(paths.resolve(bundle.path, state["accepted_source"]).resolve())
-        if row.status == "promoted" and row.accepted_dir is not None:
-            try:
-                manifest = json.loads((row.accepted_dir / "manifest.json").read_text(encoding="utf-8"))
-                protected.add(paths.resolve(bundle.path, manifest["candidate"]).resolve())
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
-    from forge.inputs import deps_path
-
-    folder = bundle.path / "candidate"
-    candidates = sorted(p for p in folder.glob("*.blend")
-                        if p.is_file() and not p.name.startswith(".")) if folder.is_dir() else []
-    newer = [p for p in candidates if p.stat().st_mtime_ns > cutoff]
-    newest = max(newer, key=lambda p: p.stat().st_mtime_ns) if newer else None
-    for path in newer:
-        bundle.preserved.append({"path": path, "why": "WIP: saved after the master"
-                                 + (" (newest)" if path == newest else "")})
-    for path in candidates:
-        if path in newer:
-            continue
-        if path.resolve() in protected:
-            bundle.kept.append({"path": path, "why": "the accepted candidate or a state's "
-                                                     "accepted_source"})
-            continue
-        if unpinned:
-            bundle.kept.append({"path": path, "why": unpinned_why})
-            continue
-        _action(bundle, "candidate", path, cutoff=cutoff)
-        record = deps_path(path)
-        if record.is_file():
-            _action(bundle, "candidate-deps", record, owner=path)
-    for pattern in BACKUPS:
-        for path in sorted(bundle.path.rglob(pattern)):
-            if not path.is_file():
-                continue
-            if _links(path, bundle.path):
-                bundle.kept.append({"path": path, "why": "reached through a link or junction; "
-                                                         "never followed or removed"})
-            elif path.stat().st_mtime_ns > cutoff:
-                bundle.preserved.append({"path": path, "why": "backup saved after the master"})
-            elif unpinned:
-                bundle.kept.append({"path": path, "why": unpinned_why})
-            else:
-                _action(bundle, "backup", path, cutoff=cutoff)
-    for path in sorted(bundle.path.rglob(".*.review-*.blend")):
-        found = _SNAPSHOT.match(path.name)
-        if not found or not path.is_file():
-            continue
-        pid = int(found["pid"])
-        if pid == os.getpid() or alive(pid):
-            bundle.preserved.append({"path": path, "why": f"review snapshot of running process "
-                                                          f"{pid}", "snapshot": True})
-        else:
-            _action(bundle, "snapshot", path, pid=pid)
-
-
-def _plan_accepted(bundle: Bundle, row: BuildRow) -> None:
-    folder = row.accepted_dir
-    if folder is None or not folder.is_dir():
-        return
-    manifest = folder / "manifest.json"
-    accepted = (row.state or {}).get("accepted") or {}
-    if not manifest.is_file() or digest(manifest) != accepted.get("manifest_sha256"):
-        bundle.kept.append({"path": folder, "why": f"{row.id}: accepted manifest missing or "
-                                                   "changed; not slimmed"})
-        return
-    manifest_sha = convert._sha256(manifest)
-    for name in DROP_DIRS:
-        path = folder / name
-        if path.is_dir() or _is_link(path):  # `_action` keeps a link or junction
-            _action(bundle, "accepted", path, build=row.id, manifest=manifest, manifest_sha=manifest_sha)
-    for name in DROP_FILES:
-        path = folder / name
-        if path.is_file() or _is_link(path):
-            _action(bundle, "accepted", path, build=row.id, manifest=manifest, manifest_sha=manifest_sha)
-    source = folder / ACCEPTED_SOURCE
-    if source.is_file():
-        if convert._sha256(source) != row.pin:
-            bundle.kept.append({"path": source, "why": f"{row.id}: accepted source.blend is not "
-                                                       "the pinned bytes"})
-        else:
-            current = (row.state or {}).get("accepted_source")
-            repoint = bool(current) and (paths.resolve(bundle.path, current).resolve()
-                                         == source.resolve())
-            _action(bundle, "accepted-source", source, build=row.id, manifest=manifest,
-                    manifest_sha=manifest_sha, repoint=repoint, master=row.master,
-                    state_path=row.state_path, pin=row.pin)
-    for entry in sorted(folder.iterdir()):
-        if (entry.name in KEEP_ACCEPTED or entry.name in DROP_DIRS or entry.name in DROP_FILES
-                or entry.name == ACCEPTED_SOURCE
-                or any(entry.match(pattern) for pattern in KEEP_PATTERNS)):
-            continue
-        files, size = _size(entry)
-        bundle.kept.append({"path": entry, "why": f"{row.id}: not on the slim allowlist "
-                                                  "(kept; not on the delete list)",
-                            "files": files, "bytes": size, "unlisted": True})
-
-
 def plan(content: Path, *, only: tuple[str, ...] = (), rows_for=None, alive=None,
          status=None) -> tuple[list[Bundle], dict]:
-    """The Wave 1 plan for every bundle of `content`, and the git facts it used."""
-    from forge.promote import _alive
+    """The metadata-only Wave 1 plan for every bundle of `content`, and the git facts it used.
 
+    `alive` is accepted for call-site compatibility; no files are deleted under `LIFE-D04`.
+    """
+    del alive
     rows_for = rows_for or (lambda build, master: convert.run_blender(
         "rows", {"build": build, "master": str(master)})["rows"])
-    alive = alive or _alive
     toplevel, changed = (status or convert.git_status)(content)
     bundles = discover(content, only)
     for bundle in bundles:
@@ -562,10 +408,6 @@ def plan(content: Path, *, only: tuple[str, ...] = (), rows_for=None, alive=None
         if bundle.skipped:
             continue
         _plan_review_json(bundle, rows_for)
-        _plan_candidates(bundle, alive)
-        for row in bundle.builds:
-            if row.status == "promoted":
-                _plan_accepted(bundle, row)
     return bundles, {"repo": toplevel is not None,
                      "toplevel": str(toplevel) if toplevel else None}
 
@@ -573,104 +415,41 @@ def plan(content: Path, *, only: tuple[str, ...] = (), rows_for=None, alive=None
 # ------------------------------------------------------------------------------- apply
 
 
-def _unlink(path: Path) -> None:
-    try:
-        path.unlink()
-    except PermissionError:
-        os.chmod(path, stat.S_IWRITE)
-        path.unlink()
-
-
-def _remove_tree(path: Path) -> None:
-    """Remove the folder `path`. A link or junction at or under it refuses the removal before
-    anything goes, and is never followed or removed."""
-    path = Path(path)
-    linked = [path] if _is_link(path) else [p for p, kind in _entries(path) if kind == "link"]
-    if linked:
-        raise RuntimeError(f"{linked[0]} is a link or junction; the folder is not removed")
-
-    def remove(folder: Path) -> None:
-        with os.scandir(folder) as found:
-            entries = list(found)
-        for entry in entries:
-            child = Path(entry.path)
-            if _is_link(child):  # appeared since the scan: stop, never follow it
-                raise RuntimeError(f"{child} is a link or junction; the folder is not removed")
-            if entry.is_dir(follow_symlinks=False):
-                remove(child)
-            else:
-                _unlink(child)
-        folder.rmdir()
-
-    remove(path)
-
-
-def _check(bundle: Bundle, action: dict, alive) -> str | None:
+def _check(bundle: Bundle, action: dict, alive=None) -> str | None:
     """Why `action` must not run now, or None."""
+    del alive
     path = action["path"]
     if not paths.within(path, bundle.path) or _links(path, bundle.path):
         return "outside the bundle or a link"
     kind = action["kind"]
-    if kind in ("candidate", "backup") and path.is_file():
-        if path.stat().st_mtime_ns > action["cutoff"]:
-            return "saved since the plan; now work in progress"
-    if kind == "snapshot" and alive(action["pid"]):
-        return "its review process is running again"
-    if kind == "review.json" and convert._sha256(path) != action["sha256"]:
+    if kind != "review.json":
+        return "wave 1 is metadata-only under LIFE-D04; file deletions are disabled"
+    if not path.is_file() or convert._sha256(path) != action["sha256"]:
         return "review.json changed since the plan"
-    if kind in ("accepted", "accepted-source"):
-        if convert._sha256(action["manifest"]) != action["manifest_sha"]:
-            return "the accepted manifest changed"
-    if kind == "accepted-source":
-        master = action["master"]
-        if not master.is_file() or convert._sha256(master) != action["pin"]:
-            return "the master is no longer the pinned bytes"
-        if path.is_file() and convert._sha256(path) != action["pin"]:
-            return "the accepted source.blend is no longer the pinned bytes"
     return None
 
 
 def _apply_action(bundle: Bundle, action: dict) -> None:
-    from forge import review_gate
-
+    del bundle
     path = action["path"]
     kind = action["kind"]
-    if kind == "review.json":
-        data = json.loads(path.read_bytes().decode("utf-8"))
-        for key, value in action["edits"].items():
-            if value is None:
-                data.pop(key, None)
-            else:
-                data[key] = value
-        temporary = path.with_suffix(".json.migrate-tmp")
-        temporary.write_bytes(_dump(data, action["format"]))
-        os.replace(temporary, path)
-        return
-    if kind == "accepted-source":
-        if action["repoint"]:
-            if review_gate.state_path(action["build"]).resolve() != action["state_path"].resolve():
-                raise RuntimeError("the build index places this review state elsewhere")
-            state = json.loads(action["state_path"].read_text(encoding="utf-8"))
-            state["accepted_source"] = paths.record(bundle.path, action["master"])
-            review_gate.save_state(action["build"], state)
-        state = json.loads(action["state_path"].read_text(encoding="utf-8"))
-        current = state.get("accepted_source")
-        if current and paths.resolve(bundle.path, current).resolve() == path.resolve():
-            raise RuntimeError("the review state still names the accepted source.blend")
-    if path.is_dir():
-        _remove_tree(path)
-    elif path.exists():
-        _unlink(path)
+    if kind != "review.json":
+        raise RuntimeError("wave 1 is metadata-only under LIFE-D04; file deletions are disabled")
+    data = json.loads(path.read_bytes().decode("utf-8"))
+    for key, value in action["edits"].items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    temporary = path.with_suffix(".json.migrate-tmp")
+    temporary.write_bytes(_dump(data, action["format"]))
+    os.replace(temporary, path)
 
 
 def apply(bundles: list[Bundle], *, alive=None) -> None:
-    from forge.promote import _alive
-
-    alive = alive or _alive
     for bundle in bundles:
         if bundle.skipped:
             continue
-        manifests = {a["manifest"]: a["manifest_sha"] for a in bundle.actions if a.get("manifest")}
         for action in bundle.actions:
             reason = _check(bundle, action, alive)
             if reason:
@@ -681,9 +460,6 @@ def apply(bundles: list[Bundle], *, alive=None) -> None:
                 action["done"] = True
             except Exception as exc:  # noqa: BLE001 -- reported; the next action still runs
                 bundle.errors.append(f"{paths.display(action['path'])}: {type(exc).__name__}: {exc}")
-        for manifest, sha in manifests.items():
-            if not manifest.is_file() or convert._sha256(manifest) != sha:
-                bundle.errors.append(f"{paths.display(manifest)} changed during the migration")
 
 
 # ------------------------------------------------------------------------------- report

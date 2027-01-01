@@ -90,6 +90,41 @@ FILL_COLOR = (0.72, 0.80, 0.96)
 FILL_SIZE = 3.5
 FILL_OFFSET = (1.6, -1.2, 1.0)
 
+# The Contact Chamber uses a cool side light and neutral front reflection.
+# Keep irradiance constant as both distance and lamp width grow with the footprint.
+CHAMBER_SUN = 12.0
+# Move the side colour 65% towards equal channels at the original luminance.
+CHAMBER_FILLS = ((-21.04, (0.443219623, 0.547029623, 0.683634623)), (-86.06, (0.96, 0.96, 0.96)))
+CHAMBER_POWER = (7, 3000.0)
+CHAMBER_GRADE = {"preset": "khronos_ao", "distance": 0.35,
+                 "parameters": {"ao_strength": 0.18, "sharpen": 0.85, "exposure": -0.2},
+                 "sun": CHAMBER_SUN, "fills": CHAMBER_FILLS, "power": CHAMBER_POWER,
+                 # Midtones, highlights, detail, chroma, cool shift and recess shading.
+                 "gen3": {"scales": (0.65, 0.65, 1.0, 0.45, 0.5, 0.35),
+                          "copper": (0.11, 0.58, -0.22, 0.88, 0.0, 0.0),
+                          "paint": (-0.08, 0.27, 0.08, 0.16, 0.015, 0.06),
+                          "grime": {"steel": .70, "trim": .70, "drive": .70,
+                                    "copper": .60, "bronze": .60, "paint": .60},
+                          "lead": (0.23, 1.2, -0.31, 0.0, 0.08, 0.0),
+                          "steel": (0.08, 0.20, -0.18, 0.1, 0.02, 0.0),
+                          "trim": (0.0, 0.52, -0.20, 0.05, 0.0, 0.0),
+                          "drive": (-0.14, 0.45, -0.18, 0.16, 0.0, 0.08),
+                          "gain": {"shell": 0.45, "clay": 0.45, "paint": 0.94,
+                                   "steel": 0.84, "trim": 0.93, "drive": 0.95,
+                                   "bronze": 0.8}}}
+
+
+def chamber_power(spec):
+    side, watts = CHAMBER_POWER
+    return watts * (max(spec.tiles) / side) ** 2
+
+
+def chamber_location(spec, azimuth, yaw=0.0):
+    x, y, height = fill_location(spec)
+    radius = (x * x + y * y) ** 0.5
+    a = radians(azimuth + yaw)
+    return radius * cos(a), radius * sin(a), height
+
 # The environment is a gradient, not a flat colour: a conductor has no diffuse lobe, so under a
 # constant world every point of a curved metal surface shows the same value and its curvature
 # vanishes. Cool sky overhead, a warmer band at the horizon, warm bounce off the ground below.
@@ -330,7 +365,7 @@ def ground_size(spec: EntitySpec) -> float:
 
 def pinned(spec: EntitySpec) -> dict[str, bool]:
     """Which parts of the scene the build pins: its lighting, its compositor or neither."""
-    return {"lighting": spec.source_lighting == "preserve",
+    return {"lighting": spec.source_lighting == "preserve" and not spec.chamber_lighting,
             "compositor": spec.source_compositor_passes is not None}
 
 
@@ -451,6 +486,18 @@ def lighting_contract_problems(observed: Mapping, spec: EntitySpec) -> list[str]
         want("sun.angle_deg", sun.get("angle_deg"), sunmod.body_angle(light))
     if fill.get("casts"):
         problems.append("default fill: casts a shadow; only the sun casts")
+    if spec.chamber_lighting:
+        want("sun.strength", sun.get("energy"), CHAMBER_SUN)
+        if observed.get("visible_fills") != [RIG_PREFIX + "Fill", RIG_PREFIX + "Fill_Front"]:
+            problems.append("the chamber needs only the side and front fills visible")
+        for key, (angle, colour) in zip(("fill", "front"), CHAMBER_FILLS):
+            lamp = observed.get(key) or {}
+            if lamp.get("type") != "AREA" or lamp.get("casts"):
+                problems.append(f"{key} must be a non-casting area light")
+            want(key + ".strength", lamp.get("energy"), chamber_power(spec))
+            want(key + ".color", lamp.get("color"), list(colour))
+            want(key + ".size", lamp.get("size"), max(spec.tiles) * FILL_SIZE)
+            want(key + ".location", lamp.get("location"), list(chamber_location(spec, angle)))
     if pinned(spec)["lighting"]:
         problems += [f"pinned lighting: {p}" for p in observed.get("preserved") or ()]
     return problems
@@ -480,9 +527,10 @@ def default_problems(observed: Mapping, spec: EntitySpec,
         problems.append(f"default fill: {fill.get('type')!r}, standard an AREA lamp")
     if not pins["lighting"]:
         if sun.get("type") == "SUN":
-            want("sun.strength", sun.get("energy"), d["sun_strength"])
+            if not spec.chamber_lighting:
+                want("sun.strength", sun.get("energy"), d["sun_strength"])
             want("sun.color", sun.get("color"), list(d["sun_color"]))
-        if fill.get("type") == "AREA":
+        if fill.get("type") == "AREA" and not spec.chamber_lighting:
             want("fill.strength", fill.get("energy"), d["fill_strength"])
             want("fill.color", fill.get("color"), list(d["fill_color"]))
             want("fill.size", fill.get("size"), max(spec.tiles) * FILL_SIZE)

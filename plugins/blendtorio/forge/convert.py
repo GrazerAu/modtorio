@@ -191,17 +191,15 @@ def _module(build: str):
 
 
 def _image_problems() -> list[str]:
-    """Images a saved file would lose or carry inside itself: packed, or with pixels that exist
-    only in memory (painted or generated and changed)."""
+    """Images a saved file would lose: pixels that exist only in memory (painted or generated and
+    changed)."""
     import bpy
 
     problems = []
     for image in bpy.data.images:
         if image.users == 0 or image.source in {"VIEWER"} or image.type == "RENDER_RESULT":
             continue
-        if image.packed_file is not None:
-            problems.append(f"image {image.name!r} is packed; masters keep textures unpacked")
-        elif image.is_dirty:
+        if image.is_dirty:
             problems.append(f"image {image.name!r} has pixels only in memory, which a saved "
                             "file loses")
     return problems

@@ -12,9 +12,8 @@ chamber's sat, scaled with the footprint's longer side L: on the rig fill's circ
 height L, `forge.scene.fill_location`), FILL_SIZE * L square, aimed at the origin. Every length
 scales with L, so the power scales with L squared to light the model as the chamber's did.
 
-The build pins what this changes, `source_lighting="preserve"` and
-`source_compositor_passes=("base",)`, and sets the grade's exposure against the tone check
-(skills/forge/references/render-compositing.md).
+Registered buildings use these lamps with the shared Khronos grade. The original
+`chamber` helper remains available for authoring a saved source.
 
 `body_ao` is the opt-in alternative that keeps the standard rig's lights and colour: the grade's
 AO contact darkening, its mild sharpen and an exposure that holds the median, with every stage
@@ -23,29 +22,25 @@ that shifts hue or value by fake light or normal mask off (`BODY_AO_PRESET`).
 
 from __future__ import annotations
 
-from math import cos, hypot, radians, sin
-
 import bpy
 import mathutils
 
 from .. import scene as standard
 from . import grade, rig
 
-SUN_STRENGTH = 6.0
+SUN_STRENGTH = standard.CHAMBER_SUN
 # (object name, azimuth in degrees, colour): cyan from the right front, white from near the
 # camera's bearing so curved metal has something bright to reflect.
-FILLS = ((rig.FILL, -21.04, (0.2731, 0.5697, 0.96)),
-         (rig.FILL + "_Front", -86.06, (0.96, 0.96, 0.96)))
-# Watts per fill at a longer side of 7 tiles: half the contributor's 7000 W, which put the chamber
-# inside the vanilla 2.0 building band.
-FILL_POWER = (7, 3500.0)
+FILLS = tuple((name, *params) for name, params in
+              zip((rig.FILL, rig.FILL + "_Front"), standard.CHAMBER_FILLS))
+# Watts per fill at the seven-tile reference size.
+FILL_POWER = standard.CHAMBER_POWER
 FILTER_WIDTH = 1.0
 
 
 def fill_power(spec) -> float:
     """Watts per fill for `spec`'s footprint."""
-    side, watts = FILL_POWER
-    return watts * (max(spec.tiles) / side) ** 2
+    return standard.chamber_power(spec)
 
 
 def chamber(scene, spec, subjects=None, *, exposure: float = 0.0, distance: float | None = None,
@@ -56,22 +51,32 @@ def chamber(scene, spec, subjects=None, *, exposure: float = 0.0, distance: floa
     Exposure in stops, set against the tone check. `distance` is the world occlusion distance in
     metres (`grade.build`). `values` set other grade inputs; `geometry` overrides mask geometry.
     """
+    chamber_lights(spec)
+    if subjects is None:
+        subjects = [ob for ob in rig.subject_objects() if ob.type == "MESH"]
+    tree = grade.build(scene, subjects, values={**(values or {}), "Exposure": exposure},
+                       distance=distance, **geometry)
+    scene.cycles.filter_width = FILTER_WIDTH
+    return tree
+
+
+def chamber_lights(spec, yaw_deg=0.0):
+    """Use the same lamps for the saved chamber look and production building passes."""
     key = bpy.data.objects.get(rig.FILL)
     if key is None or key.type != "LIGHT" or key.data.type != "AREA":
         raise ValueError(f"the chamber look needs the standard scene's {rig.FILL}: "
                          "run forge.bl.standard.setup first")
     bpy.data.objects[rig.SUN].data.energy = SUN_STRENGTH
-    x, y, height = standard.fill_location(spec)
-    radius = hypot(x, y)
+    for ob in rig.fills():
+        ob.hide_render = ob.name not in {row[0] for row in FILLS}
     for name, azimuth, colour in FILLS:
-        ob = bpy.data.objects.get(name)
-        if ob is None:
-            ob = key.copy()
+        ob = rig._obj(name, key.data)
+        if ob != key and ob.data == key.data:
             ob.data = key.data.copy()
-            ob.name = ob.data.name = name
-            for collection in key.users_collection:
-                collection.objects.link(ob)
+            ob.data.name = name
+        ob.hide_render = False
         data = ob.data
+        data.type = "AREA"
         data.energy = fill_power(spec)
         data.color = colour
         data.shape = "SQUARE"
@@ -80,16 +85,9 @@ def chamber(scene, spec, subjects=None, *, exposure: float = 0.0, distance: floa
             for attr in ("use_shadow", "cast_shadow"):
                 if owner is not None and hasattr(owner, attr):
                     setattr(owner, attr, False)
-        a = radians(azimuth)
-        ob.location = (radius * cos(a), radius * sin(a), height)
+        ob.location = standard.chamber_location(spec, azimuth, yaw_deg)
         ob.rotation_mode = "QUATERNION"
         ob.rotation_quaternion = (-mathutils.Vector(ob.location)).to_track_quat("-Z", "Y")
-    if subjects is None:
-        subjects = [ob for ob in rig.subject_objects() if ob.type == "MESH"]
-    tree = grade.build(scene, subjects, values={**(values or {}), "Exposure": exposure},
-                       distance=distance, **geometry)
-    scene.cycles.filter_width = FILTER_WIDTH
-    return tree
 
 
 # The hue-preserving body grade: the AO stage's contact darkening and the finish's 0.05 sharpen,

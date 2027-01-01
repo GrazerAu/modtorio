@@ -535,9 +535,9 @@ def refresh_deps_for_validate(build: str) -> int:
         state = (f"{len(report['images'])} image(s), {len(report['libraries'])} library(ies) -> "
                  f"{report['deps']}" if report["written"] else "reads nothing outside itself")
         print(f"[forge] deps {report['blend']}: {state}")
-        if report["packed"]:
-            print(f"[forge] deps warning: packed image(s) {sorted(report['packed'])}: a master "
-                  "keeps its textures unpacked and relative; unpack them and save")
+        if report["images"]:
+            print("[forge] deps warning: a building or item review refuses unpacked images; "
+                  "pack them into the candidate (File > External Data > Pack Resources)")
         for warning in report["warnings"]:
             print(f"[forge] deps warning: {warning}")
     return 0
@@ -1197,15 +1197,15 @@ def _inspect_all(job: dict) -> dict:
 def _rollback(job: dict) -> dict:
     """Open a saved copy in isolation and reject unresolved as well as live file references."""
     import bpy
-    from forge.bl.sources import image_dependencies
 
     out = {}
     for blend in job["blends"]:
         if "FINISHED" not in bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False, use_scripts=False):
             raise LibraryError("Blender did not open the rollback source")
-        reads = image_dependencies()
-        external = set(reads["images"] + reads["libraries"])
-        external.update(p for p in bpy.utils.blend_paths(absolute=True, packed=False) if p)
+        # `bpy.utils.blend_paths` also lists the file each appended part came from, which Blender
+        # never opens again. A linked block's own paths start from its library's folder.
+        external = {str(Path(bpy.path.abspath(p, library=block.library)).resolve())
+                    for block, used in bpy.data.file_path_map().items() for p in used if p}
         if bpy.data.cache_files or bpy.data.volumes or bpy.data.movieclips:
             external.add("scene uses caches, volumes or clips")
         out[blend] = {"external_paths": sorted(external)}

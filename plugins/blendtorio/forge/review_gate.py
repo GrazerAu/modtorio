@@ -228,8 +228,8 @@ def target_identity(build: str, spec, *, form: bool = False, render_only=False) 
     # A peer is the whole entity the game draws: the game's version, the row and the bytes of the
     # sprite it names identify it, and the capture code is hashed below with the pipeline.
     vanilla = vanilla_peers.identity(data["vanilla_peers"], paths.factorio_data())
-    for name in ("run.py", "forge/contract.py", "forge/bl/render.py", "forge/bl/line_shaft.py",
-                 "forge/bl/rig.py", "forge/bl/sources.py", "forge/sheet.py",
+    for name in ("run.py", "forge/contract.py", "forge/bl/render.py", "forge/bl/grade.py", "forge/bl/gen3.py", "forge/bl/line_shaft.py",
+                 "forge/bl/rig.py", "forge/bl/sources.py", "forge/sheet.py", "forge/bl/building_fit.py",
                  "forge/composite.py", "forge/review.py", "forge/review_gate.py", "forge/review_flow.py",
                  "forge/review_packet.py", "forge/review_critique.py", "forge/promote.py",
                  "forge/construction.py", "forge/bl/construction.py", "forge/bl/evidence.py",
@@ -248,7 +248,7 @@ def target_identity(build: str, spec, *, form: bool = False, render_only=False) 
     files.append(ROOT / "forge/review_layers.py")
     files.append(ROOT / "skills/forge/references/review-gate.md")
     from .review_inputs import shared_input
-    payload = {paths.display(p): digest(p) if fluid else shared_input(p, digest(p)) for p in files
+    payload = {paths.display(p): shared_input(p, digest(p), fluid=fluid) for p in files
                if p != adapter_path}
     if render_only:
         # The measured south-gap tolerance is applied to pixels in the controller.

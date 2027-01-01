@@ -64,6 +64,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     "forge.contract": ("EntitySpec", "Margins", "Projection", "GlowLight", "TintPass", "CarriedShadow",
                        "TILE_PX"),
     "forge.sources": ("BlendSource", "ProceduralSource", "VariantSource"),
+    "forge.state_export": ("phases",),
     "forge.views": ("View", "FixedView", "CardinalViews", "RotatedViews", "CustomViews",
                     "AxisCardinalViews"),
     "forge.belt": ("BeltSpec", "CrossSection", "seam_edges", "start_band"),
@@ -138,8 +139,11 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     "forge.bl.spring_chain": ("*",),
     # Review evidence a new build starts with (C7, `forge new`).
     "forge.bl.evidence": ("construction_stills",),
-    # Finishing passes a moving part's recipe calls.
-    "forge.bl.finish": ("bake_world_reads",),
+    # What a moving part's recipe calls to hold its finish still.
+    "forge.bl.finish": ("moving_parts", "finish_groups"),
+    "forge.bl.materials.wear": ("localize", "hold_rest"),
+    "forge.bl.materials.pin": ("pin_parts",),
+    "forge.bl.unbake": ("unbake",),
     # Background Blender launch admission taught to render controllers.
     "forge.gates": ("blender",),
     "forge.worker_admission": ("launch", "run"),
@@ -203,10 +207,10 @@ INTERNAL: dict[str, str] = {
 in any release; a skill that starts teaching one moves it to `PUBLISHED`."""
 
 BUILD_MODULE = ("SPEC", "build", "BELT", "build_belt", "STRUCTURE", "ROTATED",
-                "CLEARANCE_ALLOW", "FINISH_ALLOW", "CAMERA", "ITEM", "build_item")
+                "CLEARANCE_ALLOW", "FINISH_ALLOW", "CAMERA", "ITEM", "build_item", "STATE_EXPORT")
 """What a build module defines: `SPEC` and `build(spec)` for a building, `BELT` with
 `build_belt(belt, direction)`, `STRUCTURE`, `ROTATED`, optional `CLEARANCE_ALLOW` and
-`FINISH_ALLOW` lists, an
+`FINISH_ALLOW` lists, an optional `STATE_EXPORT` for a building's startup and shutdown sheets, an
 optional `CAMERA`, the camera profile that overrides its project's (`forge.cameras`), and `ITEM`
 with `build_item(ispec)` for an item's icon and pictures (`forge.item`) in a module of its own."""
 

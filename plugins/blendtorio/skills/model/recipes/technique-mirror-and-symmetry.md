@@ -63,7 +63,7 @@ wall is a black slab facing the camera square on. Give the wall that never sees
 the key its own, brighter albedo. That is not the confetti the style doctrine
 bans, which is several materials scattered across *one* surface.
 
-The general rule: `references/model-buildings.md § What the band teaches`.
+The general rule: `references/model-buildings.md § Tone and brightness`.
 
 AVOID BY DEFAULT
 : One material across a mirrored pair of raked surfaces.

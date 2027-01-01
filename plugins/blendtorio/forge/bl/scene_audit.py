@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 
 import bpy
@@ -107,28 +108,95 @@ def _material_fingerprint(material, trees: dict | None = None) -> str:
                                 material.displacement_method)).encode()).hexdigest()
 
 
+# A copied finish can wrap the old shader and still keep its original name at
+# the end. Require a complete ID so e.g. CC_Brass_WheelA stays a separate finish.
+_FINISH = re.compile(
+    r"(?:^|\s)(CC_\w+|[\w-]+\|\w+\.\w+(?:\|fx-[a-f0-9]{12})?(?:\|moving)?)"
+    r"(?:\.\d{3,})?$")
+
+
+def _finish_id(material):
+    """Match authored variants and layer recipes separately, including moving twins."""
+    match = _FINISH.search(material.name)
+    look = material.get("forge_look")
+    variant = material.get("forge_variant")
+    # LS saves look and variant alone. A trailing role like "| sliding"
+    # deliberately changes the finish; preserve it as a distinct assignment.
+    if look and variant and (match or "|" not in material.name):
+        return (f"{look}.{variant}", material.get("forge_spec"), material.get("forge_layers"),
+                "|moving" in material.name, material.get("forge_grade_role"))
+    if match:
+        return (match[1],)
+    return None
+
+
+def _material_forks(assignments, trees):
+    """Flag possible edits to one finish. Equivalent graphs already have their own warning."""
+    families = defaultdict(list)
+    for mat in assignments:
+        key = _finish_id(mat)
+        if key:
+            families[key].append(mat)
+    for key, members in families.items():
+        # Two bespoke finishes can inherit the same library tags (for example
+        # polished blade tips and rubbed pump steel). Require a named reference.
+        if len(members) < 2 or not any(_FINISH.search(m.name) for m in members):
+            continue
+        if len({_material_fingerprint(m, trees) for m in members}) < 2:
+            continue
+        names = {m.name: sorted(assignments[m]) for m in sorted(members, key=lambda m: m.name)}
+        sample = next((m for m in names if m != key[0]), next(iter(names)))
+        obj, slot = names[sample][0]
+        yield {
+            "code": "POSSIBLE_MATERIAL_FORK", "value": len(names), "finish": key[0],
+            "materials": list(names), "assignments": names,
+            "message": f"Check {key[0]} finishes with different shaders. "
+                       f"{obj} slot {slot} uses {sample}. Review before sharing a material."}
+
+
 def inspect_scene(*, object_budget: int = 90, triangle_budget: int = 61_000,
                   material_budget: int = 24) -> dict:
     """Return metrics and warnings without mutating the scene."""
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    meshes = [ob for ob in bpy.context.scene.objects if ob.type == "MESH"]
+    from .materials.roles import rendered
+    from .richness import _hidden_collections, _slot_materials
+
+    scene = bpy.context.scene
+    meshes = [ob for ob in scene.objects if ob.type == "MESH"]
+    hidden = _hidden_collections(scene)
+    assignments = defaultdict(list)
     triangles = 0
     modifiers = 0
     geometry_groups = defaultdict(list)
-    for ob in meshes:
-        modifiers += len(ob.modifiers)
-        geometry_groups[_mesh_fingerprint(ob.data)].append(ob)
+    for ob in scene.objects:
+        visible = (rendered(ob) and ob.visible_camera and ob.name in bpy.context.view_layer.objects
+                   and not (ob.users_collection and all(c in hidden for c in ob.users_collection)))
+        if ob.type == "MESH":
+            modifiers += len(ob.modifiers)
+            geometry_groups[_mesh_fingerprint(ob.data)].append(ob)
+        elif not visible:
+            continue
         evaluated = ob.evaluated_get(depsgraph)
         mesh = evaluated.to_mesh()
-        mesh.calc_loop_triangles()
-        triangles += len(mesh.loop_triangles)
-        evaluated.to_mesh_clear()
+        try:
+            if ob.type == "MESH":
+                mesh.calc_loop_triangles()
+                triangles += len(mesh.loop_triangles)
+            if visible and mesh is not None:
+                slots = _slot_materials(ob, mesh)
+                for i in sorted({min(face.material_index, len(slots) - 1) for face in mesh.polygons}):
+                    if slots[i] is not None:
+                        # Evaluated meshes return evaluated IDs for data-linked
+                        # slots. The same material can also be an object override.
+                        assignments[slots[i].original].append((ob.name, i))
+        finally:
+            evaluated.to_mesh_clear()
 
-    materials = sorted({slot.material for ob in meshes for slot in ob.material_slots
-                        if slot.material is not None}, key=lambda item: item.name)
+    materials = {slot.material for ob in meshes for slot in ob.material_slots if slot.material}
+    materials.update(assignments)
     material_groups = defaultdict(list)
     trees: dict = {}
-    for material in materials:
+    for material in sorted(materials, key=lambda item: item.name):
         material_groups[_material_fingerprint(material, trees)].append(material.name)
 
     duplicate_geometry = [
@@ -163,6 +231,7 @@ def inspect_scene(*, object_budget: int = 90, triangle_budget: int = 61_000,
             "message": "Materials have equivalent node graphs; share one material unless "
                        "independent animation requires copies."})
 
+    warnings.extend(_material_forks(assignments, trees))
     return {
         "metrics": {
             "mesh_objects": len(meshes),

@@ -387,6 +387,10 @@ class EntitySpec:
     mod: str | None = None
     lua_header_comments: bool = True
 
+    # For builds that benefit in the game, give the body and its effects the same
+    # texture priority. Keep shadows separate. This does not change draw order.
+    group_colour_sprites: bool = field(default=False, kw_only=True)
+
     # The runtime entity these sheets ship as, `graphics/entity/<entity>/`.
     # None means `id`. A build whose id names a revision of an existing
     # entity sets it so the wiring and entity_art_hash match the consumer.
@@ -533,6 +537,8 @@ class EntitySpec:
     # The build's camera profile, which `forge.entities.load` stores here from the build id
     # (`forge.cameras`); None for a spec made outside a build module, which renders as vanilla-45.
     camera: Camera | None = field(default=None, kw_only=True)
+    # Set by build discovery from the bundle class, including alternate views and aliases.
+    chamber_lighting: bool = field(default=False, kw_only=True, repr=False)
 
     def tint(self, pass_name: str) -> TintPass | None:
         """The tint pass `pass_name` names, the default `tint` built from the `tint_*` fields;

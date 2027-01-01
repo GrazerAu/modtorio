@@ -17,7 +17,13 @@ WHAT
   paints wear.
 
 APPLIES WHEN
-: Any new model rendered through Forge, before any of the effect recipes:
+: Setting up finish roles, rest anchors, and cause-driven wear sources on a model rendered
+  through Forge. For projects with a material library or Core, append finishes with
+  `forge library append --project <project> --material <class>.<variant>` first, then follow
+  the anchor and wear-source steps below for finishes built on engine `FORGE_*` family groups
+  (including Core metals; standalone Core stone, plaster, and glass shaders use their own node
+  graphs and `layers=`). Use `materials.get(...)` directly for projects without a library or for
+  custom engine-TOML finishes. Read before the effect recipes:
   [edge wear](finish-edge-wear.md), [tarnish](finish-tarnish.md),
   [grime and dust](finish-grime-and-dust.md), [rust](finish-rust.md),
   [water](finish-water.md), [verdigris and carbonate](finish-verdigris.md),
@@ -161,8 +167,7 @@ EXCEPTIONS
   vanilla heat pipe's pixels
   ([construction-heat-pipe-connection](construction-heat-pipe-connection.md)).
   A coating such as paint is a patch over the body material, never a library
-  material of its own ([model-materials.md](../../forge/references/model-materials.md),
-  A coating is a PATCH).
+  material of its own ([model-materials.md](../../forge/references/model-materials.md#coatings)).
 
 VERIFY
 : The look, by [finish/look-review](finish-look-review.md), VERIFY: no

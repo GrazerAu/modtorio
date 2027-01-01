@@ -78,7 +78,7 @@ EXCEPTIONS
   else.
 
 VERIFY
-: Select affected tests through [verification](../../forge/references/render-output.md#checks).
+: Select affected tests through [verification](../../forge/references/engine-checks.md#checks).
   `tests/test_gear_profile.py` asserts the tooth is thinner at the tip than at
   the pitch circle, the pitch-circle thickness is half the circular pitch less
   the backlash, undercut is refused, and the outline never steps back in polar

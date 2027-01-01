@@ -123,6 +123,58 @@ class Pose:
 
 
 @dataclass(frozen=True)
+class ItemFinish:
+    """Gen 3 coefficients for exact Blender material names across all poses.
+
+    The six controls are midtones, highlights, detail suppression, chroma, cool
+    shift and recess. A second profile blends by key light and height in metres.
+    """
+
+    materials: tuple[str, ...]
+    dark: tuple[float, ...]
+    lit: tuple[float, ...] | None = None
+    height_m: float | None = None
+
+
+def finish_problems(finish) -> list[str]:
+    if not isinstance(finish, tuple):
+        return ["finish must be a tuple of ItemFinish"]
+    names = set()
+    errors = []
+
+    def number(v):
+        return type(v) in (int, float) and isfinite(v)
+
+    for i, row in enumerate(finish):
+        label = f"finish[{i}]"
+        if not isinstance(row, ItemFinish):
+            errors.append(f"{label} must be an ItemFinish")
+            continue
+        if not isinstance(row.materials, tuple) or not row.materials:
+            errors.append(f"{label} needs material names")
+        else:
+            for name in row.materials:
+                if not isinstance(name, str) or not name.strip():
+                    errors.append(f"{label} needs nonempty material names")
+                elif name in names:
+                    errors.append(f"duplicate finish for {name!r}")
+                else:
+                    names.add(name)
+        for field_name, profile in (("dark", row.dark), ("lit", row.lit)):
+            if field_name == "lit" and profile is None:
+                continue
+            if (not isinstance(profile, tuple) or len(profile) != 6
+                    or not all(number(v) and -1 < v <= 1.5 for v in profile)):
+                errors.append(f"{label}.{field_name} needs six coefficients in (-1, 1.5]")
+        if row.lit is None:
+            if row.height_m is not None:
+                errors.append(f"{label} sets height_m without a lit profile")
+        elif not number(row.height_m) or row.height_m <= 0:
+            errors.append(f"{label} needs positive height_m for its lit profile")
+    return errors
+
+
+@dataclass(frozen=True)
 class ItemSpec:
     """An item's icon and its belt and ground pictures (`forge.item`).
 
@@ -140,6 +192,8 @@ class ItemSpec:
     source: Source = ProceduralSource("build_item")
     # Stamped by `forge.entities.load` (`forge.cameras.stamp`): always the `item` profile.
     camera: Camera | None = field(default=None, kw_only=True)
+    # Keep the digest of existing, unfitted declarations stable.
+    finish: tuple[ItemFinish, ...] = field(default=(), kw_only=True, repr=False)
 
     camera_profile: ClassVar[str] = PROFILE
     """The built-in profile this class renders through; no `CAMERA` or style.json changes it."""
@@ -196,6 +250,7 @@ def problems(spec) -> list[str]:
         return [f"ITEM must be an ItemSpec, not {type(spec).__name__}"]
     if not isinstance(spec.id, str) or not spec.id or spec.id != spec.id.strip() or "/" in spec.id:
         out.append(f"item id {spec.id!r} must be a non-empty name without spaces or slashes")
+    out.extend(finish_problems(spec.finish))
     for name, pose in spec.poses():
         if not isinstance(pose, Pose):
             out.append(f"{name} must be a Pose, not {type(pose).__name__}")
@@ -309,6 +364,8 @@ def spec_digest(spec: ItemSpec) -> str:
 
     text = re.sub(r"expected_sha256='[0-9a-fA-F]{64}'", "expected_sha256='<accepted-source>'",
                   repr(spec))
+    if spec.finish:
+        text += repr(spec.finish)
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -344,7 +401,15 @@ def grade(build) -> dict:
         name = getattr(build, "__name__", "")
         found = next((b for b in entities.index().values() if b.module == name), None)
     project = None if found is None else found.project
-    return item_look(None if project is None else style.item_grade(project))
+    look = item_look(None if project is None else style.item_grade(project))
+    module = entities.load(build) if isinstance(build, str) and found else build
+    finish = getattr(getattr(module, "ITEM", None), "finish", ())
+    if finish:
+        from dataclasses import asdict
+
+        # Use JSON types both here and when reading a packed receipt.
+        look["gen3"] = json.loads(json.dumps([asdict(row) for row in finish]))
+    return look
 
 
 def mask_colours(count: int) -> list[tuple[int, int, int]]:

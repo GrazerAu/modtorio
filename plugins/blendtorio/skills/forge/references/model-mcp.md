@@ -28,6 +28,19 @@ what changed. Reserve judgements of final tone, lighting, pixel coverage and run
 the saved-source checkpoint. Inspect a disposable rig copy with
 `forge scene standard <build> --source <candidate.blend>` if the shipping camera needs diagnosis.
 
+## Compare revisions
+
+Match the view, facing, mirror state and pose. If you have only `forge review` packets,
+compare the images by eye for diagnosis. Their manifests lack the `images` list required
+for a live comparison.
+
+For a live comparison, use a `manifest.json` with an `images` list from `scripts/review.py`.
+For both new and reused baselines, match the candidate's camera and render settings.
+If you need a fresh baseline, save your work, load the good scene and run the command below
+with its revision and a separate output directory, omitting `--baseline`. Keep the baseline
+folder and its images intact. Load the candidate and run
+`python scripts/review.py <build> --revision <rev> --out <new-dir> --baseline <good-live-dir>/manifest.json`.
+
 ## Connection and recovery
 
 The registered provider is `blender` in the engine's `.mcp.json`, or the file `mcp_config` names

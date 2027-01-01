@@ -170,6 +170,7 @@ def _still(spec: itemmod.ItemSpec, path: Path, look: dict, points) -> dict:
     AO pass at `occlusion` of the subject's longest side. Returns the still's view record."""
     from . import grade
     from .render import _pass
+    from .item_finish import applied
 
     scene = bpy.context.scene
     require_no_stray_lights(scene.objects, rig.PREFIX)
@@ -185,7 +186,7 @@ def _still(spec: itemmod.ItemSpec, path: Path, look: dict, points) -> dict:
                                  sharpen=comp["sharpen"], blur_px=comp["blur_px"],
                                  clamp=tuple(comp["clamp"]), distance=distance)
     with viewed, graded:
-        with _pass("base", stand_in):
+        with _pass("base", stand_in), applied(scene, spec.finish):
             bpy.ops.render.render(write_still=True)
         vs = scene.view_settings
         return {"view_transform": vs.view_transform, "look": vs.look, "exposure": vs.exposure,

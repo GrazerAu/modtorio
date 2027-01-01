@@ -354,11 +354,14 @@ def building_grade(consumer_name: str, data: dict | None = None) -> dict | None:
 
 
 def building_grade_for_spec(spec, build: str | None = None) -> dict | None:
-    """The project building grade applying to `spec`, or None when `spec` pins its own compositor
-    (`source_compositor_passes`), belongs to no project, or its project sets no building grade.
+    """Registered buildings use the chamber profile. Other specs retain their source
+    compositor or the project grade when one is set.
 
     Single source of truth shared by `forge.bl.render`, `forge.workflow.render_fingerprint` and
     `forge.review_gate.target_identity` so rendering and hashes cannot disagree."""
+    if getattr(spec, "chamber_lighting", False):
+        from .scene import CHAMBER_GRADE
+        return CHAMBER_GRADE
     if getattr(spec, "source_compositor_passes", None) is not None:
         return None
     build_id = build or getattr(spec, "id", None)
@@ -431,6 +434,21 @@ def palette(consumer_name: str, data: dict | None = None) -> dict:
     return entries(consumer(consumer_name, data)["palette"])
 
 
+def building_finish(consumer_name: str, tier: str, data: dict | None = None) -> dict:
+    """Resolve only this tier's surfaces. Paint does not accumulate like materials."""
+    surfaces = entries(tiers(consumer_name, data)[tier].get("building_finish", {}))
+    colours = palette(consumer_name, data)
+    result = {}
+    for role, key in surfaces.items():
+        if key not in colours:
+            raise ValueError(f"{consumer_name}/{tier}: unknown {role} colour {key!r}")
+        rgb = colours[key]["linear_rgb"]
+        if len(rgb) != 3 or not all(isinstance(c, (int, float)) and 0 <= c <= 1 for c in rgb):
+            raise ValueError(f"{consumer_name}/{tier}: invalid linear RGB for {key!r}")
+        result[role] = {"name": key, "linear_rgb": list(rgb)}
+    return result
+
+
 def asset_classes(consumer_name: str, data: dict | None = None) -> list[str]:
     return sorted(entries(consumer(consumer_name, data).get("bands", {})))
 
@@ -453,7 +471,7 @@ def style_values(consumer_name: str, data: dict | None = None) -> dict:
     verdict depends on them:
 
     * every palette entry's `linear_rgb`;
-    * every tier's `order`, `adds` and `forbidden`, and its `wall` recipe
+    * every tier's `order`, `adds`, `forbidden`, building finish and `wall` recipe
       without the recipe's `note` and `source`;
     * every band's bounds, its `hot_saturated` ceiling where it has one, its
       height ratio, and each of its `parts` with its pass and bounds
@@ -498,6 +516,8 @@ def style_values(consumer_name: str, data: dict | None = None) -> dict:
         "tiers": {k: {"order": v["order"],
                       "adds": v["adds"],
                       "forbidden": v.get("forbidden", []),
+                      **({"building_finish": entries(v["building_finish"])}
+                         if v.get("building_finish") else {}),
                       **({"wall": _wall_values(v["wall"])} if "wall" in v else {})}
                   for k, v in entries(profile.get("tiers", {})).items()},
         "bands": {cls: _band_values(band)
@@ -618,6 +638,8 @@ def compile_packet(build: str, *, tier: str | None = None,
     # not None.
     if tier_entry is not None and "wall" in tier_entry:
         packet["wall"] = tier_entry["wall"]
+    if asset_class == "building" and tier_entry and tier_entry.get("building_finish"):
+        packet["building_finish"] = building_finish(name, tier, data)
     return packet
 
 

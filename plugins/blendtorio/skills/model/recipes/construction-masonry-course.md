@@ -118,7 +118,7 @@ EXCEPTIONS
   `pinning` alone is legitimate without a full coursed run.
 
 VERIFY
-: Select affected tests through [verification](../../forge/references/render-output.md#checks).
+: Select affected tests through [verification](../../forge/references/engine-checks.md#checks).
   `tests/test_masonry.py` exercises the
   **arithmetic** half without `bpy`: widths sum exactly to the run length, no
   block is ever ≤0 or under the minimum, the draw is skewed short, a coarser

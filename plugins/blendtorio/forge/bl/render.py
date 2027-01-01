@@ -381,7 +381,9 @@ def pass_exclusions(name: str, spec: EntitySpec | None = None):
     hidden = [ob for ob in effects if name != "glow" or ob.type == "LIGHT"]
     hidden += [ob for ob in fumes if name != "smoke"]
     hidden += [ob for ob in outside if ob not in casters and ob not in occluders]
-    touched = list(dict.fromkeys(effects + fumes + declared))
+    extra = rig.presentation_lights() if getattr(spec, "chamber_lighting", False) else []
+    hidden += extra
+    touched = list(dict.fromkeys(effects + fumes + declared + extra))
     return hidden, casters, touched
 
 
@@ -466,10 +468,15 @@ def drawn_as(name: str, spec: EntitySpec | None = None):
 
 @contextmanager
 def _pass(name: str, spec: EntitySpec):
-    require_no_stray_lights(bpy.context.scene.objects, rig.PREFIX)
+    chamber = getattr(spec, "chamber_lighting", False)
+    if not chamber:
+        require_no_stray_lights(bpy.context.scene.objects, rig.PREFIX)
     require_one_tint_per_member(bpy.context.scene.objects)
-    with drawn_as(name, spec), _pass_settings(name, spec):
-        yield
+    with drawn_as(name, spec):
+        if chamber:
+            require_no_stray_lights(bpy.context.scene.objects, rig.PREFIX)
+        with _pass_settings(name, spec):
+            yield
 
 
 BUILDING_GRADED = ("base", RECEIVED)
@@ -571,12 +578,28 @@ def _pass_view(name: str, spec: EntitySpec):
 
 
 @contextmanager
-def _entity_pass(name: str, spec: EntitySpec):
+def _entity_pass(name: str, spec: EntitySpec, *, calibration=None, replay=False):
     """An entity's pass `name` (`_pass`) under its project's building grade (`_building_graded`)
     and the view that grade gives the pass (`_pass_view`). Both are set first, so the base
     pass's checks see them."""
     with _building_graded(name, spec), _pass_view(name, spec), _pass(name, spec):
-        yield
+        if name in BUILDING_GRADED:
+            from . import gen3
+            options = {}
+            if getattr(spec, "chamber_lighting", False):
+                options["tuning"] = building_grade(spec)["gen3"]
+            with gen3.optimised(bpy.context.scene, **options) as controls:
+                # A sheet or preview owns a fit. Diagnostic passes and raw
+                # replay must not issue additional Cycles renders.
+                if controls and calibration is not None and not replay:
+                    from . import building_fit
+                    if name == "base":
+                        calibration["gains"] = building_fit.fit(bpy.context.scene, spec, controls)
+                    elif "gains" in calibration:
+                        building_fit.apply(controls, calibration["gains"])
+                yield
+        else:
+            yield
 
 
 @contextmanager
@@ -674,7 +697,11 @@ def _source_compositor(name: str, spec: EntitySpec):
     if problems:
         raise ValueError("invalid source render settings: " + "; ".join(problems))
     graded = "base" if name == RECEIVED else name
-    if spec.source_compositor_passes is None or graded in spec.source_compositor_passes:
+    if getattr(spec, "chamber_lighting", False):
+        enabled_pass = name in BUILDING_GRADED
+    else:
+        enabled_pass = spec.source_compositor_passes is None or graded in spec.source_compositor_passes
+    if enabled_pass:
         scene = bpy.context.scene
         if getattr(getattr(scene, "render", None), "use_compositing", False):
             tree = (getattr(scene, "compositing_node_group", None)
@@ -1135,6 +1162,7 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
     scene.frame_end = max(0, spec.max_frames - 1)
 
     written: dict[str, list[str]] = {}
+    calibration = {}
     passes = spec.passes
     # A review's limited frames composite the raw passes and never pack, so they skip it.
     if spec.carried_shadow is not None and frames is None and (
@@ -1173,7 +1201,7 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
         pdir = os.path.join(dest, name)
         os.makedirs(pdir, exist_ok=True)
         paths: list[str] = []
-        with _entity_pass(name, spec), _kept_between_frames(scene):
+        with _entity_pass(name, spec, calibration=calibration, replay=bool(replay)), _kept_between_frames(scene):
             wanted = range(count) if frames is None else sorted({f % count for f in frames})
             gpu_queue.expect(len(wanted), " ".join(f"{label}{name}".split()))
             for i in wanted:
@@ -1192,6 +1220,8 @@ def _frames(spec: EntitySpec, dest: str, label: str = "",
                         raise RuntimeError(f"render did not finish: {path} {result}")
                 if not paths and runtime_setup is not None:
                     setup = rig.runtime_render_setup(spec)
+                    if name in BUILDING_GRADED and "gains" in calibration:
+                        setup["building_fit"] = list(calibration["gains"])
                     if frames is not None:
                         try:
                             setup["reuse_device"] = _reuse_device(scene)
@@ -1502,7 +1532,7 @@ def turntable(
         rig.apply(view_spec, samples=samples, yaw_deg=yaw)
         scene = bpy.context.scene
         scene.frame_set(**spec.source_time(frame, "base"))
-        rig.validate_preserved_sun(spec)
+        rig.validate_preserved_sun(spec, yaw_deg=yaw if spec.chamber_lighting else 0.0)
         path = os.path.join(outdir, spec.id, "_turntable", f"yaw{int(yaw):03d}.png")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with _entity_pass("base", spec):
@@ -1548,7 +1578,7 @@ def preview(spec: EntitySpec, path: str, samples: int = 48, frame: int = 0) -> s
     scene.frame_set(**spec.source_time(frame, "base"))
     rig.validate_preserved_sun(spec)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with _entity_pass("base", spec):
+    with _entity_pass("base", spec, calibration={}):
         scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
     print(f"[forge] preview -> {path}")

@@ -2611,9 +2611,13 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
         if fresh or not exception or not exception["owner"]:
             raise ValueError("reuse requires a new south-gap declaration and no --fresh")
         prior = review_layers.lookup(reuse_render, packet, build, spec, source_hash, frames, target)
+    from . import frame_reuse
     with clock.stage("render"):
-        rendered = _render(build, spec, snapshot, source_hash, packet, indices, loop=loop,
-                           **({"reuse": prior["raw"]} if prior else {}))
+        resumed = (None if fresh or prior else
+                   frame_reuse.resume(build, spec, source_hash, packet, frames))
+        rendered = True if resumed else _render(
+            build, spec, snapshot, source_hash, packet, indices, loop=loop,
+            **({"reuse": prior["raw"]} if prior else {}))
     origin = None
     if prior and rendered:
         origin = review_layers.confirm(prior, packet, build, spec, source_hash, frames)
@@ -2729,6 +2733,8 @@ def _review(build: str, spec, config: dict, root: Path, candidate: Path, snapsho
                 "peer_motion": peer_motion, "runtime_composites": runtime_composites}
     if origin:
         manifest["layer_origin"] = origin
+    if resumed:
+        manifest["resumed_from"] = resumed
     if references:
         manifest["reference_board"] = references
     if supplied is not None:

@@ -2,7 +2,7 @@
 
 The flow lives in three modules: `forge.review_packet` prepares review packets and previews,
 `forge.review_critique` binds independent critiques to them, and `forge.promote` accepts,
-captures the in-game preview and promotes. This module is their single namespace for existing
+makes the approval preview and promotes. This module is their single namespace for existing
 callers: reading a name returns it from the module that holds it, and setting one, as a test's
 `monkeypatch.setattr(review_flow, ...)` does, sets it in every module that holds the name, so the
 flow's own calls see the replacement.

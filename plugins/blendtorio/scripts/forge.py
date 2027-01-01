@@ -110,9 +110,8 @@ go in `log.md`. Tag each decision `[owner YYYY-MM-DD]`, `[project: <source>]` or
 `[agent proposal]`; an untagged item is never owner authority.
 
 <!-- plugin-only
-Stage 0, before this brief is approved: brainstorm two or three process options and pick the one
-whose silhouette no other building in the roster shares. Trace the internal material flow from
-input to output. Decide what the body hides and how each moving part loops behind an occluder.
+Stage 0, before this brief is approved: follow `model-form.md` step 1 to settle the process,
+internal material flow, what the body hides, and how each moving part loops behind an occluder.
 Draw no miniature conveyors around the perimeter; the game's belts and inserters do that job.
 -->
 
@@ -1320,8 +1319,9 @@ def cmd_library(args: argparse.Namespace) -> int:
 
 
 def cmd_promote(args: argparse.Namespace) -> int:
+    from forge import frame_reuse
     from forge.review_flow import promote
-    print(json.dumps(promote(args.build), indent=2))
+    print(json.dumps(frame_reuse.promote(args.build, promote), indent=2))
     return 0
 
 
@@ -1523,8 +1523,8 @@ def parser() -> argparse.ArgumentParser:
                         help="entities only, with --source: prepare an independent form critique packet")
 
     capture = verb("capture", cmd_capture,
-                   "save a Blender preview from the review packet or, in the Factorio "
-                   "workspace, capture the machine in game")
+                   "save the approval preview from the review packet's Blender pictures, "
+                   "without starting the game")
     from forge.promote import capture_arguments
     capture_arguments(capture)
 
@@ -1567,7 +1567,8 @@ def parser() -> argparse.ArgumentParser:
 
     ingame = verb("ingame", cmd_ingame, "Factorio workspace only. Capture a machine loop, "
                   "a batch of entities or states, fluid connections, heat pipes or an inserter "
-                  "chain in an isolated game. Pass the tool's arguments after its name.",
+                  "chain in an isolated game. After installation 'loop run --live' films the "
+                  "building in the live mod. Pass the tool's arguments after its name.",
                   content=False)
     ingame.add_argument("tool", choices=tuple(INGAME))
     ingame.add_argument("rest", nargs=argparse.REMAINDER)

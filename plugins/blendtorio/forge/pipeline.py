@@ -12,7 +12,8 @@ The order, and why:
 2. The production profile's model gates (`gate.py run --profile production --set model`). They
    include the source audit and the clearance sweep, so a geometry fault stops before the render.
 3. Render, pack, packed-budget audit and placement, each skipped when the plan's fingerprints show
-   its outputs are current and `--force` is not given.
+   its outputs are current and `--force` is not given. The first run after a promotion takes the
+   frames its accepted review drew (`forge.frame_reuse`) and draws only when it cannot.
 4. The receipt (`forge.workflow.write_receipt`), then the profile's render gates, which read the
    receipt and the frames it lists.
 5. Optional turntable, game-size context and archive.
@@ -35,7 +36,7 @@ from . import worker_admission as workers
 import subprocess
 from typing import Callable, Sequence
 
-from . import cameras, entities, gates, paths, workflow
+from . import cameras, entities, frame_reuse, gates, paths, workflow
 from .budget import notice
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,7 +151,9 @@ def run_build(build: str, options: Options, *, out: Path | None = None,
                             "exports buildings. Render a belt, structure, rotated sprite, item or resource with "
                             "`forge render <build> --stage belt|structure|rotated|item|resource`")
     out = out or paths.out_dir()
-    spec = entities.load(build).SPEC
+    adapter = entities.load(build)
+    spec = adapter.SPEC
+    export = getattr(adapter, "STATE_EXPORT", None)
     try:
         cameras.require_renderable(spec)
     except cameras.ProfileError as error:
@@ -170,14 +173,27 @@ def run_build(build: str, options: Options, *, out: Path | None = None,
         if code:
             raise PipelineError(f"{name} failed with exit code {code}")
 
+    previous = workflow.read_receipt(spec, out)
+    if export is not None:
+        if previous:
+            workflow.save_receipt(spec, out, dict(previous, state_export=None))
     reuse_raw = plan["reuse_raw"] and not options.force
     reuse_pack = plan["reuse_pack"] and not options.force
     reuse_placement = plan["reuse_placement"] and not options.force
     tiles, _ = verify_inputs(build, spec, out)
     step("production profile, model gates", gate_argv(build, "model", tiles, None))
+    draw, frames_from = options.force, None
     if reuse_raw:
         _say("render cache hit")
-    else:
+        frames_from = (previous or {}).get("frames_from")
+    elif not options.force:
+        try:
+            frames_from = frame_reuse.reviewed(build, spec, plan, out)
+            _say(f"using the accepted review's frames from {frames_from['packet']}")
+        except frame_reuse.NotReusable as exc:
+            _say(f"drawing the frames: {exc}")
+            draw = True
+    if draw:
         step("render", _blender_stage(build, "render", "--samples", str(options.samples),
                                       *(["--directions"] if options.directions else [])))
     if reuse_pack:
@@ -195,9 +211,30 @@ def run_build(build: str, options: Options, *, out: Path | None = None,
         step("placement", _python("placement.py", build, *(["--loop"] if animated else [])))
     _say("receipt")
     receipt = workflow.write_receipt(build, spec, out, options.shadow_opacity, options.samples,
-                                     forced=options.force)
+                                     forced=options.force, states_pending=export is not None)
+    if frames_from:
+        receipt["frames_from"] = frames_from
+        workflow.save_receipt(spec, out, receipt)
+    if export is not None:
+        from . import state_export
+        try:
+            prior = (previous or {}).get("state_export") if reuse_pack else None
+            state = state_export.publish(build, spec, export, out / spec.id, prior, step, options.force)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise PipelineError(f"state export failed: {exc}") from exc
+        receipt["state_export"] = state
+        receipt["state_checks_pending"] = True
+        receipt["icon_handoff"] = workflow.icon_handoff_entry(
+            spec, workflow.delivery_paths(spec, out, receipt))
+        workflow.save_receipt(spec, out, receipt)
+        _say(f"animation states: {state['folder']}")
+        for warning in state["budget"]["warnings"]:
+            _say(f"WARN {warning}")
     _, frame = verify_inputs(build, spec, out)
     step("production profile, render gates", gate_argv(build, "render", tiles, frame))
+    if export is not None:
+        del receipt["state_checks_pending"]
+        workflow.save_receipt(spec, out, receipt)
     if options.turntable or options.full_review:
         step("turntable", _python("turntable.py", build))
     if options.full_review:

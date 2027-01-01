@@ -131,7 +131,7 @@ def manifest(spec, build: str, rev: int) -> str:
 def archive(build: str, out: Path, force: bool) -> int:
     mod = entities.load(build)
     spec = mod.SPEC
-    require_fresh_sheets(build, spec, out)
+    receipt = require_fresh_sheets(build, spec, out)
     rev = revision(build)
 
     src = out / spec.id
@@ -158,6 +158,12 @@ def archive(build: str, out: Path, force: bool) -> int:
 
     dest.mkdir(parents=True, exist_ok=True)
     copied = []
+    if state := receipt.get("state_export"):
+        for row in state["outputs"]:
+            target = dest / "states" / Path(row["path"]).name
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy2(row["path"], target)
+            copied.append(f"states/{target.name}")
     for name, _ in artefacts:
         if (src / name).exists():
             shutil.copy2(src / name, dest / name)

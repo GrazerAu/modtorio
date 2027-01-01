@@ -1,21 +1,17 @@
-"""Check the invariants six phases of refactor established.
+"""Check Forge skill docs for broken links, stale citations, and ownership rules.
 
     python scripts/health.py
     python scripts/health.py --json
 
 Exits 1 on an ERROR, 0 on warnings alone.
 
-**ERROR** is something simply wrong: a route to a file that is not there, an
-anchor naming no heading, an evidence entry claiming a state whose promise it
-does not keep, a style number living outside its owner, a gate list restated in
-skill prose.
+**ERROR** is a broken link, a missing heading anchor, a missing test citation, a
+style number hardcoded in code, a gate list restated in a job skill, a
+reference-to-reference link, or an unlinked reference. `scripts/publish_plugin.py`
+blocks publishing on any ERROR.
 
-A skill file over 12,000 characters (C1), a reference-to-reference link, and a
-reference no job core links (C3) are errors too. Nothing is grandfathered.
-`scripts/publish_plugin.py` runs these checks and refuses on any error.
-
-**WARN** is a reference restating what an owner holds: a gate list or the style band
-in prose. It does not fail the run.
+**WARN** is advisory: a skill file over 12,000 characters (C1), or a reference
+restating a gate list or style band. Warnings do not fail the run.
 """
 
 from __future__ import annotations
@@ -65,8 +61,8 @@ def main() -> int:
               "keep. A route that points nowhere still reads as checked.")
         return 1
     if warnings:
-        print("[health] warnings are references restating an owner's data. "
-              "They do not fail the run.")
+        print("[health] warnings are advisory (such as files past the size guideline or "
+              "restated gate/style lists). They do not fail the run.")
     return 0
 
 

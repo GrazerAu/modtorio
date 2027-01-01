@@ -13,7 +13,7 @@ Standard library only: Blender's bundled Python imports this too.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import importlib.machinery
 import importlib.util
 from pathlib import Path
@@ -187,6 +187,19 @@ def load(name: str, *, reload: bool = False) -> ModuleType:
         item.refuse_beside_entity(module, build.id)
         # The camera resolves from the build id, never from a spec (`forge.cameras`).
         cameras.stamp(module, build.id)
+        from .contract import EntitySpec
+        from . import gates, style
+
+        body = getattr(module, "SPEC", None)
+        if isinstance(body, EntitySpec) and build.project:
+            kind = gates.declared_asset_class(build.id)
+            legacy = style.consumers().get(build.project, {}).get("legacy_buildings", ())
+            chamber = kind == "building" or (kind is None and build.id in legacy)
+            if chamber != body.chamber_lighting:
+                stamped = replace(body, chamber_lighting=chamber)
+                for key, value in list(vars(module).items()):
+                    if value is body:
+                        setattr(module, key, stamped)
     except BaseException:
         sys.modules.pop(build.module, None)
         raise

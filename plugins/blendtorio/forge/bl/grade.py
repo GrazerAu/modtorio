@@ -538,15 +538,23 @@ def linear_graded(scene, **settings):
     world = scene.world
     distance = world.light_settings.distance if world is not None else None
     flags = [(layer, layer.use_pass_ambient_occlusion) for layer in scene.view_layers]
+    # A saved building can already own both names. Keep its nodes and links alive.
+    saved = [(name, bpy.data.node_groups.get(name)) for name in (TREE, LINEAR)]
     try:
+        for name, tree in saved:
+            if tree is not None:
+                tree.name = name + ".source"
         linear(scene, **settings)
         yield
     finally:
         scene.render.use_compositing, scene.compositing_node_group = kept
         for name in (TREE, LINEAR):
             tree = bpy.data.node_groups.get(name)
-            if tree is not None:
+            if tree is not None and all(tree != old for _, old in saved):
                 bpy.data.node_groups.remove(tree)
+        for name, tree in saved:
+            if tree is not None:
+                tree.name = name
         if world is not None:
             world.light_settings.distance = distance
         for layer, flag in flags:
