@@ -8,6 +8,11 @@
       "name": "blendtorio",
       "source": "./plugins/blendtorio",
       "description": "Blender Forge: author, render and verify Factorio entity art from Blender sources."
+    },
+    {
+      "name": "blendtorio-kitbash",
+      "source": "./plugins/blendtorio-kitbash",
+      "description": "Kitbash Factorio buildings from the game's own sprites. Builds a searchable parts library from your Factorio install."
     }
   ]
 }

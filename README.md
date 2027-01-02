@@ -1,10 +1,14 @@
 # modtorio
 
-A plugin marketplace for Claude Code and Codex Desktop. It holds one plugin,
-[blendtorio](plugins/blendtorio/README.md), which turns Blender sources into Factorio sprite
-sheets and Lua graphics.
+A plugin marketplace for Claude Code and Codex Desktop.
 
-Install the plugin through your host rather than working in this repository:
+| Plugin | What it does |
+|---|---|
+| [blendtorio](plugins/blendtorio/README.md) | Turns Blender sources into Factorio sprite sheets and Lua graphics |
+| [blendtorio-kitbash](plugins/blendtorio-kitbash/README.md) | Builds new machines from the game's own sprites, with a parts library made from your Factorio install |
+
+Install a plugin through your host rather than working in this repository. For the kitbash plugin use
+`blendtorio-kitbash@modtorio` in place of `blendtorio@modtorio`:
 
 - Claude Code: `/plugin marketplace add GrazerAu/modtorio`, then
   `/plugin install blendtorio@modtorio`.
@@ -12,6 +16,12 @@ Install the plugin through your host rather than working in this repository:
   `modtorio` Git marketplace and install `blendtorio@modtorio`. The plugin README gives the exact
   request.
 
-The repository is private, so your GitHub account needs access. After installing, open your own
-project folder, start a new session and ask for `forge setup`. The plugin README lists the
-prerequisites: Windows, Blender 5.2 LTS and Python 3.12 with `numpy` and `Pillow`.
+After installing, open your own project folder and start a new session. For Blendtorio, ask for
+`forge setup`. Its README lists the prerequisites: Windows, Blender 5.2 LTS and Python 3.12 with `numpy`
+and `Pillow`.
+
+## Licence
+
+The code and documents here are [MIT](LICENSE). Factorio artwork is not included and stays the property
+of Wube Software. [NOTICE.md](plugins/blendtorio-kitbash/NOTICE.md) says what that means for kitbashed
+sprites.

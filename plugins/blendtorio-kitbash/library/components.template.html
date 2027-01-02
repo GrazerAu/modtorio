@@ -1,0 +1,134 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Building components · /*VERSION*/</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#121b20;color:#eef3f4;font:15px/1.5 system-ui;max-width:1540px;padding:22px}
+header,nav,.line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
+h1,h2,p{margin:0 0 10px}h1{letter-spacing:-1px}small,output,#count{color:#acc2c9}
+a{color:#ffc271}button,input,select{color:inherit;background:#24333b;padding:9px;border:1px solid #435661;border-radius:6px;font:inherit;max-width:100%}
+button,select{cursor:pointer}button:hover,[aria-pressed=true]{border-color:#ffc271;background:#423930}button:disabled{opacity:.5}
+#q,input[type=range]{flex:1;min-width:90px}#count{margin:12px 0}
+main{display:grid;grid-template-columns:1.12fr 1fr;gap:24px}aside,section{min-width:0;overflow-wrap:anywhere}
+aside{display:grid;grid-template-columns:repeat(auto-fill,minmax(144px,1fr));gap:8px;max-height:76vh;align-content:start;overflow:auto}
+aside button{text-align:left;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:4px}
+aside img{background:#435059;object-fit:scale-down;width:100%;height:105px;border-radius:4px}
+#stage{height:34vh;min-height:230px;background:repeating-conic-gradient(#404c51 0 25%,#47545b 0 50%) 0 0/24px 24px;overflow:hidden;position:relative}
+#cell{position:absolute;overflow:hidden;transform-origin:0 0}#img{position:absolute;max-width:none}
+#pin{position:absolute;width:17px;height:17px;border:2px solid #ffcb65;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #111}
+#pin:before,#pin:after{position:absolute;content:"";width:27px;height:1px;left:-7px;top:6px;background:#ffcb65}
+#pin:after{transform:rotate(90deg)}.line{margin:12px 0}.line[hidden]{display:none}#coords{font:14px/1.6 monospace;color:#8ae9cc}
+@media(max-width:760px){main{display:block}aside{max-height:28vh;margin-bottom:15px}body{padding:12px}}
+</style>
+<header><h1>Building components</h1><a href="../index.html">All donor sheets ↗</a></header>
+<nav><input type="search" id="q" aria-label="Search" placeholder="Fan, pumpjack, switch…">
+<select id="kind" aria-label="Collection"><option value="moving">Moving parts</option><option value="Traced">Isolated cuts</option><option value="Native">Original animations</option><option value="Still">Static parts</option><option value="Assembly">Reference assemblies</option><option value="">Everything</option></select>
+<select id="family" aria-label="Family"><option value="">All families</option></select>
+<select id="pack" aria-label="Source pack"><option value="">All packs</option></select>
+<button id="only" aria-pressed="false">Kit (0)</button><button id="export" disabled>Export kit</button><button id="reset">Reset</button></nav>
+<div id="count"></div>
+<main><aside id="list"></aside><section id="detail">
+<h2 id="name"></h2><p id="tip"></p><div class="line" id="related"></div>
+<div id="stage"><div id="cell"><img id="img" alt=""></div><div id="pin"></div></div>
+<div class="line"><button id="play">Play</button><input id="slider" type="range" min="1" value="1" aria-label="Playback step"><output id="step"></output>
+<select id="rate" aria-label="Preview speed"><option value="10">10 fps</option><option value="2">2 fps</option><option value="0">Source speed</option></select></div>
+<div class="line"><select id="anchor" aria-label="Placement anchor"></select><label><input id="mark" type="checkbox" checked> Show anchor</label><button id="add">Add to kit</button></div>
+<p id="coords"></p><p id="info"></p>
+<div class="line"><a id="sheet" download>PNG sheet</a><a id="meta" download>Placement JSON</a><a href="parts.json" download>All metadata</a></div>
+<small>Artwork © Wube Software, cut on this computer from its Factorio install. Use it in Factorio mods only and do not share this folder. Anchor pixels run right and down from the cell’s top left. Shift places the chosen anchor at the target origin. Port tiles can sit outside the artwork. The JSON link uses the default anchor. Export the kit for custom placements before closing. Preview repeats actions for inspection. Hidden portions remain masked. Edges of combined sprites are estimates. Check lights, masks and transitions in game.</small>
+</section></main>
+<script>
+const rows=/*DATA*/, $=id=>document.getElementById(id),kit=new Map()
+let r,seq,timer,button
+const links=/*COVERAGE*/
+const children=new Map(links.filter(x=>x.collection==='Assembly').map(x=>[x.original,x.parts]))
+for(const id of ['family','pack'])for(const k of [...new Set(rows.map(x=>x[id]))].sort())$(id).add(new Option(k,k))
+const ready=x=>['Traced','Native'].includes(x.collection)
+const match=x=>!$('kind').value||($('kind').value==='moving'?ready(x):x.collection===$('kind').value)
+const chosen=()=>$('only').getAttribute('aria-pressed')==='true'
+function find(){
+ stop()
+ const terms=$('q').value.toLowerCase().trim().split(/\s+/)
+ const parts=rows.filter(x=>(!chosen()||kit.has(x.name))&&match(x)&&['family','pack'].every(k=>!$(k).value||$(k).value===x[k])&&terms.every(t=>[x.name,x.family,x.tip,x.source,x.donor,x.parent,x.collection].join(' ').toLowerCase().includes(t)))
+ if($('kind').value==='moving')parts.sort((a,b)=>Number(b.kind==='Part')-Number(a.kind==='Part'))
+ $('list').replaceChildren();$('list').scrollTop=0;$('detail').hidden=!parts.length
+ $('count').textContent=parts.length+' matches · '+parts.filter(x=>x.unique>1).length+' animated · Factorio /*VERSION*/ · '+(chosen()?'Kit selections':'Isolated cuts use visible donor pixels. Original animations keep the game’s separate layers.')
+ for(const x of parts){
+  let b=document.createElement('button'),img=document.createElement('img'),s=document.createElement('small')
+  img.alt='';img.loading='lazy';img.src=x.preview;if(x.source_fields?.blend_mode==='additive')img.style.mixBlendMode='screen'
+  s.textContent=x.collection+' · '+x.pack+' · '+(x.frames>1?x.frames+' cells':'still')
+  b.append(img,x.name,s);b.onclick=()=>show(x,b);$('list').append(b)
+ }
+ if(parts.length)$('list').firstChild.click()
+}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function show(x,b){
+ stop();button?.setAttribute('aria-pressed','false');button=b;b.setAttribute('aria-pressed','true');r=x
+ seq=[...x.sequence]
+ if(x.mode==='backward')seq.reverse()
+ if(x.mode==='forward-then-backward')seq.push(...x.sequence.slice(1,-1).reverse())
+ $('name').textContent=x.name;$('tip').textContent=x.tip
+ $('stage').style.isolation='isolate'
+ const additive=x.source_fields?.blend_mode==='additive'
+ $('cell').style.mixBlendMode=additive?'screen':'normal'
+ $('related').replaceChildren()
+ const related=rows.filter(v=>children.get(x.name)?.includes(v.name)||v.name===x.parent||v.parent===x.name||(x.reference&&x.reference===v.reference&&v!==x&&((x.kind==='Layer'&&v.collection==='Traced')||(v.kind==='Layer'&&!x.parent))))
+ if(related.length){
+  const jump=document.createElement('select')
+  jump.setAttribute('aria-label','View related part')
+  jump.add(new Option(x.parent||x.kind==='Cut'&&!children.has(x.name)?'Compare with source':'See isolated parts ('+related.length+')',''))
+  related.forEach((v,i)=>jump.add(new Option(v.name,String(i))))
+  jump.onchange=()=>{if(jump.value!=='')show(related[+jump.value],document.createElement('button'))}
+  $('related').append(jump)
+ }
+ if(additive)$('related').append('Screen preview. Use additive blending for this sheet.')
+ $('info').textContent=[x.family,x.motion,x.width+' × '+x.height+' px',x.columns+' columns','scale '+x.scale,x.mode,x.speed==null?'speed inherited or unknown':'speed '+x.speed,'repeat ×'+x.repeat,x.source_fields?.blend_mode,x.source.join(' + ')].filter(Boolean).join(' · ')
+ $('slider').max=seq.length;$('slider').value=1;$('play').disabled=seq.length===1
+ $('rate').options[2].disabled=!x.speed
+ if(!x.speed&&$('rate').value==='0')$('rate').value='10'
+ $('sheet').href=$('img').src=x.sheet;$('meta').href=x.sheet.replace(/\.png$/,'.json')
+ $('anchor').replaceChildren()
+ for(const key in x.anchors)$('anchor').add(new Option(key,key))
+ $('anchor').value=kit.get(x.name)?.anchor||x.anchor
+ refresh();draw()
+}
+function placement(){
+ const anchor=$('anchor').value,[x,y]=r.anchors[anchor]
+ return {...r,anchor,shift_tiles:[(r.width/2-x)*r.scale/32,(r.height/2-y)*r.scale/32]}
+}
+function draw(){
+ if(!r||$('detail').hidden)return
+ const i=+$('slider').value-1,j=seq[i]-1,p=placement(),[x,y]=r.anchors[p.anchor],w=r.width,h=r.height
+ const W=$('stage').clientWidth,H=$('stage').clientHeight
+ const l=Math.min(0,x),t=Math.min(0,y),a=Math.max(w,x)-l,b=Math.max(h,y)-t
+ const z=Math.min(5,(W-36)/a,(H-36)/b),ox=(W-z*a)/2-l*z,oy=(H-z*b)/2-t*z
+ const px=n=>n+'px'
+ Object.assign($('cell').style,{left:px(ox),top:px(oy),width:px(w),height:px(h),transform:'scale('+z+')'})
+ Object.assign($('img').style,{left:px(-(j%r.columns)*w),top:px(-Math.floor(j/r.columns)*h)})
+ $('pin').hidden=!$('mark').checked
+ Object.assign($('pin').style,{left:px(ox+x*z),top:px(oy+y*z)})
+ $('coords').textContent='Anchor ['+x+', '+y+'] px · shift = {'+p.shift_tiles.join(', ')+'} tiles'
+ $('step').textContent=(i+1)+' / '+seq.length+' · cell '+(j+1)
+}
+function refresh(){
+ $('only').textContent='Kit ('+kit.size+')';$('export').disabled=!kit.size
+ $('add').textContent=kit.has(r.name)?'Remove from kit':'Add to kit'
+}
+$('add').onclick=()=>{if(kit.has(r.name))kit.delete(r.name);else kit.set(r.name,placement());refresh();if(chosen())find()}
+$('only').onclick=()=>{$('only').setAttribute('aria-pressed',String(!chosen()));clearFilters()}
+function clearFilters(){for(const k of ['q','kind','family','pack'])$(k).value='';find()}
+$('reset').onclick=()=>{$('only').setAttribute('aria-pressed','false');clearFilters()}
+$('export').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify({version:'/*VERSION*/',root:'components',parts:[...kit.values()]},null,2)],{type:'application/json'}))
+ a.download='component-kit.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+$('play').onclick=()=>{
+ if(timer)return stop()
+ $('play').textContent='Pause'
+ timer=setInterval(()=>{$('slider').value=+$('slider').value%seq.length+1;draw()},1000/(+$('rate').value||60*r.speed))
+}
+$('rate').onchange=()=>{if(timer){stop();$('play').click()}}
+$('anchor').onchange=()=>{if(kit.has(r.name))kit.set(r.name,placement());draw()}
+$('mark').onchange=$('slider').oninput=window.onresize=draw
+for(const k of ['q','kind','family','pack'])$(k).oninput=find
+find()
+</script></html>

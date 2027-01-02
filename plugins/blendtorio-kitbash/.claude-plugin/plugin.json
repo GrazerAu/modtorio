@@ -1,0 +1,11 @@
+{
+  "name": "blendtorio-kitbash",
+  "displayName": "Blendtorio Kitbash",
+  "description": "Kitbash Factorio buildings from the game's own sprites. Builds a searchable parts library from your Factorio install.",
+  "author": {
+    "name": "GrazerAu"
+  },
+  "repository": "https://github.com/GrazerAu/modtorio",
+  "license": "MIT",
+  "version": "0.1.0"
+}
