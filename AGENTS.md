@@ -22,7 +22,7 @@ Inside the control workspace apply `../../AGENTS.md` and resolve `-ToolingId mod
   files there by hand; the next publish replaces the folder.
 - `plugins/blendtorio-kitbash/` is edited here. Raise `version` in its `plugin.json` with every change,
   or installed copies do not update. It must ship no image, because Wube's terms allow Factorio art to be
-  distributed only in a mod. Its skill adapts the control workspace's own kitbash references
+  distributed only in a mod. Its skill adapts the control workspace's own kitbash and sprite references
   for other users, so carry rule changes across by hand. After a script change, build into a scratch folder
   with `python scripts/build_library.py --factorio-data <data> --out <folder>` and expect 4,649 layers and
   325 parts on Factorio 2.1.28.

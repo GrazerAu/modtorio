@@ -23,6 +23,7 @@ generator. It is MIT.
 | `sockets.py` | Pipe plates, hoods and welded necks from vanilla machines, and `tube`, which runs the game's pipe along any path |
 | `cuts.py` | Worked examples: a longer tank, a taller tower, a two-ended drum, a level glass, a basin and water |
 | `isolate.py` | Worked examples of masks that follow a moving rod, gear, fan or piston |
+| `recolour.py` | Moves one band of hues to another colour. See [recolour.md](recolour.md) |
 
 ## Isolate a moving part
 

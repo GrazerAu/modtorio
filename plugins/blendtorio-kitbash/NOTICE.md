@@ -4,7 +4,7 @@
 |---|---|---|
 | Scripts, masks, anchors, notes, viewer pages and the skill in this folder | GrazerAu | MIT, in [LICENSE](LICENSE) |
 | Factorio names, file paths and the sprite settings listed in `library/catalog.jsonl` | Wube Software Ltd. | Listed as facts about the game's files. The MIT licence claims nothing over them |
-| Every picture that `scripts/build_library.py` copies or cuts on your computer | Wube Software Ltd. | The [Factorio Terms of Service](https://www.factorio.com/terms-of-service). The MIT licence does not apply |
+| Every picture that `scripts/build_library.py` copies or cuts on your computer, and every Factorio sprite recoloured with `scripts/recolour.py` | Wube Software Ltd. | The [Factorio Terms of Service](https://www.factorio.com/terms-of-service). The MIT licence does not apply |
 
 This plugin contains no Factorio artwork. It is not made, endorsed or supported by Wube Software.
 
