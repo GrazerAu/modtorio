@@ -20,14 +20,17 @@ Code shows it as `${CLAUDE_PLUGIN_ROOT}`. Where that text appears unexpanded, us
 - When a part comes from Space Age and the mod does not require Space Age, tell the user before using
   it. Wube's terms do not say whether that is allowed.
 - Get permission from the author before cutting up another mod's art.
-- Build every visible part and effect from Factorio base or Space Age sprites unless the user allows
-  a bespoke part. Masks, colour grading, and shadows or light derived from the cuts are fine.
+- Build every visible part and effect from Factorio base or Space Age sprites, from rough layouts to the
+  final animation, unless the user allows a bespoke part. That includes liquids, bubbles and moving rods.
+  Masks, colour grading, and shadows or light derived from the cuts are fine. Other mods' machines may
+  stand beside the building for comparison, but keep their pixels out of it.
 - Never stretch or squash a sprite. Use one scale factor for both axes.
 
 ## Procedure
 
-1. **Find the library.** Skip this to recolour a whole game sheet, which needs no library. Look for `kitbash-library.json` in `~/blendtorio-kitbash/<Factorio version>` or
-   the folder the user names. If it is missing, or its `factorio` version differs from the install, run:
+1. **Find the library.** Skip this to recolour a whole game sheet, which needs no library. Look for
+   `kitbash-library.json` in `~/blendtorio-kitbash/<Factorio version>` or the folder the user names. If it
+   is missing, or its `factorio` version differs from the install, run:
 
    ```
    python "${CLAUDE_PLUGIN_ROOT}/scripts/build_library.py" --check
@@ -38,18 +41,21 @@ Code shows it as `${CLAUDE_PLUGIN_ROOT}`. Where that text appears unexpanded, us
    or scipy is missing, ask before installing it. The script builds only into a new or empty folder.
    Ask the user before deleting an older library.
 2. **Choose the route.** For a cover, fitting, repair, recolour or quality pass within an existing
-   layout, keep the approved outline and go to step 5. For a new building or a new layout, the user
-   makes the decisions in steps 3 and 4. Reuse any decision already made for this brief.
+   layout, keep the approved outline and any feature the user praised, and go to step 5. Do step 6
+   whenever a port or fitting is touched. For a new building or a new layout, the user makes the decisions
+   in steps 3 and 4. Reuse any decision already made for this brief.
 3. **Confirm the building spec.** Check the prototype and recipes, write the
    [building spec](references/layouts.md#building-spec) and ask the user to confirm it. Stop until they do.
 4. **Let the user choose the layout.** Make [greyscale options](references/layouts.md#greyscale-options)
-   from the confirmed spec, show them together and ask which to develop. Stop until they choose.
-5. **Build it.** Follow [cutting and joining](references/cutting.md). Write one generator script in the
-   mod's art folder, and start with the original sprites. When artists take turns, use the
+   from the confirmed spec. Wait for every artist, show the full set together and ask which to develop.
+   Stop until they choose.
+5. **Build it.** Record the chosen code, its defining features and any changes asked for. Follow
+   [cutting and joining](references/cutting.md). Write one generator script in the mod's art folder, and
+   start with the original sprites. When artists take turns, use the
    [handoff checklist](references/handoffs.md). For a change of colour alone, follow
    [recolouring](references/recolour.md) instead.
-6. **Fit every port.** List each fluid port and its role, then fit each one in every facing and mirror
-   with [Fit pipes](references/cutting.md#fit-pipes).
+6. **Fit every port.** List each fluid port and its role, so ports such as fuel and feed read apart at
+   game size. Then fit each one in every facing and mirror with [Fit pipes](references/cutting.md#fit-pipes).
 7. **Wire it.** Pack the frames and work out scale, shift and speed with
    [sheet maths](references/sheet-math.md), then set the prototype fields from
    [animation wiring](references/animation-wiring.md).

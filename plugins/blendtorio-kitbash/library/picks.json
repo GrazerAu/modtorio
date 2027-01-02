@@ -1,0 +1,43 @@
+{
+  "Fans and rotors": {
+    "electric-furnace-propeller-[12]": "Small fan. Compare the two centres and leave the entire blade arc clear.",
+    "planet-hub-turbine|15-rocket-silo-turbine": "Large turbine. Compare the rim diameter against the destination vent.",
+    "steam-turbine-[HV]": "Enclosed fan. The cut parts turbine-housing and fan-blades separate the horizontal one.",
+    "centrifuge-ABC": "Triple rotor. Match the ABC light and shadow layers.",
+    "electromagnetic-plant-main-rotate-.*": "Staged rotation. Review both running segments and the transition sheets."
+  },
+  "Drives and moving arms": {
+    "pumpjack-horsehead": "Rocker. Leave clearance above the high end and below the low end.",
+    "steam-engine-[HV]": "Reciprocating drive. Keep cylinder and crosshead on one axis.",
+    "assembling-machine-[123]-anim": "Drive assembly. Match the tier-specific fixed base.",
+    "oil-refinery-anim-east-5": "Geared drive from the preflash drum. Pair with the east view.",
+    "big-mining-drill-drill": "Drilling head. Keep dust and tint separate.",
+    "big-mining-drill-.-wheels": "Travelling support wheels. Check against the support in the same view.",
+    ".*rocket-silo-arms-.*": "Service arms. Keep back, right and front in depth order.",
+    "crusher-(horizontal|vertical)": "Crusher drive. Compare both feed axes."
+  },
+  "Hatches and couplings": {
+    "roboport-door-(up|down)": "Split sliding door. Check both stops with its opposite half.",
+    "planet-upper-hatch-(front|back)": "Heavy hatch. Keep both leaves and their emissions registered.",
+    "planet-hub-drone-hatch|shared-bay-hatch": "Compact hatch. Check the closed outline before placing the door.",
+    "Base_.*_(input|output)": "Train pump coupler. Choose the correct transfer direction."
+  },
+  "Fluid and heat": {
+    "chemical-plant-(foam|liquid)-.*": "Agitated liquid. Pair liquid and foam from one facing.",
+    "oil-refinery-fluid-.*": "Moving fluid window. Match the view and numbered opening.",
+    "electric-mining-drill-.-wet-fluid-flow.*": "Flow under a cover. Keep the front pass on top.",
+    "cryogenic-plant-anim[0-9]-mask.*": "Fluid mask. Use the matching sequence and base.",
+    "electric-furnace-heater|steel-furnace-fire|stone-furnace-fire|heating-tower-working-fire": "Firebox. Inspect the dark lip around the opening.",
+    "foundry-smoke_.*|steam-[12]": "Exhaust. Place the first visible row at the outlet.",
+    "fusion-generator-.*-glow": "Hot vessel. Choose a matching directional body before adding glow."
+  },
+  "Instruments and power": {
+    "accumulator-(charge|discharge)": "Electrical burst. Check polarity and both electrode positions.",
+    "roboport-recharging": "Charging effect. Keep the pad visible under the discharge.",
+    "lightning-(rod|collector)-(charge|discharge)": "Collector pulse. Do not run it continuously.",
+    "biochamber-animation-dome": "Active dome. Match the membrane to the fixed rim.",
+    "lab|lab-light": "Research apparatus. Pair the dome with its lighting pass.",
+    "beacon-light": "Pulsing light. Seat against a fixed top cover.",
+    "space-platform-hub-cockpit-.*": "Panel lights. Follow the frame sequence including held cells."
+  }
+}
