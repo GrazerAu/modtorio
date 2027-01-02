@@ -8,7 +8,7 @@ Read when: a building needs another take or the user asks for a library search.
    Check [earlier picks](noises.md#the-users-picks) first. Try the object, verb and material in turn.
 
    ```
-   python "${CLAUDE_PLUGIN_ROOT}/scripts/sound.py" find ratchet --max 12
+   python "${CLAUDE_PLUGIN_ROOT}/scripts/sound.py" find gear --kind hit --max 12
    python "${CLAUDE_PLUGIN_ROOT}/scripts/sound.py" show base/oil-refinery-accents/oil-refinery-gear
    ```
 
