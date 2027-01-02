@@ -26,11 +26,17 @@ Inside the control workspace apply `../../AGENTS.md` and resolve `-ToolingId mod
   for other users, so carry rule changes across by hand. After a script change, build into a scratch folder
   with `python scripts/build_library.py --factorio-data <data> --out <folder>` and expect 4,649 layers and
   325 parts on Factorio 2.1.28.
+- `plugins/blendtorio-sfx/` is edited here. Raise `version` in its `plugin.json` with every change. It must
+  ship no sound, for the same reason. It adapts the control workspace's `ws-sfx` skill and
+  `scripts/lib/ws_scripts/sound.py` for other users, so carry rule and code changes across by hand. Leave out
+  picks made for one mod and parts under `added/`. After a script change, build into a scratch folder with
+  `python scripts/sound.py --library <folder> build --factorio-data <data>` and expect 3,363 parts on
+  Factorio 2.1.28, then run `mix` and `wire` on one recipe.
 - `.claude-plugin/marketplace.json` is the catalogue. Change it by hand only to add or remove a
   plugin entry. An entry carries no `version`; the publish script writes it into the plugin's
   `plugin.json`.
 - Before a push, read the diff and confirm it holds no `.blend` master, mod art, third-party
-  texture or path that names the workspace.
+  texture, sound or path that names the workspace.
 - Commit as `GrazerAu <226105744+GrazerAu@users.noreply.github.com>`. Before a push, run
   `git log origin/main..HEAD --format='%an <%ae> | %cn <%ce>'` and stop if any line names a
   personal address or real name.

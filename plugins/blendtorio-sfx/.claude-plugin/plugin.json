@@ -1,0 +1,11 @@
+{
+  "name": "blendtorio-sfx",
+  "displayName": "Blendtorio SFX",
+  "description": "Design sound effects for Factorio buildings from the game's own sounds. Builds a searchable sound parts library from your Factorio install.",
+  "author": {
+    "name": "GrazerAu"
+  },
+  "repository": "https://github.com/GrazerAu/modtorio",
+  "license": "MIT",
+  "version": "0.1.0"
+}

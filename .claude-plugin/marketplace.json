@@ -13,6 +13,11 @@
       "name": "blendtorio-kitbash",
       "source": "./plugins/blendtorio-kitbash",
       "description": "Kitbash Factorio buildings from the game's own sprites. Builds a searchable parts library from your Factorio install."
+    },
+    {
+      "name": "blendtorio-sfx",
+      "source": "./plugins/blendtorio-sfx",
+      "description": "Design sound effects for Factorio buildings from the game's own sounds. Builds a searchable sound parts library from your Factorio install."
     }
   ]
 }

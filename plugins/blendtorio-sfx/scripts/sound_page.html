@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sound parts • Factorio</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#131c20;color:#e9efeb;font:15px/1.45 system-ui;max-width:1560px;padding:22px}
+h1,h2,p{margin:0 0 10px}h1{font-weight:600}h2{font-size:18px}small,.dim{color:#9eb6bd}
+input,select,button,textarea{color:inherit;background:#25343c;border:1px solid #445861;border-radius:5px;padding:8px;font:inherit;max-width:100%}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:#f9b662;background:#3c3831}
+nav,.chips,.row,.line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}nav{margin-bottom:10px}
+input[type=search]{flex:1;min-width:220px}.chips button{padding:4px 10px;border-radius:14px}
+main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);gap:22px;margin-top:14px}
+#list{display:grid;gap:5px;max-height:76vh;overflow:auto;align-content:start}
+.part{display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;background:#1b272d;border:1px solid #2c3c44;border-radius:6px;padding:7px 9px}
+.part b{color:#ffc277;font-weight:600;overflow-wrap:anywhere}.part.on{border-color:#70ffce}
+.tag{display:inline-block;background:#2b3b43;border-radius:4px;padding:0 6px;margin-right:4px;font-size:12.5px}
+.guess{background:none;border:1px dashed #4a6069}
+#tray{position:sticky;top:14px;background:#1b272d;border:1px solid #2c3c44;border-radius:8px;padding:14px}
+.layer{border-top:1px solid #2c3c44;padding:9px 0}.layer input[type=number]{width:84px}.layer input[type=text]{flex:1;min-width:150px}
+input[type=range]{accent-color:#ffc277;padding:0}textarea{width:100%;height:120px;font:12.5px/1.4 ui-monospace,monospace}
+#bar{height:6px;background:#25343c;border-radius:3px;margin:10px 0;position:relative}#bar i{position:absolute;top:-3px;width:3px;height:12px;background:#70ffce}
+#bar u{position:absolute;top:0;width:3px;height:6px;background:#ffc277}
+@media(max-width:900px){main{display:block}#list{max-height:55vh;margin-bottom:16px}#tray{position:static}}
+</style>
+<h1>Sound parts</h1>
+<nav><input id="q" type="search" aria-label="Search" placeholder="Try metal clunk, steam, pumpjack stroke, wood…">
+<select id="kind" aria-label="Kind"><option value="">All kinds</option><option value="bed">Running sounds</option><option value="layer">Layers of a running sound</option><option value="hit">Single hits</option><option value="stroke">Machine strokes</option><option value="run">Longer sequences</option></select>
+<select id="source" aria-label="Where from"><option value="">All sources</option></select>
+<select id="sort" aria-label="Order"><option value="">By name</option><option value="short">Shortest first</option><option value="deep">Deepest first</option><option value="bright">Brightest first</option></select></nav>
+<div class="chips" id="chips"></div>
+<main><section><p id="total" class="dim"></p><div id="list"></div></section>
+<aside id="tray"><h2>Build a sound</h2>
+<div class="line"><label>Building <input id="building" type="text" size="16" placeholder="my-kiln"></label>
+<label>Option <input id="name" type="text" size="10" value="a"></label></div>
+<div class="line" style="margin-top:8px"><label>Pictures in the loop <input id="frames" type="number" min="1" value="64" style="width:80px"></label>
+<label>per second <input id="fps" type="number" min="1" value="20" style="width:70px"></label></div>
+<div id="bar"></div><div class="line"><button id="play">▶ Play together</button><label>Listening volume <input id="louder" type="range" min="0.05" max="1" step="0.05" value="0.7"></label></div>
+<div id="layers"></div>
+<p class="dim" id="empty">Press + on a part to add it. Add one running sound first, then hits on the pictures where something lands.</p>
+<div id="out" hidden><div class="line" style="margin:8px 0"><button id="copy">Copy recipe</button><small id="said"></small></div><textarea id="json" spellcheck="false" aria-label="Recipe"></textarea></div>
+</aside></main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id), parts=data.parts, byId=Object.fromEntries(parts.map(p=>[p.id,p]))
+const src=ref=>{const i=ref.indexOf(':');return data.roots[ref.slice(0,i)]+'/'+ref.slice(i+1).split('/').map(encodeURIComponent).join('/')}
+const KIND={bed:'running',layer:'layer',hit:'hit',stroke:'stroke',run:'sequence'}
+const chips=new Set(), layers=[]; let sample=null, sampleId='', takes={}, timer=0, beds=[], began=0
+for(const s of [...new Set(parts.map(p=>p.id.split('/')[0]))].sort())$('source').add(new Option(s==='added'?'Added by you':s,s))
+const tally={};parts.forEach(p=>(p.words||[]).concat((p.sounds_like||[]).slice(0,1)).forEach(w=>tally[w]=(tally[w]||0)+1))
+for(const w of Object.keys(tally).sort()){const b=document.createElement('button');b.textContent=w;b.setAttribute('aria-pressed','false')
+ b.onclick=()=>{chips.has(w)?chips.delete(w):chips.add(w);b.setAttribute('aria-pressed',chips.has(w));show()};$('chips').append(b)}
+const text=p=>p._t||(p._t=[p.id,p.kind,...(p.words||[]),...(p.sounds_like||[]),...(p.used_by||[]),p.note||''].join(' ').toLowerCase())
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+function show(){
+ const words=$('q').value.toLowerCase().split(/\s+/).filter(Boolean), kind=$('kind').value, from=$('source').value, sort=$('sort').value
+ let rows=parts.filter(p=>(!kind||p.kind===kind)&&(!from||p.id.startsWith(from+'/'))&&words.every(w=>text(p).includes(w))&&[...chips].every(c=>(p.words||[]).includes(c)||(p.sounds_like||[])[0]===c))
+ if(sort)rows.sort((a,b)=>sort==='short'?a.seconds-b.seconds:sort==='deep'?b.tone[0]-a.tone[0]:b.tone[2]-a.tone[2])
+ $('total').textContent=`${rows.length} parts`+(rows.length>250?', first 250 shown':'');$('list').replaceChildren(...rows.slice(0,250).map(card))}
+function card(p){const box=el('div','part');box.dataset.id=p.id;const play=el('button','','▶');play.setAttribute('aria-label','Play '+p.id);play.onclick=()=>audition(p,play)
+ const mid=el('div');mid.append(el('b','',p.id));const about=el('div','dim');about.append(el('span','tag',KIND[p.kind]),`${p.seconds}s`+(p.files.length>1?`, ${p.files.length} takes`:'')+(p.per_minute?`, ${p.per_minute} a minute`:'')+' ')
+ for(const w of p.words||[])about.append(el('span','tag',w));for(const w of (p.sounds_like||[]).slice(0,2)){const g=el('span','tag guess',w+'?');g.title='A computer\'s guess from listening';about.append(g)}
+ if((p.licence||'').startsWith('cc-by'))about.append(el('span','tag','needs credit'));mid.append(about)
+ if(p.used_by)mid.append(el('small','',p.used_by.slice(0,2).join(', ')));const add=el('button','','+');add.setAttribute('aria-label','Add '+p.id);add.onclick=()=>addLayer(p);box.append(play,mid,add);return box}
+const start=p=>{const target=p.kind==='bed'||p.kind==='layer'?-28:-22;return Math.max(.02,Math.min(1,+(10**((target-p.level)/20)).toFixed(2)))}
+function hush(){if(sample){sample.pause();sample=null}document.querySelectorAll('.part.on').forEach(e=>{e.classList.remove('on');e.firstChild.textContent='▶'})}
+function audition(p,button){const same=sampleId===p.id&&sample;hush();if(same&&(p.kind==='bed'||p.kind==='layer')){sampleId='';return}
+ const n=takes[p.id]=((takes[p.id]??-1)+1)%p.files.length;sample=new Audio(src(p.files[n]));sampleId=p.id;sample.loop=p.kind==='bed'||p.kind==='layer';sample.volume=+$('louder').value
+ sample.play().catch(()=>$('total').textContent='This sound could not be played. Was Factorio moved or updated?');button.parentNode.classList.add('on');button.textContent='■';sample.onended=hush}
+function addLayer(p){const bed=p.kind==='bed'||p.kind==='layer';layers.push({part:p.id,role:bed?'bed':'hit',volume:start(p),...(bed?{}:{frame:0,every:10,distance:.4}),why:''});draw()}
+function field(l,key,label,props){const w=el('label','',label+' '),i=el('input');Object.assign(i,props);i.value=l[key];i.oninput=()=>{l[key]=i.type==='text'?i.value:+i.value;write()};w.append(i);return w}
+function draw(){$('empty').hidden=layers.length>0;$('layers').replaceChildren(...layers.map((l,n)=>{const d=el('div','layer'),a=el('div','line');a.append(el('b','',l.part));const x=el('button','','Remove');x.onclick=()=>{layers.splice(n,1);draw()};x.style.marginLeft='auto';a.append(x)
+  const b=el('div','line');b.append(field(l,'volume','Volume',{type:'number',min:.01,max:4,step:.01}))
+  if(l.role!=='bed'){const s=el('select');s.add(new Option('on a picture','hit'));s.add(new Option('now and then','sometimes'));s.value=l.role;s.onchange=()=>{l.role=s.value;draw()};b.append(s,l.role==='hit'?field(l,'frame','Picture',{type:'number',min:0,step:1}):field(l,'every','about every (s)',{type:'number',min:1,step:1}))}
+  const c=el('div','line');c.style.marginTop='6px';c.append(field(l,'why','Why',{type:'text',placeholder:'what the player sees, e.g. the press lands'}));d.append(a,b,c);return d}));write()}
+function recipe(){return{building:$('building').value||'my-building',name:$('name').value||'a',frames:+$('frames').value,fps:+$('fps').value,max_sounds:3,layers:layers.map(l=>{const o={part:l.part,role:l.role,volume:l.volume};if(l.role==='hit')o.frame=l.frame;if(l.role==='sometimes')o.every=l.every;if(l.role!=='bed')o.distance=l.distance;o.why=l.why;return o})}}
+function write(){$('out').hidden=!layers.length;$('json').value=JSON.stringify(recipe(),null,1);$('bar').querySelectorAll('u').forEach(e=>e.remove());for(const l of layers)if(l.role==='hit'){const u=el('u');u.style.left=100*l.frame/Math.max(1,+$('frames').value)+'%';$('bar').append(u)}
+ beds.forEach(b=>b.a.volume=heard(b.l))}
+const heard=l=>Math.max(0,Math.min(1,l.volume/Math.max(...layers.map(x=>x.volume))*$('louder').value))
+function one(l){const p=byId[l.part],n=takes[l.part]=((takes[l.part]??-1)+1+(p.files.length>2?Math.floor(Math.random()*(p.files.length-1)):0))%p.files.length,a=new Audio(src(p.files[n]));a.volume=heard(l);a.play()}
+function stop(){cancelAnimationFrame(timer);timer=0;beds.forEach(b=>b.a.pause());beds=[];$('play').textContent='▶ Play together';$('bar').querySelector('i')?.remove()}
+$('play').onclick=()=>{if(timer)return stop();if(!layers.length)return;hush();for(const l of layers)if(l.role==='bed'){const a=new Audio(src(byId[l.part].files[0]));a.loop=true;a.volume=heard(l);a.play();beds.push({a,l})}
+ began=performance.now();let last=-1;const mark=el('i');$('bar').append(mark);$('play').textContent='■ Stop';const next=new Map()
+ const step=()=>{const r=recipe(),now=(performance.now()-began)/1000,at=Math.floor(now*r.fps);mark.style.left=100*(at%r.frames)/r.frames+'%'
+  for(const l of layers){if(l.role==='hit'&&at!==last)for(let f=last+1;f<=at;f++)if(f%r.frames===l.frame%r.frames)one(l)
+   if(l.role==='sometimes'){if(!next.has(l))next.set(l,now-l.every*Math.log(1-Math.random()));if(now>=next.get(l)){one(l);next.set(l,now-l.every*Math.log(1-Math.random()))}}}
+  last=at;timer=requestAnimationFrame(step)};timer=requestAnimationFrame(step)}
+$('copy').onclick=async()=>{const t=$('json').value;try{await navigator.clipboard.writeText(t)}catch{$('json').select();document.execCommand('copy')}$('said').textContent='Copied'+(layers.some(l=>!l.why)?'. Fill in each Why before it is used.':'')}
+for(const i of ['q','kind','source','sort'])$(i).addEventListener('input',show);for(const i of ['building','name','frames','fps','louder'])$(i).addEventListener('input',write)
+show();draw()
+</script></html>
